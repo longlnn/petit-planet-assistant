@@ -470,6 +470,7 @@ async function saveAndStartFishing() {
             auto_cast: document.getElementById("fish-auto-cast").checked,
             auto_move_spots: document.getElementById("fish-auto-move").checked,
             target_quality: document.getElementById("fish-target-quality")?.value || "gold_priority",
+            red_strategy: document.getElementById("fish-red-strategy")?.value || "release_hold",
             hdr_guard: Boolean(document.getElementById("fish-hdr-guard")?.checked),
           },
         },
@@ -819,6 +820,9 @@ async function loadConfig() {
     document.getElementById("fish-auto-move").checked = fi.auto_move_spots !== false;
     if (document.getElementById("fish-target-quality")) {
       document.getElementById("fish-target-quality").value = fi.target_quality || "gold_priority";
+    }
+    if (document.getElementById("fish-red-strategy")) {
+      document.getElementById("fish-red-strategy").value = fi.red_strategy || "release_hold";
     }
     if (document.getElementById("fish-hdr-guard")) {
       document.getElementById("fish-hdr-guard").checked = Boolean(fi.hdr_guard);

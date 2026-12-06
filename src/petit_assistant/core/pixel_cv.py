@@ -57,6 +57,7 @@ REF_H = 720.0
 
 # Calibrated 1280x720 ROIs (normalized on demand to any frame resolution).
 BITE_ROI_720 = (80, 40, 1120, 620)
+RED_STRUGGLE_ROI_720 = (64, 72, 1152, 576)
 ROD_IDLE_ROI_720 = (1118, 632, 74, 80)
 ROD_ACTIVE_ROI_720 = (1188, 632, 74, 80)
 
@@ -320,6 +321,101 @@ def detect_rod_action_pixel(frame_bgr: Any) -> str:
     if act_ok and idle_ok:
         return "active" if act_w > idle_w * 1.45 else ("idle" if idle_w > act_w * 1.45 else "unknown")
     return "unknown"
+
+
+def _vivid_danger_red_mask(crop_bgr: Any) -> Any:
+    """Return binary uint8 mask (0/255) of Petit Planet's vivid danger-red struggle pixels.
+
+    Matches RGBA(1.0, 0.175, 0.175) danger red across bright water, foam, and dusk while
+    strictly rejecting sunset orange, brown wood, purple tiles, and warm beach sand.
+    """
+    hsv = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2HSV)
+    b = crop_bgr[:, :, 0].astype(np.int16)
+    g = crop_bgr[:, :, 1].astype(np.int16)
+    r = crop_bgr[:, :, 2].astype(np.int16)
+    max_gb = np.maximum(g, b)
+    rgb_red = (r >= 165) & ((r - max_gb) >= 55)
+
+    h = hsv[:, :, 0]
+    s = hsv[:, :, 1]
+    v = hsv[:, :, 2]
+    band_hi = (h >= 165) & (s >= 112) & (v >= 145)
+    band_pure = (h <= 5) & (s >= 132) & (v >= 158)
+    band_warm = (h >= 6) & (h <= 8) & (s >= 188) & (v >= 165)
+    return ((band_hi | band_pure | band_warm) & rgb_red).astype(np.uint8) * 255
+
+
+def build_static_red_mask(
+    frame_bgr: Any,
+    roi: Rect | tuple[int, int, int, int] | None = None,
+) -> Any:
+    """Capture dilated mask of any pre-existing red scenery (lanterns/flowers/roofs) before fish fight."""
+    if not _valid_bgr(frame_bgr):
+        return None
+    rx, ry, rw, rh = _roi_tuple(frame_bgr, roi, RED_STRUGGLE_ROI_720)
+    crop = frame_bgr[ry : ry + rh, rx : rx + rw]
+    if crop.size == 0:
+        return None
+    red_mask = _vivid_danger_red_mask(crop)
+    return cv2.dilate(red_mask, np.ones((11, 11), dtype=np.uint8))
+
+
+def detect_red_struggle_pixel(
+    frame_bgr: Any,
+    *,
+    roi: Rect | tuple[int, int, int, int] | None = None,
+    static_red_mask: Any = None,
+) -> PixelHit:
+    """Detect ANY vivid danger-red fish-struggle pixels (red line, curved/short line, or red tension glow) in <0.4ms.
+
+    Subtracts `static_red_mask` captured before hooking so static shore flowers/lanterns NEVER pause reeling,
+    while reacting on the very first frame when danger red appears (and clearing instantly when red vanishes).
+    """
+    if not _valid_bgr(frame_bgr):
+        return PixelHit(found=False, source="pixel_red_struggle")
+
+    fh, fw = frame_bgr.shape[:2]
+    scale = fw / REF_W
+    rx, ry, rw, rh = _roi_tuple(frame_bgr, roi, RED_STRUGGLE_ROI_720)
+    crop = frame_bgr[ry : ry + rh, rx : rx + rw]
+    if crop.size == 0:
+        return PixelHit(found=False, source="pixel_red_struggle")
+
+    red_mask = _vivid_danger_red_mask(crop)
+    if static_red_mask is not None and getattr(static_red_mask, "shape", None) == red_mask.shape:
+        red_mask = cv2.bitwise_and(red_mask, cv2.bitwise_not(static_red_mask))
+
+    total_red = int(cv2.countNonZero(red_mask))
+    min_total_px = max(18, int(round(28 * scale * scale)))
+    if total_red < min_total_px:
+        return PixelHit(found=False, source="pixel_red_struggle")
+
+    # Bridge tiny foam breaks along thin red line / warning arc and check coherent cluster size
+    bridged = cv2.dilate(red_mask, np.ones((5, 5), dtype=np.uint8))
+    num_lbl, _, stats, _ = cv2.connectedComponentsWithStats(bridged)
+    min_cluster_raw = max(14, int(round(22 * scale * scale)))
+    best_raw = 0
+    best_rect: Rect | None = None
+    for lbl in range(1, num_lbl):
+        bx, by, bw, bh, _ = stats[lbl]
+        bx, by, bw, bh = int(bx), int(by), int(bw), int(bh)
+        raw_px = int(cv2.countNonZero(red_mask[by : by + bh, bx : bx + bw]))
+        if raw_px >= min_cluster_raw and raw_px > best_raw:
+            best_raw = raw_px
+            best_rect = Rect(x=rx + bx, y=ry + by, width=bw, height=bh)
+
+    if best_rect is None:
+        return PixelHit(found=False, source="pixel_red_struggle")
+
+    conf = min(0.99, 0.72 + min(0.27, best_raw / max(120.0, 260.0 * scale * scale)))
+    return PixelHit(
+        found=True,
+        confidence=round(conf, 3),
+        center=best_rect.center,
+        rect=best_rect,
+        source="pixel_red_struggle",
+        detail=f"đỏ vùng vẫy ({best_raw}px)",
+    )
 
 
 # =============================================================================
@@ -1039,6 +1135,7 @@ def run_pixel_diagnostics(frame_bgr: Any) -> dict[str, Any]:
             )
 
     _bench("bite", "🎣 Móc cá cắn (pixel vàng)", lambda: detect_bite_badge_pixel(frame_bgr))
+    _bench("red_struggle", "🔴 Pixel đỏ cá vùng vẫy (buông cần)", lambda: detect_red_struggle_pixel(frame_bgr))
     _bench("rod_hud", "🎣 Trạng thái cần câu (góc dưới phải)", lambda: detect_rod_action_pixel(frame_bgr))
     _bench("pickup", "🧭 Nhặt đồ [F] (pill than + chữ sáng)", lambda: detect_interact_pickup_pixel(frame_bgr))
     _bench("dialogue", "💬 Hộp thoại NPC (nền kem + nút chọn)", lambda: detect_dialogue_state_pixel(frame_bgr))

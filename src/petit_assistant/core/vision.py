@@ -24,6 +24,7 @@ from .pixel_cv import (
     DialoguePixelState,
     PixelHit,
     build_static_gold_mask as _px_build_static_gold_mask,
+    build_static_red_mask as _px_build_static_red_mask,
     detect_bite_badge_pixel as _px_detect_bite_badge,
     detect_cook_button_pixel as _px_detect_cook_button,
     detect_cook_esc_pixel as _px_detect_cook_esc,
@@ -33,6 +34,7 @@ from .pixel_cv import (
     detect_hunger_zero_pixel as _px_detect_hunger_zero,
     detect_interact_pickup_pixel as _px_detect_interact_pickup,
     detect_low_stamina_toast_pixel as _px_detect_low_stamina_toast,
+    detect_red_struggle_pixel as _px_detect_red_struggle,
     detect_rod_action_pixel as _px_detect_rod_action,
     run_pixel_diagnostics as _px_run_diagnostics,
     snapshot_cook_esc_baseline as _px_snapshot_cook_esc_baseline,
@@ -1471,6 +1473,32 @@ class VisionEngine:
         if not self.has_opencv or frame.image is None:
             return None
         return _px_build_static_gold_mask(frame.image, roi=roi)
+
+    def build_static_red_mask(self, frame: Frame, roi: Rect | None = None) -> Any:
+        if not self.has_opencv or frame.image is None:
+            return None
+        return _px_build_static_red_mask(frame.image, roi=roi)
+
+    def detect_red_struggle_pixel(
+        self,
+        frame: Frame,
+        roi: Rect | None = None,
+        static_red_mask: Any = None,
+    ) -> MatchResult:
+        """Pure-pixel (<0.4ms) vivid danger-red struggle detector with static-scenery suppression."""
+        if "pixel_red_struggle" in frame.mock_signals:
+            val = frame.mock_signals["pixel_red_struggle"]
+            if not val:
+                return MatchResult(found=False, confidence=0.0, template_name="pixel_red_struggle", source="mock")
+            conf = float(val.get("confidence", 0.94)) if isinstance(val, dict) else 0.94
+            rect_raw = val.get("rect", [480, 260, 120, 40]) if isinstance(val, dict) else [480, 260, 120, 40]
+            return MatchResult(
+                found=True, confidence=conf, rect=Rect(*rect_raw), template_name="pixel_red_struggle", source="mock"
+            )
+        if not self.has_opencv or frame.image is None:
+            return MatchResult(found=False, confidence=0.0, template_name="pixel_red_struggle", source="unavailable")
+        hit = _px_detect_red_struggle(frame.image, roi=roi, static_red_mask=static_red_mask)
+        return self._pixel_hit_to_match(hit, "pixel_red_struggle")
 
     def detect_bite_pixel(
         self,

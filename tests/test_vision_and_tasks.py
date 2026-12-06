@@ -62,14 +62,15 @@ class TestTasksAndOrchestrator(unittest.TestCase):
         self.assertEqual(task.step(Frame(1366, 768, mock_signals={"taut_red_line": False}), now=t), "reeling")
         self.assertIn("mouse_left", self.inp.held_inputs)
 
-        # 4. Line turns RED -> releases hold immediately, then anti-snap pulses after 60ms!
+        # 4. Line turns RED -> releases hold completely with ZERO clicks while red stays visible!
         t += 0.1
         self.assertEqual(task.step(Frame(1366, 768, mock_signals={"taut_red_line": [450, 260, 640, 340]}), now=t), "reeling")
         self.assertNotIn("mouse_left", self.inp.held_inputs)
         self.assertEqual(task.metrics.extra["tension_releases"], 1)
         t += 0.08
         self.assertEqual(task.step(Frame(1366, 768, mock_signals={"taut_red_line": [452, 262, 642, 342]}), now=t), "reeling")
-        self.assertGreaterEqual(task.metrics.extra["rapid_taps"], 1)
+        self.assertNotIn("mouse_left", self.inp.held_inputs)
+        self.assertEqual(task.metrics.extra["rapid_taps"], 0)
 
         # 5. Line cools back clean for 2 frames -> resumes holding LMB!
         t += 0.1
@@ -213,6 +214,7 @@ class TestTasksAndOrchestrator(unittest.TestCase):
         self.assertEqual(task.metrics.extra["rapid_taps"], 12)
 
     def test_fishing_78pct_red_hold_flush_and_cream_dialogue_catch(self) -> None:
+        self.cfg.data["tasks"]["fishing"].update({"red_strategy": "pulse_78", "initial_lift_sec": 1.10})
         task = FishingTask(self.cfg, self.vision, self.inp, self._log, self.db)
         task.reset()
         t = 300.0
@@ -929,6 +931,7 @@ class TestTasksAndOrchestrator(unittest.TestCase):
             {
                 "fishing_mode": "full_auto",
                 "reel_mode": "maapetit_smart",
+                "red_strategy": "pulse_78",
                 "tired_pull_style": "hold_pull",
                 "use_multiscale_bite": True,
                 "use_geometric_red_line": True,

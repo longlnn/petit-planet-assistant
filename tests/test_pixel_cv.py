@@ -62,6 +62,57 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual(task.step(Frame(width=1280, height=720, mock_signals={"rod_action": "idle"}), now=t), "cooldown")
         self.assertEqual(task.metrics.extra["catches"], 1)
 
+    def test_fishing_release_on_red_pixel_and_instant_resume_until_caught(self) -> None:
+        cfg, vision, inp, logs = self._make_env()
+        task = FishingTask(cfg, vision, inp, lambda lv, t, m: logs.append(m))
+        task.reset()
+        t = 150.0
+        # 1. Cast & hook fish
+        self.assertEqual(
+            task.step(Frame(width=1280, height=720, mock_signals={"fish_shadow": {"rect": [620, 320, 40, 20]}}), now=t),
+            "waiting_bite",
+        )
+        t += 0.6
+        self.assertEqual(
+            task.step(Frame(width=1280, height=720, mock_signals={"pixel_bite": True, "rod_action": "active"}), now=t),
+            "reeling",
+        )
+        self.assertIn("mouse_left", inp.held_inputs)
+
+        # 2. Cycle 1 struggle: RED pixel appears -> IMMEDIATELY releases LMB and sends ZERO clicks across multiple red frames!
+        t += 0.35
+        f_red = Frame(width=1280, height=720, mock_signals={"pixel_red_struggle": True, "rod_action": "active"})
+        self.assertEqual(task.step(f_red, now=t), "reeling")
+        self.assertNotIn("mouse_left", inp.held_inputs)
+        actions_after_release = len(inp.history)
+        for _ in range(4):
+            t += 0.05
+            self.assertEqual(task.step(f_red, now=t), "reeling")
+            self.assertNotIn("mouse_left", inp.held_inputs)
+        self.assertEqual(len(inp.history), actions_after_release)  # ZERO clicks sent while red is on screen!
+
+        # 3. RED disappears -> IMMEDIATELY resumes holding LMB on very first clean frame!
+        t += 0.05
+        f_safe = Frame(width=1280, height=720, mock_signals={"pixel_red_struggle": False, "rod_action": "active"})
+        self.assertEqual(task.step(f_safe, now=t), "reeling")
+        self.assertIn("mouse_left", inp.held_inputs)
+
+        # 4. Cycle 2 struggle: RED reappears -> releases LMB again with ZERO clicks; clears -> resumes immediately -> caught!
+        t += 0.25
+        self.assertEqual(task.step(f_red, now=t), "reeling")
+        self.assertNotIn("mouse_left", inp.held_inputs)
+        t += 0.15
+        self.assertEqual(task.step(f_safe, now=t), "reeling")
+        self.assertIn("mouse_left", inp.held_inputs)
+        self.assertEqual(task.metrics.extra["tension_releases"], 2)
+
+        t += 0.20
+        self.assertEqual(task.step(Frame(width=1280, height=720, mock_signals={"rod_action": "idle"}), now=t), "reeling")
+        t += 0.05
+        self.assertEqual(task.step(Frame(width=1280, height=720, mock_signals={"rod_action": "idle"}), now=t), "cooldown")
+        self.assertNotIn("mouse_left", inp.held_inputs)
+        self.assertEqual(task.metrics.extra["catches"], 1)
+
     def test_explore_assist_pure_pixel_pickup_and_dialogue_guards_zero_templates(self) -> None:
         cfg, vision, inp, logs = self._make_env()
         self.assertEqual(vision.list_templates(), [])
@@ -191,6 +242,13 @@ class TestPurePixelPipelines(unittest.TestCase):
         # Static scenery suppression rejects identical pre-existing gold patch
         static_mask = pixel_cv.build_static_gold_mask(f_bite)
         self.assertFalse(pixel_cv.detect_bite_badge_pixel(f_bite, static_gold_mask=static_mask).found)
+
+        # 1b. Vivid danger-red struggle pixels (curved/short red line) + static shore red suppression
+        f_red = base.copy()
+        cv2.line(f_red, (500, 260), (570, 310), (35, 38, 242), 3)
+        self.assertTrue(pixel_cv.detect_red_struggle_pixel(f_red).found)
+        static_red = pixel_cv.build_static_red_mask(f_red)
+        self.assertFalse(pixel_cv.detect_red_struggle_pixel(f_red, static_red_mask=static_red).found)
 
         # 2. `[F] Nhặt` charcoal pill + `[F]` keycap badge
         f_pick = base.copy()
