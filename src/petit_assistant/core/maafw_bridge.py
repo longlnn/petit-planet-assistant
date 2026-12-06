@@ -514,7 +514,7 @@ class MaaRecognitionEngine:
                 method=int(method),
                 count=max(1, int(count)),
                 connected=bool(connected),
-                order_by="Score",
+                order_by="Horizontal",
             )
         else:
             param = {
@@ -601,7 +601,7 @@ class MaaRecognitionEngine:
                 detector=str(detector),
                 count=max(2, int(count)),
                 ratio=float(ratio),
-                order_by="Score",
+                order_by="Horizontal",
             )
         else:
             param = {
