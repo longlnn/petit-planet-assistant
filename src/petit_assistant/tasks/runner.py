@@ -687,12 +687,16 @@ class TaskOrchestrator:
                     self.add_log("error", self.active_task_name or "system", str(exc))
                     self._stop_event.set()
                 break
-            # High-speed tick during active fishing reeling (25 FPS) & real-time explore pickup (40 FPS)!
+            # High-speed tick during real-time explore pickup (40 FPS) & fishing waiting/reeling (25 FPS)!
             wait_sec = self.tick_interval_sec
             if self.active_task_name == "explore_assist":
                 wait_sec = 0.025
-            elif self.active_task_name == "fishing" and getattr(self.tasks["fishing"], "state", "") == "reeling":
-                wait_sec = 0.04
+            elif self.active_task_name == "fishing" and getattr(self.tasks["fishing"], "state", "") in (
+                "waiting_bite",
+                "watching_bite",
+                "reeling",
+            ):
+                wait_sec = 0.035
             self._stop_event.wait(wait_sec)
 
     def _check_and_auto_eat(self, frame: Frame, task_name: str) -> str:

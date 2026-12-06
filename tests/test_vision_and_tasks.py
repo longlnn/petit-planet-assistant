@@ -204,12 +204,48 @@ class TestTasksAndOrchestrator(unittest.TestCase):
         self.assertEqual(task.metrics.extra["rapid_taps"], 6)
         self.assertEqual(task.metrics.extra["fish_state"], "struggling")
 
-        # 4. Line cools clean for 2 frames -> resumes rapid-clicking burst!
-        t += 0.06
-        self.assertEqual(task.step(tap_frame, now=t), "reeling")
+        # 4. Line cools clean (RED_CLEAR_CONFIRM_FRAMES=1) -> resumes rapid-clicking immediately with zero dead wait!
         t += 0.06
         self.assertEqual(task.step(tap_frame, now=t), "reeling")
         self.assertEqual(task.metrics.extra["rapid_taps"], 9)
+        t += 0.06
+        self.assertEqual(task.step(tap_frame, now=t), "reeling")
+        self.assertEqual(task.metrics.extra["rapid_taps"], 12)
+
+    def test_fishing_78pct_red_hold_flush_and_cream_dialogue_catch(self) -> None:
+        task = FishingTask(self.cfg, self.vision, self.inp, self._log, self.db)
+        task.reset()
+        t = 300.0
+        # Cast -> bite -> initial 1.10s hold
+        self.assertEqual(
+            task.step(Frame(1280, 720, mock_signals={"fish_shadow": {"rect": [600, 320, 56, 26], "confidence": 0.9}}), now=t),
+            "waiting_bite",
+        )
+        t += 1.0
+        self.assertEqual(
+            task.step(Frame(1280, 720, mock_signals={"templates": {"fishing_bite.png": {"cc": 0.90, "sq": 0.85}}}), now=t),
+            "reeling",
+        )
+        self.assertIn("mouse_left", self.inp.held_inputs)
+
+        # Past 1.10s -> Red entry flushes LMB for 45ms, then re-holds for 160ms, then flushes again!
+        t += 1.20
+        f_red = Frame(1280, 720, mock_signals={"taut_red_line": [300, 250, 620, 360]})
+        self.assertEqual(task.step(f_red, now=t), "reeling")
+        self.assertNotIn("mouse_left", self.inp.held_inputs)  # 45ms crisp flush on red entry
+        t += 0.05
+        self.assertEqual(task.step(f_red, now=t), "reeling")
+        self.assertIn("mouse_left", self.inp.held_inputs)  # Re-held LMB (78% duty cycle!)
+        t += 0.17
+        self.assertEqual(task.step(f_red, now=t), "reeling")
+        self.assertNotIn("mouse_left", self.inp.held_inputs)  # Flushed after 160ms red hold to reset 0.80s snap timer!
+
+        # Zero-template cream catch dialogue bubble pops up -> releases LMB & presses Space to dismiss!
+        t += 0.30
+        f_cream = Frame(1280, 720, mock_signals={"catch_dialogue": True})
+        self.assertEqual(task.step(f_cream, now=t), "collecting")
+        self.assertNotIn("mouse_left", self.inp.held_inputs)
+        self.assertEqual(self.inp.history[-1]["target"], "space")
 
     def test_beachcombing_pickup_and_patrol(self) -> None:
         self.cfg.data["tasks"]["beachcombing"]["mode"] = "long_sweep"

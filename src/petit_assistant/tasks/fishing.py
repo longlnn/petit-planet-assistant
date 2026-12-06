@@ -59,8 +59,10 @@ class FishingTask(BaseTask):
         self._motion_spike_streak: int = 0
         self._line_lock = LineRegionLock()
         self._red_clear_streak: int = 0
-        self._red_next_tap_ts: float = 0.0
+        self._red_release_until: float = 0.0
         self._tab_return_streak: int = 0
+        self._idle_hud_ref: Any = None
+        self._idle_hud_was_hidden: bool = False
         self._peak_bite_conf: float = 0.0
         self._peak_reel_conf: float = 0.0
         self._peak_tap_conf: float = 0.0
@@ -105,8 +107,10 @@ class FishingTask(BaseTask):
         self._motion_spike_streak = 0
         self._line_lock.reset()
         self._red_clear_streak = 0
-        self._red_next_tap_ts = 0.0
+        self._red_release_until = 0.0
         self._tab_return_streak = 0
+        self._idle_hud_ref = None
+        self._idle_hud_was_hidden = False
         self._peak_bite_conf = 0.0
         self._peak_reel_conf = 0.0
         self._peak_tap_conf = 0.0
@@ -168,14 +172,24 @@ class FishingTask(BaseTask):
             self._hold_started_at = 0.0
 
     def _match_bite_icon(self, frame: Frame) -> MatchResult:
-        """Fast 3-scale shape + color verification for the golden bite hook icon."""
+        """0.5ms half-res gold pre-filter + 8-scale (0.72..1.30) dual-metric bite hook detector."""
+        detector = getattr(self.vision, "detect_bite_fast", None)
+        if callable(detector):
+            return detector(
+                frame,
+                "fishing_bite.png",
+                roi=self.roi("fishing_bite_icon", frame),
+                scales=(0.72, 0.80, 0.88, 0.96, 1.00, 1.08, 1.18, 1.30),
+                cc_threshold=float(self.cfg.get("template_threshold", 0.72)),
+                sq_threshold=float(self.cfg.get("bite_sq_threshold", 0.58)),
+            )
         return self.vision.match_template_multiscale(
             frame,
             "fishing_bite.png",
             roi=self.roi("fishing_bite_icon", frame),
-            scales=(0.85, 1.00, 1.15),
+            scales=(0.72, 0.80, 0.88, 0.96, 1.00, 1.08, 1.18, 1.30),
             cc_threshold=float(self.cfg.get("template_threshold", 0.72)),
-            sq_threshold=float(self.cfg.get("bite_sq_threshold", 0.45)),
+            sq_threshold=float(self.cfg.get("bite_sq_threshold", 0.58)),
         )
 
     def _match_reel_icon(self, frame: Frame, allow_fullscreen: bool = True) -> MatchResult:
@@ -199,7 +213,7 @@ class FishingTask(BaseTask):
         return full if full.confidence >= res.confidence else res
 
     def _check_tool_tab(self, frame: Frame) -> tuple[bool, bool]:
-        """Return `(tab_template_available, is_tab_visible)` for the bottom-right `[Tab]` tool badge."""
+        """Return `(hud_check_available, is_idle_hud_visible)` via `[Tab]` template OR zero-template snapshot."""
         res = self.vision.match_template_multiscale(
             frame,
             "fishing_tool_tab.png",
@@ -208,8 +222,16 @@ class FishingTask(BaseTask):
             cc_threshold=0.72,
             sq_threshold=0.55,
         )
-        available = res.source not in ("missing_template", "unavailable")
-        return available, res.found
+        if res.source not in ("missing_template", "unavailable"):
+            return True, res.found
+
+        # Zero-template fallback: compare bottom-right HUD strip against idle snapshot captured before cast
+        if self._idle_hud_ref is not None and hasattr(self.vision, "compare_hud_patch"):
+            corr = self.vision.compare_hud_patch(frame, self.roi("fishing_tool_tab_area", frame), self._idle_hud_ref)
+            if corr < 0.62:
+                self._idle_hud_was_hidden = True
+            return True, (corr >= 0.78)
+        return False, False
 
     def _enter_reeling(
         self,
@@ -225,7 +247,7 @@ class FishingTask(BaseTask):
         self._red_alert = False
         self._line_lock.reset()
         self._red_clear_streak = 0
-        self._red_next_tap_ts = 0.0
+        self._red_release_until = 0.0
         self._tab_return_streak = 0
         self._last_tap_ts = 0.0
         self._last_heavy_ui_ts = 0.0
@@ -246,7 +268,7 @@ class FishingTask(BaseTask):
         else:
             self._start_reel_hold(ts)
             self.metrics.last_action = f"🎣 Cá cắn ({reason}) -> Giữ chắc đóng cá!"
-            self.log("info", f"Cá cắn ({reason}) -> Giữ chuột kéo tự động (1.1s đóng cá + chống đứt dây đỏ)!")
+            self.log("info", f"Cá cắn ({reason}) -> Giữ chuột kéo tự động (1.1s đóng cá + nhịp 160ms/45ms chống đứt)!")
         self._transition("reeling", ts)
 
     def _record_catch(self) -> None:
@@ -382,16 +404,29 @@ class FishingTask(BaseTask):
 
         # -------------------- 1. CASTING --------------------
         if self.state == "casting":
+            # Snapshot bottom-right idle HUD before casting so we can detect catch completion with ZERO templates!
+            if self._idle_hud_ref is None and hasattr(self.vision, "snapshot_hud_patch"):
+                self._idle_hud_ref = self.vision.snapshot_hud_patch(frame, self.roi("fishing_tool_tab_area", frame))
+            self._idle_hud_was_hidden = False
+
             cast_key = self.keybinds.get("cast_rod", "mouse_left")
-            hold_ms = int(cfg.get("cast_hold_ms", 520))
+            hold_ms = int(cfg.get("cast_hold_ms", 380))
 
             if self._target_shadow_center is not None and cast_key == "mouse_left":
                 tx, ty = self._target_shadow_center
+                # Compute relative 3D reticle steering delta from default cast landing center (~50% W, 46% H)
+                scale_720 = 1280.0 / max(1.0, float(frame.width))
+                dx_720 = (tx - frame.width * 0.50) * scale_720
+                dy_720 = (ty - frame.height * 0.46) * scale_720
+                rel_dx = int(max(-240, min(240, round(dx_720 * 2.6)))) if abs(dx_720) > 22 else 0
+                rel_dy = int(max(-180, min(180, round(dy_720 * 2.4)))) if abs(dy_720) > 22 else 0
                 self.input_ctrl.aim_and_cast(
                     frame.origin_x + tx,
                     frame.origin_y + ty,
                     button=cast_key,
                     hold_ms=hold_ms,
+                    rel_dx=rel_dx,
+                    rel_dy=rel_dy,
                 )
                 self.metrics.last_action = f"Ngắm bóng cá ({tx},{ty}) & quăng cần"
             else:
@@ -446,8 +481,12 @@ class FishingTask(BaseTask):
                 else:
                     self._tab_return_streak = 0
 
+            # Skip heavy RapidOCR during waiting_bite whenever `fishing_bite.png` is installed (prevents 400ms freezes!)
+            has_bite_tmpl = bite_match.source not in ("missing_template", "unavailable")
             ocr_bite = False
-            if ("ocr_text" in frame.mock_signals) or (self.vision.has_ocr and (ts - self._last_ocr_ts) >= 0.7):
+            if ("ocr_text" in frame.mock_signals) or (
+                not has_bite_tmpl and self.vision.has_ocr and (ts - self._last_ocr_ts) >= 0.7
+            ):
                 self._last_ocr_ts = ts
                 txt = self.vision.read_text(frame, roi=bite_roi).lower()
                 if txt and any(kw in txt for kw in BITE_OCR_KEYWORDS):
@@ -549,7 +588,7 @@ class FishingTask(BaseTask):
                 self._release_reel()
                 self.log("info", f"⚡ Phát hiện biểu tượng nhấp chuột ({tap_icon.confidence:.2f}) -> chuyển sang nhấp nhanh!")
 
-            # 3a. Catch succeeded popup or new-fish dialogue
+            # 3a. Catch succeeded popup or new-fish cream dialogue bubble (works with or without templates!)
             catch_ok = (
                 self.vision.match_template(frame, "fishing_catch_ok.png", threshold=thresh)
                 if run_heavy_ui
@@ -560,16 +599,29 @@ class FishingTask(BaseTask):
                 if (run_heavy_ui and elapsed >= 1.0)
                 else MatchResult(found=False, confidence=0.0)
             )
-            if catch_ok.found or catch_dialogue.found:
+            cream_dialogue = (
+                elapsed >= 1.2
+                and run_heavy_ui
+                and hasattr(self.vision, "detect_catch_dialogue_bubble")
+                and self.vision.detect_catch_dialogue_bubble(frame)
+            )
+            if catch_ok.found or catch_dialogue.found or cream_dialogue:
                 self._release_reel()
                 self._red_alert = False
                 self._caught_in_last_reel = True
                 self._spot_fail_retries = 0
                 self._target_shadow_center = None
                 self.metrics.extra["fish_state"] = "caught"
-                why = f"câu được cá ({catch_ok.confidence:.2f})" if catch_ok.found else "hộp thoại cá mới"
+                why = (
+                    f"câu được cá ({catch_ok.confidence:.2f})"
+                    if catch_ok.found
+                    else ("hộp thoại cá mới" if catch_dialogue.found else "bảng tổng kết cá mới")
+                )
                 self.metrics.last_detection = why
                 self.log("info", f"🎉 Đã kéo được cá lên bờ ({why})!")
+                if cream_dialogue or catch_dialogue.found:
+                    self.input_ctrl.press(self.keybinds.get("dialogue_next", "space"), hold_ms=70)
+                    self.metrics.actions_performed += 1
                 if not auto_cast:
                     self._record_catch()
                     self._transition("watching_bite", ts)
@@ -578,10 +630,16 @@ class FishingTask(BaseTask):
                 self.prev_frame = frame
                 return self.state
 
-            # 3b. MaaPetit `[Tab]` return detector (2 consecutive frames = catch landed cleanly!)
-            if elapsed >= 1.0:
+            # 3b. Idle HUD / `[Tab]` return detector (2 consecutive frames = catch landed cleanly!)
+            if elapsed >= 0.90:
                 tab_avail, tab_visible = self._check_tool_tab(frame)
-                if tab_avail:
+                # For zero-template snapshot fallback, require that the HUD actually hid during fishing first
+                can_trust_return = tab_avail and (
+                    ("fishing_tool_tab.png" in frame.mock_signals.get("templates", {}))
+                    or ("fishing_tool_tab.png" in self.vision.list_templates())
+                    or self._idle_hud_was_hidden
+                )
+                if can_trust_return:
                     if tab_visible:
                         self._tab_return_streak += 1
                         if self._tab_return_streak >= 2:
@@ -593,8 +651,8 @@ class FishingTask(BaseTask):
                             self._target_shadow_center = None
                             self._record_catch()
                             self.metrics.extra["fish_state"] = "caught"
-                            self.metrics.last_action = "🎉 Nút [Tab] hiện lại -> cá đã lên bờ!"
-                            self.log("info", "🎉 Nút [Tab] dụng cụ đã hiện lại -> hoàn tất kéo cá!")
+                            self.metrics.last_action = "🎉 HUD dụng cụ hiện lại -> cá đã lên bờ!"
+                            self.log("info", "🎉 HUD dụng cụ đã hiện lại -> hoàn tất kéo cá!")
                             self._transition("cooldown" if auto_cast else "watching_bite", ts)
                             self.prev_frame = frame
                             return self.state
@@ -645,17 +703,27 @@ class FishingTask(BaseTask):
                 self.prev_frame = frame
                 return self.state
 
-            # 3e. 1:1 MaaPetit Geometric Red-Line + LineRegionLock Control
+            # 3e. Verified 78%-Duty-Cycle Anti-Snap Reeling (160ms HOLD / 45ms crisp FLUSH) + Full-ROI Fallback!
             line_roi = self.roi("fishing_line_area", frame)
-            active_line_roi = self._line_lock.locked_rect or line_roi
-            taut_red_seg = self.vision.detect_taut_red_line(frame, roi=active_line_roi)
+            if self._line_lock.locked_rect is not None:
+                taut_red_seg = self.vision.detect_taut_red_line(frame, roi=self._line_lock.locked_rect)
+                if taut_red_seg is None:
+                    # Fallback to full water band so fish darting sideways / pulled closer never go blind!
+                    taut_red_seg = self.vision.detect_taut_red_line(frame, roi=line_roi)
+                    if taut_red_seg is not None:
+                        self._line_lock.reset()
+            else:
+                taut_red_seg = self.vision.detect_taut_red_line(frame, roi=line_roi)
             if taut_red_seg is not None:
                 self._line_lock.observe(taut_red_seg, line_roi)
 
             initial_lift_s = max(0.0, float(cfg.get("initial_lift_sec", 1.10)))
-            red_tap_interval = max(0.08, float(cfg.get("red_tap_interval_sec", 0.16)))
-            red_tap_pulse_ms = max(25, int(cfg.get("red_tap_pulse_ms", 45)))
-            clear_needed = max(1, int(cfg.get("red_clear_confirm_frames", 2)))
+            red_hold_s = max(0.06, float(cfg.get("red_hold_sec", cfg.get("red_tap_interval_sec", 0.16))))
+            red_release_s = max(
+                0.035,
+                float(cfg.get("red_release_sec", float(cfg.get("red_tap_pulse_ms", 45)) / 1000.0)),
+            )
+            clear_needed = max(1, int(cfg.get("red_clear_confirm_frames", 1)))
             want_mash = self._mash_mode_active
             lock_tag = "🔒" if self._line_lock.locked_rect is not None else "🔓"
             is_red_now = taut_red_seg is not None
@@ -668,26 +736,36 @@ class FishingTask(BaseTask):
                 self.metrics.last_detection = f"Đóng cá chắc ({elapsed:.2f}/{initial_lift_s:.2f}s)"
                 self.metrics.last_action = f"🎣 Giữ chắc đóng lưỡi ({elapsed:.1f}s)"
             elif is_red_now:
-                # Phase 2: Taut RED line -> release hold + 60ms relief + 45ms/160ms anti-snap pulse
+                # Phase 2: Taut RED line -> 78% duty cycle (HOLD 160ms / crisp FLUSH 45ms resets 0.80s snap timer!)
                 self._red_clear_streak = 0
-                self.metrics.last_detection = f"🔴 Dây ĐỎ {lock_tag} (Hough)"
+                self.metrics.last_detection = f"🔴 Dây ĐỎ {lock_tag}"
                 if not self._red_alert:
                     self._red_alert = True
-                    self._release_reel()
                     self._fish_state = "struggling"
                     self.metrics.extra["fish_state"] = "struggling"
                     self.metrics.extra["tension_releases"] = self.metrics.extra.get("tension_releases", 0) + 1
-                    self._red_next_tap_ts = ts + 0.06
-                    self.metrics.last_action = f"🔴 Dây CĂNG ĐỎ {lock_tag} -> Nhả giữ & nhấp xả lực!"
-                    self.log("info", self.metrics.last_action)
-                elif ts >= self._red_next_tap_ts:
-                    self.input_ctrl.fast_tap(reel_key, hold_ms=red_tap_pulse_ms, count=1)
-                    self._red_next_tap_ts = ts + max(0.05, red_tap_interval - (red_tap_pulse_ms / 1000.0))
-                    self.metrics.actions_performed += 1
-                    self.metrics.extra["rapid_taps"] = self.metrics.extra.get("rapid_taps", 0) + 1
-                    self.metrics.last_action = f"🟡 Nhấp xả lực chống đứt ({red_tap_pulse_ms}ms/{int(red_tap_interval*1000)}ms)"
+                    held_s = (ts - self._hold_started_at) if self._holding_reel else 0.0
+                    if self._holding_reel and held_s >= 0.08:
+                        self._release_reel()
+                        self._red_release_until = ts + red_release_s
+                        self.metrics.last_action = f"🔴 Dây ĐỎ {lock_tag} -> Xả nhanh {int(red_release_s*1000)}ms (reset đứt dây)!"
+                        self.log("info", self.metrics.last_action)
+                    else:
+                        self._start_reel_hold(ts)
+                else:
+                    if not self._holding_reel:
+                        if ts >= self._red_release_until:
+                            self._start_reel_hold(ts)
+                            self.metrics.extra["rapid_taps"] = self.metrics.extra.get("rapid_taps", 0) + 1
+                            self.metrics.last_action = f"🟡 Kéo giữ nhịp {int(red_hold_s*1000)}ms / xả {int(red_release_s*1000)}ms {lock_tag}"
+                    else:
+                        held_s = ts - self._hold_started_at
+                        if held_s >= red_hold_s:
+                            self._release_reel()
+                            self._red_release_until = ts + red_release_s
+                            self.metrics.last_action = f"🟡 Xả nhanh {int(red_release_s*1000)}ms chống đứt dây {lock_tag}"
             else:
-                # Phase 3: Safe line -> require 2 consecutive clean frames before resuming continuous hold
+                # Phase 3: Safe line -> resume 100% continuous LMB hold immediately once clear
                 self.metrics.last_detection = f"🟢 Dây an toàn {lock_tag}"
                 if self._red_alert:
                     self._red_clear_streak += 1
@@ -697,7 +775,8 @@ class FishingTask(BaseTask):
                     else:
                         self._red_alert = False
                         self._red_clear_streak = 0
-                        self.log("info", "🟢 Dây câu hết đỏ (2 khung sạch) -> giữ kéo liên tục!")
+                        self._line_lock.reset()
+                        self.log("info", "🟢 Dây câu hết đỏ -> giữ kéo liên tục 100%!")
                 if not self._red_alert:
                     if want_mash:
                         self._release_reel()

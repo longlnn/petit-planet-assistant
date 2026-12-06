@@ -216,21 +216,41 @@ class InputController(ABC):
         screen_x: int,
         screen_y: int,
         button: str = "mouse_left",
-        hold_ms: int = 520,
+        hold_ms: int = 380,
+        rel_dx: int = 0,
+        rel_dy: int = 0,
     ) -> None:
-        """Hold cast button, move reticle toward target fish shadow, then release to cast."""
+        """Hold cast button, steer 3D cast reticle via relative mouse delta, then release to cast."""
         self._pace()
-        self._record("aim_and_cast", button, x=screen_x, y=screen_y, hold_ms=hold_ms)
+        self._record(
+            "aim_and_cast",
+            button,
+            x=screen_x,
+            y=screen_y,
+            hold_ms=hold_ms,
+            rel_dx=int(rel_dx),
+            rel_dy=int(rel_dy),
+        )
         if self.dry_run:
             return
-        self._raw_move(screen_x, screen_y)
-        time.sleep(0.03)
         self._raw_down(button)
         self.held_inputs.add(button)
         try:
-            time.sleep(max(0.08, hold_ms / 1000.0))
-            self._raw_move(screen_x, screen_y)
-            time.sleep(0.03)
+            total_s = max(0.18, hold_ms / 1000.0)
+            if rel_dx != 0 or rel_dy != 0:
+                pre_s = min(0.18, total_s * 0.45)
+                time.sleep(pre_s)
+                steps = 3
+                step_dx = int(round(rel_dx / steps))
+                step_dy = int(round(rel_dy / steps))
+                for _ in range(steps):
+                    self._raw_move_relative(step_dx, step_dy)
+                    time.sleep(0.035)
+                rem = total_s - pre_s - (steps * 0.035)
+                if rem > 0.02:
+                    time.sleep(rem)
+            else:
+                time.sleep(total_s)
         finally:
             self._raw_up(button)
             self.held_inputs.discard(button)
