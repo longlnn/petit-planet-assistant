@@ -133,6 +133,36 @@ class TestConfigAndSafety(unittest.TestCase):
         self.assertEqual((target_dir / "fishing_bite.png").read_bytes(), b"USER_CUSTOM_BITE")
         self.assertEqual((target_dir / "cook_button.png").read_bytes(), b"BUILTIN_COOK")
 
+    def test_hotkey_actions_switch_toggle_resident_and_stop(self) -> None:
+        from petit_assistant.tasks.runner import TaskOrchestrator
+
+        orch = TaskOrchestrator(self.cfg, use_mock=True)
+        try:
+            self.assertEqual(orch.last_selected_task, "fishing")
+            # F7 cycles fishing -> cooking -> explore_assist -> fishing
+            orch._trigger_hotkey_action("switch", "F7")
+            self.assertEqual(orch.last_selected_task, "cooking")
+            orch._trigger_hotkey_action("switch", "F7")
+            self.assertEqual(orch.last_selected_task, "explore_assist")
+            orch._trigger_hotkey_action("switch", "F7")
+            self.assertEqual(orch.last_selected_task, "fishing")
+
+            # F9 starts selected task, then F9 stops it
+            orch._trigger_hotkey_action("toggle", "F9")
+            self.assertEqual(orch.status, BotStatus.RUNNING)
+            self.assertEqual(orch.active_task_name, "fishing")
+            orch._trigger_hotkey_action("toggle", "F9")
+            self.assertEqual(orch.status, BotStatus.IDLE)
+
+            # Mouse4 activates explore_assist, F12 emergency stops it
+            orch._trigger_hotkey_action("resident", "mouse_x1")
+            self.assertEqual(orch.status, BotStatus.RUNNING)
+            self.assertEqual(orch.active_task_name, "explore_assist")
+            orch._trigger_hotkey_action("stop", "F12")
+            self.assertEqual(orch.status, BotStatus.STOPPED_EMERGENCY)
+        finally:
+            orch.stop_task()
+
 
 if __name__ == "__main__":
     unittest.main()

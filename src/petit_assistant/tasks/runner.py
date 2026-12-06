@@ -14,7 +14,13 @@ from ..core.models import BotStatus, Frame, TaskLogEntry
 from ..core.route_recorder import RouteRecorder
 from ..core.safety import SafetyGuard
 from ..core.vision import VisionEngine
-from ..core.window_win import IS_WINDOWS, MockWindowManager, WindowManager, is_user_admin
+from ..core.window_win import (
+    IS_WINDOWS,
+    MockWindowManager,
+    WindowManager,
+    is_user_admin,
+    key_name_to_vk,
+)
 from .base import BaseTask
 from .beachcombing import BeachcombingTask
 from .cooking import CookingTask
@@ -265,73 +271,165 @@ class TaskOrchestrator:
                 nxt = cycle_list[0]
         return self.select_task(nxt)
 
+    def _trigger_hotkey_action(self, action_id: str, key_label: str) -> None:
+        """Execute a global hotkey action cleanly."""
+        if action_id == "stop":
+            if self.route_recorder.is_recording:
+                self.stop_route_recording()
+            if self._thread and self._thread.is_alive():
+                self.stop_task(emergency=True)
+            else:
+                self.input_ctrl.release_all()
+            return
+        if action_id == "switch":
+            self.cycle_task()
+            return
+        if action_id == "record":
+            if self.route_recorder.is_recording:
+                self.stop_route_recording()
+            else:
+                route_slot = self._default_route_for_selected_task()
+                self.start_route_recording(route_name=route_slot, focus_game=False)
+            return
+        if action_id == "toggle":
+            is_running = bool(self._thread and self._thread.is_alive())
+            if is_running:
+                self.add_log("info", "hotkey", f"Nhấn {key_label} -> Tạm dừng tác vụ.")
+                self.stop_task(emergency=False)
+            else:
+                target = self.last_selected_task or self.active_task_name or "fishing"
+                self.add_log("info", "hotkey", f"Nhấn {key_label} -> Bắt đầu {target}.")
+                self.start_task(target, focus_game=False)
+            return
+        if action_id == "resident":
+            is_running = bool(self._thread and self._thread.is_alive())
+            if is_running and self.active_task_name == "explore_assist":
+                self.add_log("info", "hotkey", f"Nhấn {key_label} -> Tắt Trợ lý Thám hiểm.")
+                self.stop_task(emergency=False)
+            else:
+                self.add_log("info", "hotkey", f"Nhấn {key_label} -> BẬT Trợ lý Thám hiểm & Nhặt đồ!")
+                self.start_task("explore_assist", focus_game=False)
+            return
+        if action_id == "capture":
+            self.capture_in_game_snapshot(source=f"phím {key_label}")
+
     def _hotkey_loop(self) -> None:
-        was_switch_down = False
-        was_toggle_down = False
-        was_capture_down = False
-        was_record_down = False
-        was_resident_down = False
-        while not self._hotkey_stop.is_set():
-            try:
-                safety_cfg = self.config_manager.data.get("safety", {})
-                switch_key = str(safety_cfg.get("switch_task_hotkey", "F7"))
-                record_key = str(safety_cfg.get("record_route_hotkey", "F8"))
-                toggle_key = str(safety_cfg.get("toggle_hotkey", "F9"))
-                capture_key = str(safety_cfg.get("capture_hotkey", "F10"))
-                stop_key = str(safety_cfg.get("emergency_stop_key", "F12"))
-                resident_key = str(safety_cfg.get("resident_hotkey", "mouse_x1")).strip()
+        """Dual-layer Windows global hotkey listener: Win32 RegisterHotKey (WM_HOTKEY) + 20ms GetAsyncKeyState.
 
-                if self.window_manager.is_key_pressed(stop_key):
-                    if self.route_recorder.is_recording:
-                        self.stop_route_recording()
-                    if self._thread and self._thread.is_alive():
-                        self.stop_task(emergency=True)
+        - RegisterHotKey captures F7/F8/F9/F10/F12 instantaneously across the game AND Desktop App window
+          (preventing Edge/Chrome from swallowing F7/F10/F12).
+        - Fast 20ms GetAsyncKeyState with (0x8000 | 0x0001) captures Mouse4/Mouse5 and serves as fallback
+          for any key another program already registered.
+        """
+        import ctypes
+        from ..core import window_win as _ww
 
-                is_switch_down = self.window_manager.is_key_pressed(switch_key)
-                if is_switch_down and not was_switch_down:
-                    self.cycle_task()
-                was_switch_down = is_switch_down
+        id_to_action = {
+            1: "switch",
+            2: "record",
+            3: "toggle",
+            4: "capture",
+            5: "stop",
+            6: "resident",
+        }
+        registered_keys: dict[int, str] = {}
+        was_down: dict[str, bool] = {a: False for a in id_to_action.values()}
+        last_fired: dict[str, float] = {a: 0.0 for a in id_to_action.values()}
+        last_err_log = 0.0
 
-                is_record_down = self.window_manager.is_key_pressed(record_key)
-                if is_record_down and not was_record_down:
-                    if self.route_recorder.is_recording:
-                        self.stop_route_recording()
-                    else:
-                        route_slot = self._default_route_for_selected_task()
-                        self.start_route_recording(route_name=route_slot, focus_game=False)
-                was_record_down = is_record_down
+        def _get_bindings() -> dict[str, str]:
+            safety_cfg = self.config_manager.data.get("safety", {})
+            return {
+                "switch": str(safety_cfg.get("switch_task_hotkey", "F7")).strip(),
+                "record": str(safety_cfg.get("record_route_hotkey", "F8")).strip(),
+                "toggle": str(safety_cfg.get("toggle_hotkey", "F9")).strip(),
+                "capture": str(safety_cfg.get("capture_hotkey", "F10")).strip(),
+                "stop": str(safety_cfg.get("emergency_stop_key", "F12")).strip(),
+                "resident": str(safety_cfg.get("resident_hotkey", "mouse_x1")).strip(),
+            }
 
-                is_toggle_down = self.window_manager.is_key_pressed(toggle_key)
-                if is_toggle_down and not was_toggle_down:
-                    is_running = bool(self._thread and self._thread.is_alive())
-                    if is_running:
-                        self.add_log("info", "hotkey", f"Nhấn {toggle_key} trong game -> Tạm dừng tác vụ.")
-                        self.stop_task(emergency=False)
-                    else:
-                        target = self.last_selected_task or self.active_task_name or "fishing"
-                        self.add_log("info", "hotkey", f"Nhấn {toggle_key} trong game -> Bắt đầu {target}.")
-                        self.start_task(target, focus_game=False)
-                was_toggle_down = is_toggle_down
+        def _sync_register_hotkeys(bindings: dict[str, str]) -> None:
+            if not IS_WINDOWS:
+                return
+            for hk_id, action in id_to_action.items():
+                key_name = bindings.get(action, "")
+                if registered_keys.get(hk_id) == key_name:
+                    continue
+                if hk_id in registered_keys:
+                    try:
+                        _ww.user32.UnregisterHotKey(None, hk_id)
+                    except Exception:
+                        pass
+                    registered_keys.pop(hk_id, None)
+                if not key_name or key_name.lower().startswith("mouse_"):
+                    continue
+                try:
+                    vk = key_name_to_vk(key_name)
+                    if _ww.user32.RegisterHotKey(None, hk_id, _ww.MOD_NOREPEAT, vk):
+                        registered_keys[hk_id] = key_name
+                except Exception:
+                    pass
 
-                if resident_key:
-                    is_resident_down = self.window_manager.is_key_pressed(resident_key)
-                    if is_resident_down and not was_resident_down:
-                        is_running = bool(self._thread and self._thread.is_alive())
-                        if is_running and self.active_task_name == "explore_assist":
-                            self.add_log("info", "hotkey", f"Nhấn {resident_key} -> Tắt Trợ lý Thám hiểm.")
-                            self.stop_task(emergency=False)
-                        else:
-                            self.add_log("info", "hotkey", f"Nhấn {resident_key} -> BẬT Trợ lý Thám hiểm Thường trực!")
-                            self.start_task("explore_assist", focus_game=False)
-                    was_resident_down = is_resident_down
+        def _fire_debounced(action: str, key_label: str) -> None:
+            now = time.monotonic()
+            min_gap = 0.22 if action == "stop" else 0.28
+            if (now - last_fired.get(action, 0.0)) < min_gap:
+                return
+            last_fired[action] = now
+            self._trigger_hotkey_action(action, key_label)
 
-                is_capture_down = self.window_manager.is_key_pressed(capture_key)
-                if is_capture_down and not was_capture_down:
-                    self.capture_in_game_snapshot(source=f"phím {capture_key}")
-                was_capture_down = is_capture_down
-            except Exception:
-                pass
-            self._hotkey_stop.wait(0.10)
+        # Initial registration & drain stale GetAsyncKeyState 0x0001 bits before entering loop
+        init_bindings = _get_bindings()
+        _sync_register_hotkeys(init_bindings)
+        for key_name in init_bindings.values():
+            if key_name:
+                self.window_manager.poll_key_state(key_name)
+        reg_summary = ", ".join(f"{v}" for v in init_bindings.values() if v)
+        self.add_log("info", "hotkey", f"Phím tắt toàn cục đã sẵn sàng: {reg_summary}")
+
+        msg = _ww._MSG() if IS_WINDOWS else None
+        try:
+            while not self._hotkey_stop.is_set():
+                try:
+                    bindings = _get_bindings()
+                    _sync_register_hotkeys(bindings)
+
+                    # 1. Drain native Win32 WM_HOTKEY messages (instant, zero missed taps)
+                    if IS_WINDOWS and msg is not None:
+                        while _ww.user32.PeekMessageW(
+                            ctypes.byref(msg), None, _ww.WM_HOTKEY, _ww.WM_HOTKEY, _ww.PM_REMOVE
+                        ):
+                            hk_id = int(msg.wParam)
+                            action = id_to_action.get(hk_id)
+                            if action:
+                                _fire_debounced(action, bindings.get(action, action))
+
+                    # 2. Fast 20ms GetAsyncKeyState polling (handles Mouse4/Mouse5 + unregistered fallback keys)
+                    registered_actions = {id_to_action[hid] for hid in registered_keys}
+                    for action, key_name in bindings.items():
+                        if not key_name:
+                            continue
+                        is_down, was_pressed = self.window_manager.poll_key_state(key_name)
+                        prev = was_down.get(action, False)
+                        was_down[action] = is_down
+                        # If WM_HOTKEY already owns this key, only fall back if pressed (debounce prevents double fire)
+                        if action in registered_actions and not (is_down and not prev):
+                            continue
+                        if (is_down and not prev) or (was_pressed and not prev):
+                            _fire_debounced(action, key_name)
+                except Exception as exc:
+                    now = time.monotonic()
+                    if now - last_err_log >= 5.0:
+                        last_err_log = now
+                        self.add_log("warning", "hotkey", f"Lỗi lắng nghe phím tắt: {exc}")
+                self._hotkey_stop.wait(0.02)
+        finally:
+            if IS_WINDOWS:
+                for hk_id in list(registered_keys.keys()):
+                    try:
+                        _ww.user32.UnregisterHotKey(None, hk_id)
+                    except Exception:
+                        pass
 
     def _default_route_for_selected_task(self) -> str:
         task_name = self._resolve_task_name(self.last_selected_task or "beachcombing")
