@@ -247,6 +247,57 @@ class TestTasksAndOrchestrator(unittest.TestCase):
         self.assertNotIn("mouse_left", self.inp.held_inputs)
         self.assertEqual(self.inp.history[-1]["target"], "space")
 
+    def test_fishing_closed_loop_reticle_aim_gold_only_and_hdr_heartbeat(self) -> None:
+        self.cfg.data["tasks"]["fishing"].update(
+            {"target_quality": "gold_only", "hdr_guard": True, "hdr_heartbeat_hold_sec": 0.48}
+        )
+        task = FishingTask(self.cfg, self.vision, self.inp, self._log, self.db)
+        task.reset()
+        t = 400.0
+
+        # 1. Ordinary fish shadow ignored under `gold_only` policy
+        f_norm = Frame(1280, 720, mock_signals={"fish_shadow": {"rect": [610, 340, 60, 28]}})
+        self.assertEqual(task.step(f_norm, now=t), "scanning_spot")
+
+        # 2. Golden fish shadow + cast_reticle -> enters closed-loop `aiming_cast` holding LMB!
+        t += 0.2
+        f_gold = Frame(
+            1280,
+            720,
+            mock_signals={
+                "golden_fish_shadow": {"rect": [610, 320, 64, 30]},
+                "cast_reticle": {"state": "miss", "cx": 520, "cy": 380},
+            },
+        )
+        self.assertEqual(task.step(f_gold, now=t), "aiming_cast")
+        self.assertIn("mouse_left", self.inp.held_inputs)
+
+        # 3. Reticle misses -> steers relative mouse toward golden fish shadow!
+        t += 0.05
+        self.assertEqual(task.step(f_gold, now=t), "aiming_cast")
+        self.assertEqual(self.inp.history[-1]["action"], "move_relative")
+        self.assertGreater(self.inp.history[-1]["dx"], 0)
+
+        # 4. Solid ring HIT -> releases LMB immediately and enters `waiting_bite`!
+        t += 0.05
+        f_hit = Frame(1280, 720, mock_signals={"cast_reticle": {"state": "hit", "cx": 640, "cy": 335}})
+        self.assertEqual(task.step(f_hit, now=t), "waiting_bite")
+        self.assertNotIn("mouse_left", self.inp.held_inputs)
+
+        # 5. Bite -> past 1.10s initial lift -> HDR heartbeat flushes LMB after 0.48s safe hold!
+        t += 1.0
+        self.assertEqual(
+            task.step(Frame(1280, 720, mock_signals={"templates": {"fishing_bite.png": {"cc": 0.90, "sq": 0.85}}}), now=t),
+            "reeling",
+        )
+        self.assertIn("mouse_left", self.inp.held_inputs)
+        t += 1.25  # past initial_lift (1.10s) and held >= 0.48s -> HDR micro-flush!
+        self.assertEqual(task.step(Frame(1280, 720, mock_signals={"taut_red_line": False}), now=t), "reeling")
+        self.assertNotIn("mouse_left", self.inp.held_inputs)
+        t += 0.06  # past 45ms flush -> resumes 91% duty-cycle hold!
+        self.assertEqual(task.step(Frame(1280, 720, mock_signals={"taut_red_line": False}), now=t), "reeling")
+        self.assertIn("mouse_left", self.inp.held_inputs)
+
     def test_beachcombing_pickup_and_patrol(self) -> None:
         self.cfg.data["tasks"]["beachcombing"]["mode"] = "long_sweep"
         self.cfg.data["tasks"]["beachcombing"]["patrol_enabled"] = True

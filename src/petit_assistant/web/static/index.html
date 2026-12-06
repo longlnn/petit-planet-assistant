@@ -93,8 +93,21 @@
                 <div class="setting-list">
                   <div class="setting-row">
                     <div class="setting-label">
-                      <span>🐟 Tự tìm bóng cá &amp; quăng cần</span>
-                      <span class="setting-sub">Bỏ bật nếu bạn muốn tự quăng cần, trợ lý chỉ canh cắn &amp; kéo cá</span>
+                      <span>🎯 Chiến lược chọn bóng cá</span>
+                      <span class="setting-sub">Quét 4 nhánh mọi ánh sáng (trưa, nước trong, hoàng hôn, đêm &amp; viền vàng)</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <select id="fish-target-quality">
+                        <option value="gold_priority">🌟 Ưu tiên bóng cá vàng (Khuyên dùng)</option>
+                        <option value="all">🐟 Câu tất cả bóng cá gần nhất</option>
+                        <option value="gold_only">✨ Chỉ câu bóng cá viền vàng</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🐟 Tự tìm bóng cá, ngắm vòng sáng &amp; quăng cần</span>
+                      <span class="setting-sub">Lái vòng ngắm 3D đón đầu cá bơi đến khi vòng sáng kín (bỏ bật nếu tự quăng)</span>
                     </div>
                     <div class="setting-ctrl">
                       <label class="mp-switch"><input type="checkbox" id="fish-auto-cast" checked /></label>
@@ -107,6 +120,15 @@
                     </div>
                     <div class="setting-ctrl">
                       <label class="mp-switch"><input type="checkbox" id="fish-auto-move" checked /></label>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🛡️ Chống đứt dây dự phòng (màn hình HDR)</span>
+                      <span class="setting-sub">Nhả nhanh 45ms mỗi 480ms (~91% lực kéo) nếu Windows HDR làm nhạt màu dây đỏ</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <label class="mp-switch"><input type="checkbox" id="fish-hdr-guard" /></label>
                     </div>
                   </div>
                 </div>

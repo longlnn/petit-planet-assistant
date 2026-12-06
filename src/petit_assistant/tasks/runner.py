@@ -692,6 +692,7 @@ class TaskOrchestrator:
             if self.active_task_name == "explore_assist":
                 wait_sec = 0.025
             elif self.active_task_name == "fishing" and getattr(self.tasks["fishing"], "state", "") in (
+                "aiming_cast",
                 "waiting_bite",
                 "watching_bite",
                 "reeling",

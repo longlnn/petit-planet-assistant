@@ -478,6 +478,8 @@ async function saveAndStartFishing() {
           fishing: {
             auto_cast: document.getElementById("fish-auto-cast").checked,
             auto_move_spots: document.getElementById("fish-auto-move").checked,
+            target_quality: document.getElementById("fish-target-quality")?.value || "gold_priority",
+            hdr_guard: Boolean(document.getElementById("fish-hdr-guard")?.checked),
           },
         },
       }),
@@ -824,6 +826,12 @@ async function loadConfig() {
     const autoCast = fi.auto_cast !== undefined ? Boolean(fi.auto_cast) : fi.fishing_mode !== "assist_reel_only";
     document.getElementById("fish-auto-cast").checked = autoCast;
     document.getElementById("fish-auto-move").checked = fi.auto_move_spots !== false;
+    if (document.getElementById("fish-target-quality")) {
+      document.getElementById("fish-target-quality").value = fi.target_quality || "gold_priority";
+    }
+    if (document.getElementById("fish-hdr-guard")) {
+      document.getElementById("fish-hdr-guard").checked = Boolean(fi.hdr_guard);
+    }
   }
   // Sync inline Explore Assist controls
   const ex = state.config.tasks?.explore_assist || {};

@@ -12,6 +12,13 @@ import re
 from typing import Any
 import unicodedata
 
+from .fishing_cv import (
+    CastReticle,
+    FishShadowCandidate,
+    detect_cast_reticle as _cv_detect_cast_reticle,
+    detect_fish_shadows_advanced as _cv_detect_fish_shadows,
+    segment_open_water as _cv_segment_open_water,
+)
 from .models import Frame, MatchResult, Rect
 
 try:
@@ -1142,6 +1149,19 @@ class VisionEngine:
         if not self.has_opencv or frame.image is None:
             return MatchResult(found=False, confidence=0.0, template_name="fish_shadow", source="unavailable")
 
+        # Try 4-branch all-lighting ocean/fish-shadow detector first (noon, teal, gold, dusk, night-rim)
+        adv = _cv_detect_fish_shadows(frame.image, target_quality="all")
+        if adv:
+            top = adv[0]
+            bx, by, bw, bh = top.box
+            return MatchResult(
+                found=True,
+                confidence=round(min(0.99, 0.72 + min(top.peak_contrast, 40.0) / 150.0), 3),
+                rect=Rect(x=bx, y=by, width=bw, height=bh),
+                template_name="fish_shadow",
+                source=f"opencv_{top.source}",
+            )
+
         sub, ox, oy = self._crop(frame.image, roi)
         h, w = sub.shape[:2]
         roi_area = float(h * w)
@@ -1197,6 +1217,88 @@ class VisionEngine:
                 source="opencv",
             )
         return MatchResult(found=False, confidence=0.0, template_name="fish_shadow", source="opencv")
+
+    def segment_open_water(self, frame: Frame) -> Any:
+        """Segment open ocean/pond water mask (cacheable across locked aiming frames)."""
+        if not self.has_opencv or frame.image is None:
+            return None
+        return _cv_segment_open_water(frame.image)
+
+    def detect_fish_shadows_full(
+        self,
+        frame: Frame,
+        *,
+        ocean_mask: Any | None = None,
+        exclude_xy: tuple[float, float] | None = None,
+        target_quality: str = "gold_priority",
+    ) -> list[FishShadowCandidate]:
+        """Return ranked all-lighting fish shadow candidates (`is_gold` prioritized per policy)."""
+        out: list[FishShadowCandidate] = []
+        if "golden_fish_shadow" in frame.mock_signals:
+            info = frame.mock_signals["golden_fish_shadow"]
+            if info:
+                rect_raw = info.get("rect", [640, 340, 72, 34]) if isinstance(info, dict) else [640, 340, 72, 34]
+                x, y, bw, bh = [int(v) for v in rect_raw]
+                out.append(
+                    FishShadowCandidate(
+                        cx=x + bw / 2.0, cy=y + bh / 2.0, area_px=bw * bh,
+                        peak_contrast=35.0, box=(x, y, bw, bh),
+                        dist_to_player=math.hypot((x + bw / 2.0) - frame.width * 0.5, (y + bh / 2.0) - frame.height * 0.58),
+                        is_gold=True, source="mock_gold",
+                    )
+                )
+        if "fish_shadow" in frame.mock_signals:
+            info = frame.mock_signals["fish_shadow"]
+            if info:
+                rect_raw = info.get("rect", [640, 360, 70, 32]) if isinstance(info, dict) else [640, 360, 70, 32]
+                x, y, bw, bh = [int(v) for v in rect_raw]
+                out.append(
+                    FishShadowCandidate(
+                        cx=x + bw / 2.0, cy=y + bh / 2.0, area_px=bw * bh,
+                        peak_contrast=22.0, box=(x, y, bw, bh),
+                        dist_to_player=math.hypot((x + bw / 2.0) - frame.width * 0.5, (y + bh / 2.0) - frame.height * 0.58),
+                        is_gold=False, source="mock",
+                    )
+                )
+        if out or ("fish_shadow" in frame.mock_signals) or ("golden_fish_shadow" in frame.mock_signals):
+            from .fishing_cv import select_fish_candidates
+
+            return select_fish_candidates(out, target_quality)
+
+        if not self.has_opencv or frame.image is None:
+            return []
+        return _cv_detect_fish_shadows(
+            frame.image,
+            ocean_mask=ocean_mask,
+            exclude_xy=exclude_xy,
+            target_quality=target_quality,
+        )
+
+    def detect_cast_reticle(
+        self,
+        frame: Frame,
+        *,
+        hint_xy: tuple[int, int] | None = None,
+    ) -> CastReticle | None:
+        """Detect Petit Planet's held-LMB aiming ring ('hit' solid / 'miss' dashed / 'red' dry land)."""
+        if "cast_reticle" in frame.mock_signals:
+            sig = frame.mock_signals["cast_reticle"]
+            if not sig:
+                return None
+            if isinstance(sig, dict):
+                return CastReticle(
+                    state=str(sig.get("state", "miss")),
+                    cx=int(sig.get("cx", frame.width // 2)),
+                    cy=int(sig.get("cy", int(frame.height * 0.45))),
+                    score=float(sig.get("score", 0.9)),
+                    coverage=float(sig.get("coverage", 0.92 if sig.get("state") == "hit" else 0.55)),
+                    transitions=int(sig.get("transitions", 2 if sig.get("state") == "hit" else 18)),
+                    inner_bright=int(sig.get("inner_bright", 200)),
+                )
+            return None
+        if not self.has_opencv or frame.image is None:
+            return None
+        return _cv_detect_cast_reticle(frame.image, hint_xy=hint_xy)
 
     def detect_collectible_target(
         self,

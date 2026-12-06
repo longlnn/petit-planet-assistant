@@ -23,9 +23,11 @@ Uses ONE single battle-tested pipeline (zero confusing legacy modes):
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Any
 
+from ..core.fishing_cv import normalize_target_quality
 from ..core.models import Frame, MatchResult
 from ..core.vision import LineRegionLock
 from .base import BaseTask
@@ -74,6 +76,20 @@ class FishingTask(BaseTask):
         self._target_shadow_center: tuple[int, int] | None = None
         self._target_is_golden: bool = False
         self._aim_adjusts_on_shadow: int = 0
+        # Closed-loop reticle aiming state (active while LMB is held in `aiming_cast`)
+        self._aim_ocean_mask: Any = None
+        self._aim_prev_ret: Any = None
+        self._aim_prev_move: tuple[int, int] | None = None
+        self._aim_gain_x: float = 3.2
+        self._aim_gain_y: float = 3.2
+        self._aim_fish_vx: float = 0.0
+        self._aim_fish_vy: float = 0.0
+        self._aim_vel_samples: int = 0
+        self._aim_last_fish_ts: float = 0.0
+        self._aim_missing_ret_streak: int = 0
+        self._aim_on_target_miss: int = 0
+        self._aim_last_water_ret: tuple[int, int] | None = None
+        self._hdr_release_until: float = 0.0
         self._last_moved_ms: int = 0
         self._route_segments: list[dict[str, Any]] = []
         self._route_cursor: int = 0
@@ -122,6 +138,19 @@ class FishingTask(BaseTask):
         self._target_shadow_center = None
         self._target_is_golden = False
         self._aim_adjusts_on_shadow = 0
+        self._aim_ocean_mask = None
+        self._aim_prev_ret = None
+        self._aim_prev_move = None
+        self._aim_gain_x = 3.2
+        self._aim_gain_y = 3.2
+        self._aim_fish_vx = 0.0
+        self._aim_fish_vy = 0.0
+        self._aim_vel_samples = 0
+        self._aim_last_fish_ts = 0.0
+        self._aim_missing_ret_streak = 0
+        self._aim_on_target_miss = 0
+        self._aim_last_water_ret = None
+        self._hdr_release_until = 0.0
         self._last_moved_ms = 0
         if self.route_recorder is not None:
             self._route_segments = self.route_recorder.load_route("fishing_coast")
@@ -361,18 +390,36 @@ class FishingTask(BaseTask):
                 self._target_is_golden = False
                 self._transition("casting", ts)
             else:
+                quality_policy = normalize_target_quality(cfg.get("target_quality", "gold_priority"))
                 water_roi = self.roi("fishing_water_area", frame)
-                shadow = self.vision.detect_golden_fish_shadow(frame, roi=water_roi)
-                is_golden = bool(shadow.found and shadow.center is not None)
-                if not is_golden:
-                    shadow = self.vision.detect_fish_shadow(frame, roi=water_roi)
+                cands = (
+                    self.vision.detect_fish_shadows_full(frame, target_quality=quality_policy)
+                    if hasattr(self.vision, "detect_fish_shadows_full")
+                    else []
+                )
+                shadow_center: tuple[int, int] | None = None
+                is_golden = False
+                shadow_src = ""
+                if cands:
+                    top = cands[0]
+                    shadow_center = (int(round(top.cx)), int(round(top.cy)))
+                    is_golden = bool(top.is_gold)
+                    shadow_src = top.source
+                elif quality_policy != "gold_only":
+                    shadow = self.vision.detect_golden_fish_shadow(frame, roi=water_roi)
+                    is_golden = bool(shadow.found and shadow.center is not None)
+                    if not is_golden:
+                        shadow = self.vision.detect_fish_shadow(frame, roi=water_roi)
+                    if shadow.found and shadow.center is not None:
+                        shadow_center = shadow.center
+                        shadow_src = shadow.source
 
-                if shadow.found and shadow.center is not None:
-                    self._target_shadow_center = shadow.center
+                if shadow_center is not None:
+                    self._target_shadow_center = shadow_center
                     self._target_is_golden = is_golden
                     self._spot_empty_timeouts = 0
                     if self._aim_adjusts_on_shadow < 2:
-                        dx = self.smart_nav.center_camera_on_point(frame, shadow.center)
+                        dx = self.smart_nav.center_camera_on_point(frame, shadow_center)
                         if dx != 0:
                             self._aim_adjusts_on_shadow += 1
                             self.metrics.extra["aim_adjusts"] = self.smart_nav.aim_adjust_count
@@ -383,26 +430,29 @@ class FishingTask(BaseTask):
                     self.metrics.extra["shadows_found"] = self.metrics.extra.get("shadows_found", 0) + 1
                     if is_golden:
                         self.metrics.extra["golden_shadows"] = self.metrics.extra.get("golden_shadows", 0) + 1
-                        self.metrics.last_detection = f"🌟 Bóng cá VÀNG tại {shadow.center}"
-                        self.log("info", f"🌟 Phát hiện bóng cá HIẾM VIỀN VÀNG tại {shadow.center} -> ngắm & quăng cần!")
+                        self.metrics.last_detection = f"🌟 Bóng cá VÀNG tại {shadow_center}"
+                        self.log("info", f"🌟 Phát hiện bóng cá HIẾM VIỀN VÀNG tại {shadow_center} ({shadow_src}) -> ngắm & quăng cần!")
                     else:
-                        self.metrics.last_detection = f"Bóng cá tại {shadow.center}"
-                        self.log("info", f"Phát hiện bóng cá tại {shadow.center} -> ngắm & quăng cần!")
+                        self.metrics.last_detection = f"Bóng cá tại {shadow_center} ({shadow_src})"
+                        self.log("info", f"Phát hiện bóng cá tại {shadow_center} ({shadow_src}) -> ngắm & quăng cần!")
                     self._transition("casting", ts)
                 else:
                     scan_sec = 1.6
-                    self.metrics.last_detection = f"Đang quét bóng cá ({elapsed:.1f}/{scan_sec:.1f}s)"
+                    q_label = "bóng cá vàng" if quality_policy == "gold_only" else "bóng cá"
+                    self.metrics.last_detection = f"Đang quét {q_label} ({elapsed:.1f}/{scan_sec:.1f}s)"
                     if elapsed >= scan_sec:
                         self._target_shadow_center = None
                         if bool(cfg.get("auto_move_spots", True)):
-                            self.log("info", "Mặt nước trước mặt không có bóng cá -> di chuyển dọc bờ tìm điểm mới!")
+                            self.log("info", f"Mặt nước trước mặt không có {q_label} -> di chuyển dọc bờ tìm điểm mới!")
                             self._transition("moving_spot", ts)
+                        elif quality_policy == "gold_only":
+                            self.state_entered_at = ts
                         else:
                             self._transition("casting", ts)
                     self.prev_frame = frame
                     return self.state
 
-        # -------------------- 1. CASTING --------------------
+        # -------------------- 1. CASTING / CLOSED-LOOP RETICLE AIMING --------------------
         if self.state == "casting":
             # Snapshot bottom-right idle HUD before casting so we can detect catch completion with ZERO templates!
             if self._idle_hud_ref is None and hasattr(self.vision, "snapshot_hud_patch"):
@@ -411,10 +461,37 @@ class FishingTask(BaseTask):
 
             cast_key = self.keybinds.get("cast_rod", "mouse_left")
             hold_ms = int(cfg.get("cast_hold_ms", 380))
+            use_closed_loop = (
+                cast_key == "mouse_left"
+                and self._target_shadow_center is not None
+                and hasattr(self.vision, "detect_cast_reticle")
+                and (frame.image is not None or "cast_reticle" in frame.mock_signals)
+            )
+
+            if use_closed_loop:
+                # Hold LMB down to lock camera & spawn Petit Planet's aiming ring for closed-loop solid-ring steering!
+                self._aim_ocean_mask = (
+                    self.vision.segment_open_water(frame) if hasattr(self.vision, "segment_open_water") else None
+                )
+                self._aim_prev_ret = None
+                self._aim_prev_move = None
+                self._aim_gain_x = 3.2
+                self._aim_gain_y = 3.2
+                self._aim_fish_vx = 0.0
+                self._aim_fish_vy = 0.0
+                self._aim_vel_samples = 0
+                self._aim_last_fish_ts = ts
+                self._aim_missing_ret_streak = 0
+                self._aim_on_target_miss = 0
+                self._aim_last_water_ret = None
+                self._start_reel_hold(ts)
+                self.metrics.last_action = f"🎯 Đang giữ ngắm vòng sáng vào bóng cá {self._target_shadow_center}..."
+                self._transition("aiming_cast", ts)
+                self.prev_frame = frame
+                return self.state
 
             if self._target_shadow_center is not None and cast_key == "mouse_left":
                 tx, ty = self._target_shadow_center
-                # Compute relative 3D reticle steering delta from default cast landing center (~50% W, 46% H)
                 scale_720 = 1280.0 / max(1.0, float(frame.width))
                 dx_720 = (tx - frame.width * 0.50) * scale_720
                 dy_720 = (ty - frame.height * 0.46) * scale_720
@@ -445,6 +522,143 @@ class FishingTask(BaseTask):
             self._peak_reel_conf = 0.0
             self._peak_tap_conf = 0.0
             self._transition("waiting_bite", ts)
+            self.prev_frame = frame
+            return self.state
+
+        if self.state == "aiming_cast":
+            # Closed-loop reticle servo: holds LMB, tracks live fish velocity, steers reticle until solid HIT ring!
+            aim_elapsed = ts - self.state_entered_at
+            hint_xy: tuple[int, int] | None = None
+            if self._aim_prev_ret is not None and self._aim_prev_ret.state in ("hit", "miss"):
+                if self._aim_prev_move is not None:
+                    hint_xy = (
+                        int(round(self._aim_prev_ret.cx + self._aim_prev_move[0] / max(self._aim_gain_x, 1.0))),
+                        int(round(self._aim_prev_ret.cy + self._aim_prev_move[1] / max(self._aim_gain_y, 1.0))),
+                    )
+                else:
+                    hint_xy = (self._aim_prev_ret.cx, self._aim_prev_ret.cy)
+
+            ret = self.vision.detect_cast_reticle(frame, hint_xy=hint_xy)
+            if ret is None:
+                self._aim_missing_ret_streak += 1
+                if self._aim_missing_ret_streak >= 6 or aim_elapsed >= 0.45:
+                    # Fallback cleanly: release LMB to cast normally if reticle didn't appear
+                    self._release_reel()
+                    self.metrics.last_action = "🎣 Thả cần quăng (không thấy vòng ngắm)"
+                    self.log("info", "Quăng cần — chờ cá cắn câu...")
+                    self._caught_in_last_reel = False
+                    self._red_alert = False
+                    self._tab_return_streak = 0
+                    self._transition("waiting_bite", ts)
+                self.prev_frame = frame
+                return self.state
+
+            self._aim_missing_ret_streak = 0
+            if ret.state in ("hit", "miss"):
+                self._aim_last_water_ret = (ret.cx, ret.cy)
+
+            # 1. SOLID GLOWING RING HIT -> release LMB IMMEDIATELY right on the fish!
+            if ret.state == "hit":
+                self._release_reel()
+                self.metrics.actions_performed += 1
+                self.metrics.last_detection = f"🎯 Vòng sáng KHÓA TRÚNG cá (cov={ret.coverage:.2f}, tr={ret.transitions})"
+                self.metrics.last_action = f"🎯 Khóa trúng bóng cá tại ({ret.cx},{ret.cy}) -> thả cần!"
+                self.log("info", f"{self.metrics.last_action} — chờ cá cắn câu...")
+                self._caught_in_last_reel = False
+                self._red_alert = False
+                self._tab_return_streak = 0
+                self._peak_bite_conf = 0.0
+                self._transition("waiting_bite", ts)
+                self.prev_frame = frame
+                return self.state
+
+            # 2. Timeout guard (2.6s max): release safely over water
+            if aim_elapsed >= 2.6:
+                self._release_reel()
+                self.metrics.actions_performed += 1
+                self.metrics.last_action = "🎣 Hết thời gian ngắm -> thả cần xuống nước"
+                self.log("info", f"{self.metrics.last_action} — chờ cá cắn câu...")
+                self._caught_in_last_reel = False
+                self._red_alert = False
+                self._tab_return_streak = 0
+                self._transition("waiting_bite", ts)
+                self.prev_frame = frame
+                return self.state
+
+            # 3. Refresh live fish shadow on locked aiming camera & estimate 2D swimming velocity (vx, vy)
+            quality_policy = normalize_target_quality(cfg.get("target_quality", "gold_priority"))
+            exclude = (float(ret.cx), float(ret.cy)) if ret.state in ("hit", "miss") else None
+            live_fish = self.vision.detect_fish_shadows_full(
+                frame,
+                ocean_mask=self._aim_ocean_mask,
+                exclude_xy=exclude,
+                target_quality=quality_policy,
+            )
+            tx, ty = self._target_shadow_center or (ret.cx, ret.cy)
+            if live_fish:
+                nearest = min(live_fish, key=lambda f: math.hypot(f.cx - tx, f.cy - ty))
+                dt_f = ts - self._aim_last_fish_ts
+                max_jump = max(75.0, min(145.0, 55.0 + 180.0 * max(0.0, dt_f)))
+                if math.hypot(nearest.cx - tx, nearest.cy - ty) <= max_jump:
+                    if 0.03 <= dt_f <= 0.60:
+                        inst_vx = (nearest.cx - tx) / dt_f
+                        inst_vy = (nearest.cy - ty) / dt_f
+                        if math.hypot(inst_vx, inst_vy) <= 220.0:
+                            self._aim_fish_vx = 0.50 * self._aim_fish_vx + 0.50 * inst_vx
+                            self._aim_fish_vy = 0.50 * self._aim_fish_vy + 0.50 * inst_vy
+                            self._aim_vel_samples += 1
+                    tx, ty = int(round(nearest.cx)), int(round(nearest.cy))
+                    self._target_shadow_center = (tx, ty)
+                    self._target_is_golden = self._target_is_golden or nearest.is_gold
+                    self._aim_last_fish_ts = ts
+
+            # Self-calibrate mouse-delta -> screen-pixel gain
+            if self._aim_prev_ret is not None and self._aim_prev_move is not None:
+                sent_dx, sent_dy = self._aim_prev_move
+                drx = ret.cx - self._aim_prev_ret.cx
+                dry = ret.cy - self._aim_prev_ret.cy
+                if abs(sent_dx) >= 35 and abs(drx) >= 6:
+                    obs_gx = float(sent_dx) / float(drx)
+                    if 0.35 <= obs_gx <= 12.0:
+                        self._aim_gain_x = 0.55 * self._aim_gain_x + 0.45 * obs_gx
+                if abs(sent_dy) >= 35 and abs(dry) >= 6:
+                    obs_gy = float(sent_dy) / float(dry)
+                    if 0.35 <= obs_gy <= 12.0:
+                        self._aim_gain_y = 0.55 * self._aim_gain_y + 0.45 * obs_gy
+
+            # Predictive lead ahead of swimming fish nose (~0.45s flight time, capped at 42px)
+            lead_x, lead_y = 0.0, 0.0
+            fish_spd = math.hypot(self._aim_fish_vx, self._aim_fish_vy)
+            if self._aim_vel_samples >= 2 and fish_spd >= 26.0:
+                lead_d = min(42.0, fish_spd * 0.45)
+                lead_x = (self._aim_fish_vx / fish_spd) * lead_d
+                lead_y = (self._aim_fish_vy / fish_spd) * lead_d
+
+            ex = (tx + lead_x) - ret.cx
+            ey = (ty + lead_y) - ret.cy
+            dist = math.hypot(tx - ret.cx, ty - ret.cy)
+            if ret.state == "red" and self._aim_last_water_ret is not None:
+                ex = self._aim_last_water_ret[0] - ret.cx
+                ey = self._aim_last_water_ret[1] - ret.cy
+            elif dist <= 34.0 and ret.state == "miss":
+                self._aim_on_target_miss += 1
+                micro = ((36, 0), (-36, 0), (0, -28), (0, 28))
+                ox, oy = micro[(self._aim_on_target_miss - 1) % len(micro)]
+                ex, ey = float(ox), float(oy)
+
+            max_dx = 420 if ret.state == "red" else 280
+            max_dy = 240 if ret.state == "red" else 190
+            dx = int(max(-max_dx, min(max_dx, round(ex * self._aim_gain_x * 0.85))))
+            dy = int(max(-max_dy, min(max_dy, round(ey * self._aim_gain_y * 0.85))))
+            if dx == 0 and abs(ex) >= 5.0:
+                dx = 22 if ex > 0 else -22
+            if dy == 0 and abs(ey) >= 5.0:
+                dy = 22 if ey > 0 else -22
+
+            self._aim_prev_ret = ret
+            self._aim_prev_move = (dx, dy)
+            self.input_ctrl.move_relative(dx, dy)
+            self.metrics.last_detection = f"🎯 Đang lái vòng ngắm ({ret.state}, dist={dist:.0f}px)"
             self.prev_frame = frame
             return self.state
 
@@ -791,7 +1005,18 @@ class FishingTask(BaseTask):
                     else:
                         self._fish_state = "reeling"
                         self.metrics.extra["fish_state"] = "reeling"
-                        if not self._holding_reel:
+                        use_hdr_hb = bool(cfg.get("hdr_guard", False))
+                        hb_hold_s = max(0.20, float(cfg.get("hdr_heartbeat_hold_sec", 0.48)))
+                        if use_hdr_hb:
+                            if not self._holding_reel:
+                                if ts >= self._hdr_release_until:
+                                    self._start_reel_hold(ts)
+                                    self.metrics.last_action = f"🛡️ Kéo liên tục (HDR 91%) {lock_tag}"
+                            elif (ts - self._hold_started_at) >= hb_hold_s:
+                                self._release_reel()
+                                self._hdr_release_until = ts + red_release_s
+                                self.metrics.last_action = f"🛡️ Nhả nhanh {int(red_release_s*1000)}ms (chống đứt HDR)"
+                        elif not self._holding_reel:
                             self._start_reel_hold(ts)
                             self.metrics.extra["tired_pulls"] = self.metrics.extra.get("tired_pulls", 0) + 1
                             self.metrics.last_action = f"🟢 Dây TRẮNG {lock_tag} -> Giữ kéo liên tục!"
