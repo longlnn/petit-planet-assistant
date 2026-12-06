@@ -1190,6 +1190,24 @@ async function refreshPreview(delaySec = 0) {
   }
 }
 
+async function restoreBuiltinTemplates() {
+  try {
+    const res = await api("/api/templates/restore-defaults", {
+      method: "POST",
+      body: JSON.stringify({ overwrite: false }),
+    });
+    await loadConfig();
+    const n = (res.restored || []).length;
+    showToast(
+      n > 0
+        ? `📦 Đã khôi phục ${n} ảnh mẫu tích hợp sẵn vào templates/!`
+        : "Tất cả ảnh mẫu tích hợp sẵn đã có đủ (hoặc chưa có ảnh trong templates_builtin/)."
+    );
+  } catch (err) {
+    showToast("Lỗi khôi phục ảnh mẫu: " + err.message);
+  }
+}
+
 async function saveCroppedTemplate() {
   if (!state.cropRect || state.cropRect[2] < 0.005 || state.cropRect[3] < 0.005) {
     showToast("Hãy kéo chuột khoanh vùng biểu tượng trên ảnh trước.");

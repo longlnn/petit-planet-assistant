@@ -115,6 +115,24 @@ class TestConfigAndSafety(unittest.TestCase):
         self.assertEqual(len(ctrl.held_inputs), 0)
         self.assertEqual(ctrl.raw_events[-1], ("up", "mouse_left"))
 
+    def test_seed_builtin_templates_preserves_user_crops(self) -> None:
+        from petit_assistant.config import seed_builtin_templates
+
+        builtin_dir = Path(self.tmpdir.name) / "builtin"
+        target_dir = Path(self.tmpdir.name) / "user_templates"
+        builtin_dir.mkdir(parents=True, exist_ok=True)
+        target_dir.mkdir(parents=True, exist_ok=True)
+
+        (builtin_dir / "fishing_bite.png").write_bytes(b"BUILTIN_BITE")
+        (builtin_dir / "cook_button.png").write_bytes(b"BUILTIN_COOK")
+        # User already has their own custom fishing_bite.png -> must NOT be overwritten!
+        (target_dir / "fishing_bite.png").write_bytes(b"USER_CUSTOM_BITE")
+
+        copied = seed_builtin_templates(target_dir, builtin_dir=builtin_dir, overwrite=False)
+        self.assertEqual(copied, ["cook_button.png"])
+        self.assertEqual((target_dir / "fishing_bite.png").read_bytes(), b"USER_CUSTOM_BITE")
+        self.assertEqual((target_dir / "cook_button.png").read_bytes(), b"BUILTIN_COOK")
+
 
 if __name__ == "__main__":
     unittest.main()

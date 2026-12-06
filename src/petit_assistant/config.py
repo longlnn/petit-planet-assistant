@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
+import shutil
 import sys
 from typing import Any
 
@@ -23,7 +24,31 @@ PROJECT_ROOT = (
 )
 DEFAULT_CONFIG_PATH = BUNDLE_ROOT / "config" / "default_config.json"
 SEED_DATA_PATH = BUNDLE_ROOT / "config" / "seed_companion_data.json"
+BUILTIN_TEMPLATES_DIR = BUNDLE_ROOT / "templates_builtin"
 USER_CONFIG_PATH = PROJECT_ROOT / "config" / "user_config.json"
+
+
+def seed_builtin_templates(
+    target_dir: Path,
+    builtin_dir: Path | None = None,
+    overwrite: bool = False,
+) -> list[str]:
+    """Copy pre-bundled `.png` templates into the user's writable `templates/` directory.
+
+    By default (`overwrite=False`), preserves any custom templates the user has already cropped.
+    """
+    src_dir = Path(builtin_dir or BUILTIN_TEMPLATES_DIR)
+    dst_dir = Path(target_dir)
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    if not src_dir.is_dir():
+        return []
+    copied: list[str] = []
+    for png in sorted(src_dir.glob("*.png")):
+        dst = dst_dir / png.name
+        if overwrite or not dst.exists():
+            shutil.copy2(png, dst)
+            copied.append(png.name)
+    return copied
 
 
 def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:

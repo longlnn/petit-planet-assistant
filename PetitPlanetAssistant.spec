@@ -10,6 +10,7 @@ datas = [
     (str(ROOT / "config" / "default_config.json"), "config"),
     (str(ROOT / "config" / "seed_companion_data.json"), "config"),
     (str(ROOT / "src" / "petit_assistant" / "web" / "static"), "web/static"),
+    (str(ROOT / "templates_builtin"), "templates_builtin"),
 ]
 
 hiddenimports = [

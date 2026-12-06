@@ -19,7 +19,7 @@ from ..companion.flowers import (
     find_recipes_for,
     generate_optimal_layout,
 )
-from ..config import BUNDLE_ROOT, IS_FROZEN, ConfigManager
+from ..config import BUNDLE_ROOT, IS_FROZEN, ConfigManager, seed_builtin_templates
 from ..tasks.runner import TaskOrchestrator
 
 STATIC_DIR = (BUNDLE_ROOT / "web" / "static") if IS_FROZEN else (Path(__file__).resolve().parent / "static")
@@ -257,6 +257,16 @@ class AssistantWebApp:
                 int(win_cfg.get("reference_height", 1080)),
             )
             return self._json_resp({"config": updated})
+        if path == "/api/templates/restore-defaults":
+            overwrite = bool(body.get("overwrite", False))
+            restored = seed_builtin_templates(self.config_manager.resolve_path("templates_dir"), overwrite=overwrite)
+            self.orchestrator.vision.clear_cache()
+            return self._json_resp(
+                {
+                    "restored": restored,
+                    "templates": self.orchestrator.vision.list_templates(),
+                }
+            )
         if path == "/api/calibrate/crop":
             name = sanitize_template_filename(str(body.get("template_name", "")))
             norm_box = body.get("norm_box", [])

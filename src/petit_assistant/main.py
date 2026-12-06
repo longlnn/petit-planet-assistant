@@ -12,7 +12,7 @@ import webbrowser
 
 from .calibrate.tool import RECOMMENDED_TEMPLATES, run_interactive_cli_calibrator
 from .companion.db import CompanionDB
-from .config import IS_FROZEN, PROJECT_ROOT, SEED_DATA_PATH, ConfigManager
+from .config import IS_FROZEN, PROJECT_ROOT, SEED_DATA_PATH, ConfigManager, seed_builtin_templates
 from .core.feedback import HudOverlay
 from .core.window_win import IS_WINDOWS, WindowManager
 from .tasks.runner import TaskOrchestrator
@@ -77,9 +77,10 @@ def _configure_hidden_streams(cfg_mgr: ConfigManager) -> None:
 
 def cmd_serve(cfg_mgr: ConfigManager, host: str, port: int, open_browser: bool, force_mock: bool) -> int:
     _configure_hidden_streams(cfg_mgr)
-    # Ensure writable runtime folders exist next to the EXE / project root
+    # Ensure writable runtime folders exist next to the EXE / project root and seed pre-bundled templates
     for rel_key in ("templates_dir", "logs_dir"):
         cfg_mgr.resolve_path(rel_key).mkdir(parents=True, exist_ok=True)
+    seed_builtin_templates(cfg_mgr.resolve_path("templates_dir"), overwrite=False)
     db_path = cfg_mgr.resolve_path("db_path")
     db_path.parent.mkdir(parents=True, exist_ok=True)
     seed_path = SEED_DATA_PATH
