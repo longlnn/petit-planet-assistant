@@ -17,7 +17,7 @@
         </div>
         <nav class="tabs">
           <button class="tab active" data-tab="automation">🤖 Tự động</button>
-          <button class="tab" data-tab="calibration">⚡ Quét Pixel</button>
+          <button class="tab" data-tab="calibration">⚙️ Cài đặt</button>
           <button class="tab" data-tab="flowers">🌸 Lai tạo Hoa</button>
           <button class="tab" data-tab="daily">🌱 Hằng ngày</button>
         </nav>
@@ -28,7 +28,7 @@
           <input type="checkbox" id="dry-run-toggle" checked />
           <span id="dry-run-label">Dry-Run (An toàn)</span>
         </label>
-        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.14</button>
+        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.15</button>
         <button id="btn-theme-toggle" class="icon-btn" onclick="toggleTheme()" title="Chuyển giao diện Sáng / Tối">☀️</button>
         <button id="btn-shutdown" class="icon-btn icon-btn-danger" title="End Task toàn bộ ứng dụng, HUD và đóng cửa sổ app">⏻ Tắt hẳn</button>
       </div>
@@ -352,58 +352,20 @@
           </section>
 
           <!-- =========================================================
-               TAB 2: PURE-PIXEL DIAGNOSTICS & GAME SETTINGS
+               TAB 2: GAME SETTINGS & PURE-PIXEL DIAGNOSTICS
                ========================================================= -->
           <section id="tab-calibration" class="tab-panel">
             <div class="grid-2">
-              <div class="card">
-                <div class="card-head">
-                  <h3>⚡ Xem màn hình game &amp; Quét Pixel trực tiếp</h3>
-                  <span class="hint-tag">0 ảnh mẫu · &lt;1ms/khung</span>
-                </div>
-                <p class="desc">
-                  Toàn bộ tính năng (Câu cá, Nấu ăn, Tự nhặt <code>[F]</code>, Qua thoại, Tự ăn <code>[Z]</code>) đều dùng <strong>quét pixel màu &amp; hình học trực tiếp</strong> — không cần cắt hay cài ảnh mẫu, tự thích ứng mọi độ phân giải.
-                </p>
-                <div class="form-row">
-                  <select id="snapshot-select" style="flex:1;" onchange="loadSelectedSnapshot()"></select>
-                  <button class="btn btn-secondary btn-sm" onclick="refreshPreview(0)">📸 Chụp ngay</button>
-                  <button class="btn btn-secondary btn-sm" onclick="refreshPreview(3)">⏱ Chụp 3s</button>
-                  <button class="btn btn-primary btn-sm" onclick="runPixelDiagnostics(true)">⚡ Quét Pixel thử</button>
-                </div>
-                <div class="canvas-wrap">
-                  <canvas id="calib-canvas" width="640" height="360"></canvas>
-                </div>
-                <div id="pixel-diag-summary" class="muted small">Bấm <strong>⚡ Quét Pixel thử</strong> khi đang mở game để xem tốc độ (ms) và tín hiệu từng bộ quét pixel.</div>
-
-                <div class="mt-12">
-                  <div class="section-label" style="margin-bottom:6px;">🪟 Chọn cửa sổ game &amp; phím chụp ảnh (<code id="inline-cap-hotkey">F10</code>)</div>
+              <div class="stack-col">
+                <div class="card">
+                  <div class="card-head">
+                    <h3>🪟 Chọn cửa sổ game Petit Planet</h3>
+                  </div>
+                  <p class="desc">App tự nhận diện cửa sổ game; chỉ cần ghim thủ công nếu bạn mở nhiều cửa sổ trùng tên.</p>
                   <div class="form-row">
                     <select id="window-select" style="flex:1;"></select>
                     <button class="btn btn-secondary btn-sm" onclick="refreshWindowsList()">🔄 Quét</button>
                     <button class="btn btn-secondary btn-sm" onclick="selectGameWindow()">📌 Ghim</button>
-                  </div>
-                  <div class="form-row">
-                    <select id="cfg-capture-hotkey">
-                      <option value="F10">F10 (Khuyên dùng)</option>
-                      <option value="PrintScreen">PrintScreen (PrtSc)</option>
-                      <option value="F8">F8</option>
-                      <option value="F7">F7</option>
-                      <option value="F6">F6</option>
-                      <option value="F11">F11</option>
-                    </select>
-                    <button class="btn btn-secondary btn-sm" onclick="saveCaptureHotkey()">💾 Gán phím chụp</button>
-                  </div>
-                </div>
-              </div>
-
-              <div class="stack-col">
-                <div class="card">
-                  <div class="card-head">
-                    <h3>⚡ Bộ quét Pixel thuần (10 cảm biến)</h3>
-                    <button class="btn btn-secondary btn-sm" onclick="runPixelDiagnostics(false)">🔄 Quét lại</button>
-                  </div>
-                  <div id="pixel-diag-list" class="list-stack scroll-list">
-                    <div class="muted">Chưa chạy kiểm tra. Bấm <strong>⚡ Quét Pixel thử</strong> để đo tốc độ thực tế trên màn hình game Petit Planet.</div>
                   </div>
                 </div>
 
@@ -418,6 +380,23 @@
                     <label class="checkbox-inline full-span"><input type="checkbox" id="cfg-autofocus" checked /> Tự chuyển sang cửa sổ game khi bấm Chạy</label>
                     <div class="full-span"><button type="submit" class="btn btn-primary btn-sm">💾 Lưu cấu hình</button></div>
                   </form>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <h3>⚡ Bộ quét Pixel thuần (11 cảm biến)</h3>
+                  <div class="btn-inline">
+                    <button class="btn btn-primary btn-sm" onclick="runPixelDiagnostics(true)">⚡ Quét Pixel thử</button>
+                    <button class="btn btn-secondary btn-sm" onclick="runPixelDiagnostics(false)">🔄 Quét lại</button>
+                  </div>
+                </div>
+                <p class="desc">
+                  Toàn bộ tính năng chạy bằng <strong>quét pixel màu &amp; hình học trực tiếp (&lt;1ms/khung)</strong> — không cần hiệu chỉnh hay cắt bất kỳ ảnh mẫu nào.
+                </p>
+                <div id="pixel-diag-summary" class="muted small" style="margin-bottom:10px;">Bấm <strong>⚡ Quét Pixel thử</strong> khi đang mở game để đo tốc độ thực tế (ms) của từng cảm biến pixel.</div>
+                <div id="pixel-diag-list" class="list-stack scroll-list">
+                  <div class="muted">Chưa chạy kiểm tra. Bấm <strong>⚡ Quét Pixel thử</strong> để đo tốc độ quét pixel trực tiếp trên màn hình game Petit Planet.</div>
                 </div>
               </div>
             </div>
@@ -526,8 +505,8 @@
             <details class="safety-chip">
               <summary>🛡️ Phím tắt</summary>
               <div class="safety-popover">
-                <p><strong>An toàn:</strong> Chỉ dùng chụp màn hình (OpenCV/OCR) và phím chuột chuẩn Windows (<code>SendInput</code>), <strong>không can thiệp bộ nhớ game</strong>. Tự dừng ngay khi gặp CAPTCHA hoặc mất focus.</p>
-                <p><strong>Phím tắt toàn cục:</strong> <code>F7</code> Đổi mục · <code>F8</code> Ghi lộ trình · <code>F9</code> Bật/Tắt · <code>Mouse4</code> Nhặt đồ · <code id="badge-cap-hotkey">F10</code> Chụp mẫu · <code>F12</code> Dừng khẩn cấp.</p>
+                <p><strong>An toàn:</strong> Chỉ dùng quét pixel màn hình (OpenCV) và phím chuột chuẩn Windows (<code>SendInput</code>), <strong>không can thiệp bộ nhớ game</strong>. Tự dừng ngay khi gặp CAPTCHA hoặc mất focus.</p>
+                <p><strong>Phím tắt toàn cục:</strong> <code>F7</code> Đổi mục · <code>F8</code> Ghi lộ trình · <code>F9</code> Bật/Tắt · <code>Mouse4</code> Thám hiểm/Nhặt · <code>F12</code> Dừng khẩn cấp.</p>
               </div>
             </details>
           </div>
@@ -557,8 +536,8 @@
               <span class="quick-tile-sub">Công thức · Sơ đồ</span>
             </button>
             <button class="quick-tile" onclick="switchMainTab('calibration')">
-              <span>⚡ Quét Pixel &amp; Cài đặt</span>
-              <span class="quick-tile-sub">0 ảnh mẫu · &lt;1ms</span>
+              <span>⚙️ Cài đặt &amp; Pixel</span>
+              <span class="quick-tile-sub">Cửa sổ · Test ms</span>
             </button>
             <button class="quick-tile" onclick="switchMainTab('daily')">
               <span>🌱 Việc hằng ngày</span>
@@ -570,7 +549,7 @@
           <div class="resident-quick-card" style="flex-direction:column;align-items:stretch;gap:6px;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
               <span style="font-size:12px;font-weight:700;">🚀 Cập nhật GitHub</span>
-              <span id="upd-ver-badge" class="badge">v1.0.14</span>
+              <span id="upd-ver-badge" class="badge">v1.0.15</span>
             </div>
             <div id="upd-status-msg" class="resident-quick-sub">Tự kiểm tra Release mới nhất trên GitHub</div>
             <div id="upd-progress-wrap" class="progress-bar hidden"><div id="upd-progress-fill" class="progress-fill"></div></div>

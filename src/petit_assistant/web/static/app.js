@@ -3,14 +3,6 @@ const state = {
   config: null,
   companion: null,
   flowers: null,
-  recommendedTemplates: [],
-  installedTemplates: [],
-  calibImage: null,
-  cropRect: null, // normalized [x, y, w, h]
-  dragging: false,
-  dragStart: null,
-  lastSnapshotSeq: 0,
-  activeSnapshotId: null,
 };
 
 function showToast(msg) {
@@ -291,14 +283,12 @@ async function saveAndStartCooking() {
     const mode = document.getElementById("cook-mode").value;
     const rawTarget = Number(document.getElementById("cook-target").value);
     const targetCount = Number.isFinite(rawTarget) ? Math.max(0, rawTarget) : 0;
-    const targetDish = (document.getElementById("cook-target-dish")?.value || "").trim();
     await api("/api/config", {
       method: "POST",
       body: JSON.stringify({
         tasks: {
           cooking: {
             mode,
-            target_dish_template: targetDish,
             target_count: targetCount,
             open_kitchen_with_f: document.getElementById("cook-open-f").checked,
             open_kitchen_wait_sec: Number(document.getElementById("cook-open-wait").value) || 1.2,
@@ -315,131 +305,6 @@ async function saveAndStartCooking() {
     await startTask("cooking");
   } catch (err) {
     showToast("Không thể chạy Nấu ăn: " + err.message);
-  }
-}
-
-function formatDishLabel(filename) {
-  if (!filename) return "Mặc định";
-  const stem = filename.replace(/^dish_/i, "").replace(/\.png$/i, "");
-  return stem.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) || filename;
-}
-
-function renderDishGallery() {
-  const wrap = document.getElementById("cook-dish-gallery");
-  const hiddenInput = document.getElementById("cook-target-dish");
-  if (!wrap || !hiddenInput) return;
-  const selected = (hiddenInput.value || "").trim();
-  const dishFiles = (state.installedTemplates || []).filter((name) => name.startsWith("dish_"));
-  const tiles = [
-    `<div class="dish-tile ${selected === "" ? "selected" : ""}" onclick="selectDishTemplate('')">
-       <div class="dish-thumb">⭐</div>
-       <div class="dish-label" title="Dùng vị trí chuột hoặc nút Nấu Ăn">Mặc định</div>
-     </div>`,
-  ];
-  const bust = Date.now();
-  for (const fname of dishFiles) {
-    const isSel = selected === fname;
-    const label = formatDishLabel(fname);
-    const delBtn = fname.startsWith("dish_")
-      ? `<button class="dish-del-btn" title="Xóa ảnh món này" onclick="deleteDishTemplate(event, '${escapeHtml(fname)}')">✕</button>`
-      : "";
-    tiles.push(
-      `<div class="dish-tile ${isSel ? "selected" : ""}" onclick="selectDishTemplate('${escapeHtml(fname)}')">
-         ${delBtn}
-         <img class="dish-thumb" src="/api/templates/${encodeURIComponent(fname)}?t=${bust}" alt="${escapeHtml(label)}" />
-         <div class="dish-label" title="${escapeHtml(fname)}">${escapeHtml(label)}</div>
-       </div>`
-    );
-  }
-  wrap.innerHTML = tiles.join("");
-}
-
-async function selectDishTemplate(filename) {
-  const hiddenInput = document.getElementById("cook-target-dish");
-  if (hiddenInput) hiddenInput.value = filename || "";
-  renderDishGallery();
-  try {
-    await api("/api/config", {
-      method: "POST",
-      body: JSON.stringify({ tasks: { cooking: { target_dish_template: filename || "" } } }),
-    });
-    const label = formatDishLabel(filename);
-    showToast(`Đã chọn món để nấu: ${label}`);
-  } catch (err) {
-    showToast("Lỗi chọn món ăn: " + err.message);
-  }
-}
-
-async function deleteDishTemplate(ev, filename) {
-  ev.stopPropagation();
-  try {
-    await api(`/api/templates/${encodeURIComponent(filename)}`, { method: "DELETE" });
-    await loadConfig();
-    showToast(`Đã xóa ảnh món ${formatDishLabel(filename)}.`);
-  } catch (err) {
-    showToast("Không xóa được ảnh món: " + err.message);
-  }
-}
-
-function openNewDishCalibrator() {
-  const raw = window.prompt("Nhập tên ngắn cho món ăn mới (không dấu, vd: sup_nam, ca_nuong, sinh_to):", "mon_an_1");
-  if (raw === null) return;
-  const slug = raw
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/gi, "d")
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "_")
-    .replace(/^_+|_+$/g, "") || "mon_an_1";
-  const dishInput = document.getElementById("calib-custom-dish-name");
-  if (dishInput) dishInput.value = slug;
-  const tabBtn = document.querySelector('.tab[data-tab="calibration"]');
-  if (tabBtn) tabBtn.click();
-  showToast(`Hãy nhấn F10 (hoặc 📸 Chụp ngay) khi đang mở bếp, khoanh ảnh món '${slug}' rồi bấm '🍳 Lưu ảnh món ăn'!`);
-}
-
-async function saveCroppedDishTemplate() {
-  if (!state.cropRect || state.cropRect[2] < 0.005 || state.cropRect[3] < 0.005) {
-    showToast("Hãy kéo chuột khoanh hình món ăn trên ảnh chụp trước.");
-    return;
-  }
-  const input = document.getElementById("calib-custom-dish-name");
-  const raw = (input?.value || "").trim();
-  if (!raw) {
-    showToast("Hãy nhập tên ngắn cho món ăn (vd: sup_nam, ca_nuong) trước khi lưu.");
-    if (input) input.focus();
-    return;
-  }
-  const slug = raw
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/gi, "d")
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  if (!slug) {
-    showToast("Tên món ăn không hợp lệ — hãy dùng chữ cái hoặc số (vd: sup_nam).");
-    return;
-  }
-  const filename = slug.startsWith("dish_") ? `${slug}.png` : `dish_${slug}.png`;
-  try {
-    await api("/api/calibrate/crop", {
-      method: "POST",
-      body: JSON.stringify({
-        template_name: filename,
-        norm_box: state.cropRect,
-        snapshot_id: state.activeSnapshotId,
-      }),
-    });
-    await api("/api/config", {
-      method: "POST",
-      body: JSON.stringify({ tasks: { cooking: { target_dish_template: filename } } }),
-    });
-    if (input) input.value = "";
-    await loadConfig();
-    showToast(`🍳 Đã lưu ảnh món '${formatDishLabel(filename)}' và tự chọn sẵn để nấu!`);
-  } catch (err) {
-    showToast("Không thể lưu ảnh món ăn: " + err.message);
   }
 }
 
@@ -658,12 +523,6 @@ function renderStatus(data) {
   dryToggle.checked = Boolean(data.dry_run);
   document.getElementById("dry-run-label").textContent = data.dry_run ? "Dry-Run (An toàn)" : "LIVE INPUT";
 
-  const capKey = data.capture_hotkey || "F10";
-  const bCap = document.getElementById("badge-cap-hotkey");
-  const iCap = document.getElementById("inline-cap-hotkey");
-  if (bCap) bCap.textContent = capKey;
-  if (iCap) iCap.textContent = capKey;
-
   if (data.hud_preview) {
     const hp = document.getElementById("hud-preview-pill");
     if (hp) {
@@ -708,15 +567,6 @@ function renderStatus(data) {
   };
   renderNamedRoute(allRoutes.home_gather, "Lộ trình Thám hiểm", "route-explore-text", "btn-explore-rec-start", "btn-explore-rec-stop");
 
-  renderSnapshotSelector(data.snapshots || []);
-  if ((data.snapshot_seq || 0) > state.lastSnapshotSeq) {
-    state.lastSnapshotSeq = data.snapshot_seq;
-    const newest = (data.snapshots || [])[0];
-    if (newest && newest.has_image && newest.id !== state.activeSnapshotId) {
-      loadSnapshotById(newest.id, true);
-    }
-  }
-
   for (const [key, info] of Object.entries(data.tasks || {})) {
     const stEl = document.getElementById(`state-${key}`);
     const mEl = document.getElementById(`metrics-${key}`);
@@ -747,37 +597,10 @@ function renderStatus(data) {
     .join("") || '<div class="muted">Chưa có thao tác nào được ghi nhận.</div>';
 }
 
-// ---------- Calibration & Config ----------
+// ---------- Config & Pure-Pixel Diagnostics ----------
 async function loadConfig() {
   const data = await api("/api/config");
   state.config = data.config;
-  state.recommendedTemplates = data.recommended_templates || [];
-  state.installedTemplates = data.installed_templates || [];
-
-  const sel = document.getElementById("calib-template-select");
-  if (sel) {
-    sel.innerHTML = state.recommendedTemplates
-      .map((t) => `<option value="${escapeHtml(t.file)}">${escapeHtml(t.file)} — ${escapeHtml(t.desc)}</option>`)
-      .join("");
-  }
-
-  const checklist = document.getElementById("template-checklist");
-  if (checklist) {
-    checklist.innerHTML = state.recommendedTemplates
-      .map((t) => {
-        const ok = state.installedTemplates.includes(t.file);
-        return `
-          <div class="item-row">
-            <div>
-              <div class="item-title"><code>${escapeHtml(t.file)}</code></div>
-              <div class="item-sub">${escapeHtml(t.desc)} (ROI: <code>${escapeHtml(t.roi)}</code>)</div>
-            </div>
-            <span class="badge ${ok ? "badge-ready" : "badge-miss"}">${ok ? "Đã có" : "Chưa cắt"}</span>
-          </div>
-        `;
-      })
-      .join("");
-  }
 
   const kb = state.config.keybinds || {};
   const sf = state.config.safety || {};
@@ -807,9 +630,6 @@ async function loadConfig() {
 
   document.getElementById("cfg-interact").value = kb.interact || "f";
   document.getElementById("cfg-max-min").value = sf.max_session_minutes || 60;
-  if (document.getElementById("cfg-capture-hotkey")) {
-    document.getElementById("cfg-capture-hotkey").value = sf.capture_hotkey || "F10";
-  }
   document.getElementById("cfg-foreground").checked = Boolean(wn.require_foreground);
   document.getElementById("cfg-autofocus").checked = wn.auto_focus_on_start !== false;
 
@@ -855,12 +675,7 @@ async function loadConfig() {
     document.getElementById("cook-esc-wait").value = ck.esc_to_summary_sec ?? 0.9;
     document.getElementById("cook-confirm-wait").value = ck.confirm_wait_sec ?? 1.0;
     document.getElementById("cook-stop-static").checked = ck.stop_on_static_screen !== false;
-    if (document.getElementById("cook-target-dish")) {
-      document.getElementById("cook-target-dish").value = ck.target_dish_template || "";
-    }
-    renderDishGallery();
   }
-  drawCalibCanvas();
 }
 
 async function saveQuickConfig(e) {
@@ -888,81 +703,10 @@ async function saveQuickConfig(e) {
   }
 }
 
-const canvas = document.getElementById("calib-canvas");
-const ctx = canvas ? canvas.getContext("2d") : null;
-
-function drawCalibCanvas() {
-  if (!canvas || !ctx) return;
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  if (state.calibImage) {
-    ctx.drawImage(state.calibImage, 0, 0, canvas.width, canvas.height);
-  } else {
-    ctx.fillStyle = "#10162b";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#9aa7cc";
-    ctx.font = "14px sans-serif";
-    ctx.fillText("Bấm '📸 Chụp ngay' hoặc '⚡ Quét Pixel thử' khi mở game Petit Planet.", 24, 180);
-  }
-  const selEl = document.getElementById("calib-template-select");
-  if (selEl && state.config?.rois) {
-    const rec = state.recommendedTemplates.find((t) => t.file === selEl.value);
-    const roi = rec ? state.config.rois[rec.roi] : null;
-    if (Array.isArray(roi) && roi.length === 4) {
-      const [rx, ry, rw, rh] = roi;
-      ctx.save();
-      ctx.setLineDash([6, 4]);
-      ctx.strokeStyle = "#ffbe5c";
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(rx * canvas.width, ry * canvas.height, rw * canvas.width, rh * canvas.height);
-      ctx.restore();
-    }
-  }
-  if (state.cropRect) {
-    const [nx, ny, nw, nh] = state.cropRect;
-    ctx.strokeStyle = "#7ce0c3";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(nx * canvas.width, ny * canvas.height, nw * canvas.width, nh * canvas.height);
-    ctx.fillStyle = "rgba(124, 224, 195, 0.18)";
-    ctx.fillRect(nx * canvas.width, ny * canvas.height, nw * canvas.width, nh * canvas.height);
-  }
-}
-
-function getCanvasNormPos(evt) {
-  const rect = canvas.getBoundingClientRect();
-  return [
-    Math.max(0, Math.min(1, (evt.clientX - rect.left) / rect.width)),
-    Math.max(0, Math.min(1, (evt.clientY - rect.top) / rect.height)),
-  ];
-}
-
-if (canvas && document.getElementById("calib-template-select")) {
-  canvas.addEventListener("mousedown", (e) => {
-    state.dragging = true;
-    state.dragStart = getCanvasNormPos(e);
-    state.cropRect = [state.dragStart[0], state.dragStart[1], 0.01, 0.01];
-    drawCalibCanvas();
-  });
-  canvas.addEventListener("mousemove", (e) => {
-    if (!state.dragging || !state.dragStart) return;
-    const [cx, cy] = getCanvasNormPos(e);
-    const [sx, sy] = state.dragStart;
-    const x = Math.min(sx, cx);
-    const y = Math.min(sy, cy);
-    const w = Math.abs(cx - sx);
-    const h = Math.abs(cy - sy);
-    state.cropRect = [x, y, w, h];
-    const coordsEl = document.getElementById("calib-coords");
-    if (coordsEl) coordsEl.textContent = `ROI chuẩn hóa: [${x.toFixed(3)}, ${y.toFixed(3)}, ${w.toFixed(3)}, ${h.toFixed(3)}]`;
-    drawCalibCanvas();
-  });
-  window.addEventListener("mouseup", () => { state.dragging = false; });
-  document.getElementById("calib-template-select").addEventListener("change", drawCalibCanvas);
-}
-
 async function runPixelDiagnostics(switchToGame = true) {
   const listEl = document.getElementById("pixel-diag-list");
   const sumEl = document.getElementById("pixel-diag-summary");
-  if (sumEl) sumEl.textContent = "Đang quét 10 cảm biến pixel trực tiếp trên khung hình game...";
+  if (sumEl) sumEl.textContent = "Đang quét 11 cảm biến pixel trực tiếp trên khung hình game...";
   try {
     const data = await api(`/api/pixel/diagnostics?switch=${switchToGame ? 1 : 0}`);
     if (!data.ok) {
@@ -971,12 +715,13 @@ async function runPixelDiagnostics(switchToGame = true) {
       showToast(data.error || "Chưa có khung hình game.");
       return;
     }
-    const hits = (data.checks || []).filter((c) => c.found).length;
+    const checks = data.checks || [];
+    const hits = checks.filter((c) => c.found).length;
     if (sumEl) {
-      sumEl.textContent = `⚡ Quét xong 10 bộ cảm biến pixel (${data.width}×${data.height}) trong ${data.total_ms}ms · Phát hiện ${hits} tín hiệu!`;
+      sumEl.textContent = `⚡ Quét xong ${checks.length} cảm biến pixel (${data.width}×${data.height}) trong ${data.total_ms}ms · Phát hiện ${hits} tín hiệu!`;
     }
     if (listEl) {
-      listEl.innerHTML = (data.checks || [])
+      listEl.innerHTML = checks
         .map((c) => `
           <div class="item-row">
             <div>
@@ -988,7 +733,7 @@ async function runPixelDiagnostics(switchToGame = true) {
         `)
         .join("");
     }
-    showToast(`⚡ Quét 10 cảm biến pixel xong trong ${data.total_ms}ms!`);
+    showToast(`⚡ Quét ${checks.length} cảm biến pixel xong trong ${data.total_ms}ms!`);
   } catch (err) {
     if (sumEl) sumEl.textContent = "Lỗi quét pixel: " + err.message;
     showToast("Lỗi quét pixel: " + err.message);
@@ -1032,129 +777,6 @@ async function selectGameWindow() {
     showToast(`Đã đặt cửa sổ game: ${title}`);
   } catch (err) {
     showToast("Lỗi đặt cửa sổ game: " + err.message);
-  }
-}
-
-function renderSnapshotSelector(snapshots) {
-  const sel = document.getElementById("snapshot-select");
-  if (!sel) return;
-  if (!snapshots.length) {
-    sel.innerHTML = '<option value="">(Chưa có ảnh chụp trong phiên này)</option>';
-    return;
-  }
-  const current = String(state.activeSnapshotId || snapshots[0].id);
-  sel.innerHTML = snapshots
-    .map((s) => {
-      const selected = String(s.id) === current ? "selected" : "";
-      return `<option value="${s.id}" ${selected}>Ảnh #${s.id} · ${fmtTime(s.timestamp)} · ${escapeHtml(s.source)} (${s.width}x${s.height})</option>`;
-    })
-    .join("");
-}
-
-async function saveCaptureHotkey() {
-  const key = document.getElementById("cfg-capture-hotkey").value;
-  try {
-    await api("/api/config", {
-      method: "POST",
-      body: JSON.stringify({ safety: { capture_hotkey: key } }),
-    });
-    await pollStatus();
-    showToast(`Đã gán phím chụp trong game: ${key}! Bạn có thể nhấn ${key} bất cứ lúc nào khi đang chơi.`);
-  } catch (err) {
-    showToast("Lỗi gán phím chụp: " + err.message);
-  }
-}
-
-async function loadSnapshotById(snapId, silent = false) {
-  try {
-    const res = await fetch(`/api/snapshots/${snapId}.jpg?t=${Date.now()}`);
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const objUrl = URL.createObjectURL(blob);
-    const img = new Image();
-    img.onload = () => {
-      state.calibImage = img;
-      state.activeSnapshotId = snapId;
-      drawCalibCanvas();
-      URL.revokeObjectURL(objUrl);
-      if (silent) {
-        showToast(`📸 Đã tự tải ảnh chụp mới #${snapId} từ trong game!`);
-      }
-    };
-    img.src = objUrl;
-  } catch (_) {}
-}
-
-function loadSelectedSnapshot() {
-  const val = document.getElementById("snapshot-select").value;
-  if (val) loadSnapshotById(Number(val), false);
-}
-
-async function refreshPreview(delaySec = 0) {
-  if (delaySec > 0) {
-    showToast(`Đếm ngược ${delaySec} giây — hãy Alt+Tab sang cửa sổ game Petit Planet ngay!`);
-  } else {
-    showToast("Đang tự chuyển sang cửa sổ game để chụp...");
-  }
-  try {
-    const url = `/api/preview.jpg?switch=1&delay=${encodeURIComponent(delaySec)}&t=${Date.now()}`;
-    const res = await fetch(url);
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.error || `HTTP ${res.status}`);
-    }
-    const blob = await res.blob();
-    const objUrl = URL.createObjectURL(blob);
-    const img = new Image();
-    img.onload = () => {
-      state.calibImage = img;
-      drawCalibCanvas();
-      URL.revokeObjectURL(objUrl);
-      showToast("Đã chụp khung hình mới từ cửa sổ game!");
-    };
-    img.src = objUrl;
-  } catch (err) {
-    showToast("Không chụp được game: " + err.message);
-  }
-}
-
-async function restoreBuiltinTemplates() {
-  try {
-    const res = await api("/api/templates/restore-defaults", {
-      method: "POST",
-      body: JSON.stringify({ overwrite: false }),
-    });
-    await loadConfig();
-    const n = (res.restored || []).length;
-    showToast(
-      n > 0
-        ? `📦 Đã khôi phục ${n} ảnh mẫu tích hợp sẵn vào templates/!`
-        : "Tất cả ảnh mẫu tích hợp sẵn đã có đủ (hoặc chưa có ảnh trong templates_builtin/)."
-    );
-  } catch (err) {
-    showToast("Lỗi khôi phục ảnh mẫu: " + err.message);
-  }
-}
-
-async function saveCroppedTemplate() {
-  if (!state.cropRect || state.cropRect[2] < 0.005 || state.cropRect[3] < 0.005) {
-    showToast("Hãy kéo chuột khoanh vùng biểu tượng trên ảnh trước.");
-    return;
-  }
-  const templateName = document.getElementById("calib-template-select").value;
-  try {
-    await api("/api/calibrate/crop", {
-      method: "POST",
-      body: JSON.stringify({
-        template_name: templateName,
-        norm_box: state.cropRect,
-        snapshot_id: state.activeSnapshotId,
-      }),
-    });
-    await loadConfig();
-    showToast(`Đã lưu template ${templateName} và tự căn chỉnh vùng quét ROI!`);
-  } catch (err) {
-    showToast("Không thể lưu template: " + err.message);
   }
 }
 
