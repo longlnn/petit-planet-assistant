@@ -94,15 +94,6 @@ document.querySelectorAll(".tab").forEach((btn) => {
   btn.addEventListener("click", () => switchMainTab(btn.dataset.tab));
 });
 
-async function toggleExploreQuick(enabled) {
-  if (enabled) {
-    highlightSelectedTask("explore_assist");
-    await saveAndStartExplore();
-  } else {
-    await stopTask();
-  }
-}
-
 function switchLogTab(which) {
   const showLogs = which !== "actions";
   document.getElementById("live-logs").classList.toggle("hidden", !showLogs);
@@ -677,10 +668,6 @@ function renderStatus(data) {
     if (hp) {
       hp.innerHTML = `<span style="color:${escapeHtml(data.hud_preview.color)}">●</span> ${escapeHtml(data.hud_preview.headline)}`;
     }
-  }
-  const quickExp = document.getElementById("quick-explore-toggle");
-  if (quickExp) {
-    quickExp.checked = data.status === "running" && data.active_task === "explore_assist";
   }
 
   const aeBadge = document.getElementById("ae-count-badge");
