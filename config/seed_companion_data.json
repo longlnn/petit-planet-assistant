@@ -1,0 +1,123 @@
+{
+  "daily_tasks": [
+    {
+      "title": "Thu hoạch & tưới nước khu vườn hành tinh",
+      "category": "farming",
+      "notes": "Ưu tiên các cây đã chín và kiểm tra độ ẩm đất."
+    },
+    {
+      "title": "Dạo bãi biển nhặt vỏ sò & vật phẩm trôi dạt",
+      "category": "beachcombing",
+      "notes": "Kiểm tra dọc bờ biển sau mỗi chu kỳ thủy triều."
+    },
+    {
+      "title": "Câu cá hoàn thành mục tiêu hằng ngày",
+      "category": "fishing",
+      "notes": "Thử câu vào buổi sáng/tối để gặp loài cá khác nhau."
+    },
+    {
+      "title": "Trò chuyện & tặng quà yêu thích cho Neighbors",
+      "category": "neighbors",
+      "notes": "Xem mục Neighbors để chọn đúng quà tăng điểm thân mật."
+    },
+    {
+      "title": "Ghé Galactic Bazaar xem vật phẩm & trao đổi",
+      "category": "bazaar",
+      "notes": "Kiểm tra gian hàng mới và vật phẩm giới hạn ngày."
+    },
+    {
+      "title": "Nấu ăn thử công thức mới hoặc bổ sung thức ăn",
+      "category": "cooking",
+      "notes": "Chuẩn bị món ăn cho chuyến thám hiểm Starsea."
+    }
+  ],
+  "neighbors": [
+    {
+      "name": "Momo (Mẫu - có thể sửa)",
+      "species": "Fuzzy Neighbor",
+      "affinity_level": 3,
+      "favorite_gifts": ["Starberry Jam", "Warm Milk Tea", "Sea Shell Charm"],
+      "disliked_gifts": ["Soggy Boot"],
+      "notes": "Thích đồ ngọt và vật phẩm từ bãi biển. Bạn có thể thêm/sửa tên nhân vật thật trong game."
+    },
+    {
+      "name": "Pebble (Mẫu - có thể sửa)",
+      "species": "Fuzzy Neighbor",
+      "affinity_level": 2,
+      "favorite_gifts": ["Grilled Starfish", "Smooth River Stone", "Herb Soup"],
+      "disliked_gifts": ["Bitter Weed"],
+      "notes": "Thường đi dạo gần bờ biển và hồ câu."
+    },
+    {
+      "name": "Lumi (Mẫu - có thể sửa)",
+      "species": "Fuzzy Neighbor",
+      "affinity_level": 4,
+      "favorite_gifts": ["Nebula Pie", "Dewdrop Flower", "Starsea Coral"],
+      "disliked_gifts": ["Rusty Can"],
+      "notes": "Thích nguyên liệu hiếm từ Starsea và món nướng."
+    }
+  ],
+  "recipes": [
+    {
+      "name": "Starberry Jam",
+      "category": "Tráng miệng",
+      "ingredients": {
+        "Starberry": 3,
+        "Sugar Crystal": 1
+      },
+      "buff": "Quà tặng tăng thân mật cao",
+      "notes": "Dễ nấu từ nông sản thu hoạch hằng ngày."
+    },
+    {
+      "name": "Herb Fish Soup",
+      "category": "Món chính",
+      "ingredients": {
+        "Silver Minnow": 2,
+        "Moon Herb": 2,
+        "Spring Water": 1
+      },
+      "buff": "Hồi thể lực cho chuyến đi Starsea",
+      "notes": "Kết hợp cá câu được và thảo mộc trên hành tinh."
+    },
+    {
+      "name": "Nebula Berry Pie",
+      "category": "Bánh nướng",
+      "ingredients": {
+        "Starberry": 2,
+        "Golden Wheat": 2,
+        "Sweet Milk": 1
+      },
+      "buff": "Món đặc biệt cho tiệc cùng Neighbors",
+      "notes": "Nguyên liệu lấy từ trồng trọt và trao đổi."
+    }
+  ],
+  "inventory": [
+    {"item_name": "Starberry", "category": "Nông sản", "quantity": 8},
+    {"item_name": "Sugar Crystal", "category": "Gia vị", "quantity": 4},
+    {"item_name": "Silver Minnow", "category": "Cá", "quantity": 5},
+    {"item_name": "Moon Herb", "category": "Thảo mộc", "quantity": 6},
+    {"item_name": "Spring Water", "category": "Nguyên liệu", "quantity": 10},
+    {"item_name": "Golden Wheat", "category": "Nông sản", "quantity": 3},
+    {"item_name": "Sweet Milk", "category": "Nguyên liệu", "quantity": 2}
+  ],
+  "events": [
+    {
+      "title": "Reset nhiệm vụ hằng ngày Petit Planet",
+      "event_type": "daily",
+      "schedule_text": "Hằng ngày - 04:00 (giờ server)",
+      "notes": "Làm mới nhiệm vụ hằng ngày, lượt tặng quà và vật phẩm bãi biển."
+    },
+    {
+      "title": "Phiên chợ Galactic Bazaar cuối tuần",
+      "event_type": "weekly",
+      "schedule_text": "Thứ 7 & Chủ Nhật",
+      "notes": "Kiểm tra vật phẩm trang trí giới hạn và giao lưu cùng Planet Tenders khác."
+    },
+    {
+      "title": "Thám hiểm Starsea thu thập nguyên liệu hiếm",
+      "event_type": "exploration",
+      "schedule_text": "Tùy chọn theo lịch cá nhân",
+      "notes": "Chuẩn bị sẵn thức ăn và túi đồ trống trước khi khởi hành."
+    }
+  ]
+}

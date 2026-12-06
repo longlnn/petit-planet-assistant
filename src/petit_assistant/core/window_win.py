@@ -1,0 +1,563 @@
+"""Windows Win32 window discovery, focus switching, DPI awareness, and global hotkey detection.
+
+Safe to import on macOS/Linux (returns clean fallback values when not on Windows).
+"""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import sys
+import threading
+import time
+from typing import Iterable
+
+from .models import Rect, WindowInfo
+
+IS_WINDOWS = sys.platform == "win32"
+
+DEFAULT_EXCLUDE_KEYWORDS = [
+    "assistant",
+    "companion",
+    "calibrator",
+    "google chrome",
+    "microsoft edge",
+    "mozilla firefox",
+    "brave",
+    "opera",
+    "cốc cốc",
+    "coc coc",
+    "windows powershell",
+    "command prompt",
+    "cmd.exe",
+    "visual studio",
+]
+
+VK_MAP: dict[str, int] = {
+    "mouse_left": 0x01,
+    "mouse_right": 0x02,
+    "mouse_middle": 0x04,
+    "mouse_x1": 0x05,
+    "mouse_x2": 0x06,
+    "f1": 0x70,
+    "f2": 0x71,
+    "f3": 0x72,
+    "f4": 0x73,
+    "f5": 0x74,
+    "f6": 0x75,
+    "f7": 0x76,
+    "f8": 0x77,
+    "f9": 0x78,
+    "f10": 0x79,
+    "f11": 0x7A,
+    "f12": 0x7B,
+    "escape": 0x1B,
+    "esc": 0x1B,
+    "space": 0x20,
+    "enter": 0x0D,
+    "tab": 0x09,
+    "shift": 0x10,
+    "ctrl": 0x11,
+    "alt": 0x12,
+    "printscreen": 0x2C,
+    "prtsc": 0x2C,
+    "insert": 0x2D,
+    "pause": 0x13,
+}
+for _ch in "abcdefghijklmnopqrstuvwxyz":
+    VK_MAP[_ch] = ord(_ch.upper())
+for _d in "0123456789":
+    VK_MAP[_d] = ord(_d)
+
+
+def key_name_to_vk(name: str) -> int:
+    key = name.strip().lower()
+    if key in VK_MAP:
+        return VK_MAP[key]
+    raise ValueError(f"Unsupported key name: {name!r}")
+
+
+if IS_WINDOWS:
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    SW_RESTORE = 9
+    SW_SHOW = 5
+
+    class _POINT(ctypes.Structure):
+        _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
+
+    class _RECT(ctypes.Structure):
+        _fields_ = [
+            ("left", wintypes.LONG),
+            ("top", wintypes.LONG),
+            ("right", wintypes.LONG),
+            ("bottom", wintypes.LONG),
+        ]
+
+    _WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+
+def is_user_admin() -> bool:
+    """Return True if running with Administrator privileges on Windows."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def enable_dpi_awareness() -> bool:
+    """Request Per-Monitor DPI awareness on Windows so coordinates match raw screen pixels."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        return True
+    except Exception:
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+            return True
+        except Exception:
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+                return True
+            except Exception:
+                return False
+
+
+def matches_game_title(
+    title: str,
+    include_keywords: Iterable[str],
+    exclude_keywords: Iterable[str],
+) -> bool:
+    """Pure title matcher that includes game titles while rejecting browser/assistant windows."""
+    low = title.strip().lower()
+    if not low:
+        return False
+    if any(ex in low for ex in exclude_keywords if ex):
+        return False
+    return any(inc in low for inc in include_keywords if inc)
+
+
+class WindowManager:
+    """Finds the Petit Planet game window, switches focus for calibration, and reads global hotkeys."""
+
+    def __init__(
+        self,
+        title_keywords: Iterable[str],
+        exclude_keywords: Iterable[str] | None = None,
+        pinned_title: str = "",
+    ) -> None:
+        self.title_keywords = [k.lower() for k in title_keywords if k.strip()]
+        raw_ex = DEFAULT_EXCLUDE_KEYWORDS if exclude_keywords is None else exclude_keywords
+        self.exclude_keywords = [k.lower() for k in raw_ex if k.strip()]
+        self.pinned_title = pinned_title.strip()
+        self._own_pid = os.getpid()
+        if IS_WINDOWS:
+            enable_dpi_awareness()
+
+    def set_keywords(
+        self,
+        title_keywords: Iterable[str],
+        exclude_keywords: Iterable[str] | None = None,
+        pinned_title: str | None = None,
+    ) -> None:
+        self.title_keywords = [k.lower() for k in title_keywords if k.strip()]
+        if exclude_keywords is not None:
+            self.exclude_keywords = [k.lower() for k in exclude_keywords if k.strip()]
+        if pinned_title is not None:
+            self.pinned_title = pinned_title.strip()
+
+    def list_visible_windows(self) -> list[WindowInfo]:
+        """List visible top-level desktop windows on Windows (excluding this process)."""
+        if not IS_WINDOWS:
+            return []
+        windows: list[WindowInfo] = []
+        fg_hwnd = int(user32.GetForegroundWindow())
+        fg_pid_dw = wintypes.DWORD(0)
+        if fg_hwnd:
+            user32.GetWindowThreadProcessId(fg_hwnd, ctypes.byref(fg_pid_dw))
+        fg_pid = int(fg_pid_dw.value)
+
+        def _enum_callback(hwnd: int, _lparam: int) -> bool:
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            pid = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            win_pid = int(pid.value)
+            if win_pid == self._own_pid:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            title = buf.value.strip()
+            if not title:
+                return True
+            rect = _RECT()
+            width, height, sx, sy = 0, 0, 0, 0
+            if user32.GetClientRect(hwnd, ctypes.byref(rect)):
+                width = int(rect.right - rect.left)
+                height = int(rect.bottom - rect.top)
+                pt = _POINT(0, 0)
+                user32.ClientToScreen(hwnd, ctypes.byref(pt))
+                sx, sy = int(pt.x), int(pt.y)
+            # Keep minimized windows too if they have a valid title so we can restore & capture them
+            is_iconic = bool(user32.IsIconic(hwnd))
+            if is_iconic or (width > 200 and height > 200):
+                same_proc_fg = (fg_pid > 0 and win_pid == fg_pid)
+                windows.append(
+                    WindowInfo(
+                        hwnd=int(hwnd),
+                        title=title,
+                        client_rect=Rect(sx, sy, max(0, width), max(0, height)),
+                        is_foreground=(int(hwnd) == fg_hwnd or same_proc_fg),
+                    )
+                )
+            return True
+
+        cb = _WNDENUMPROC(_enum_callback)
+        user32.EnumWindows(cb, 0)
+        return windows
+
+    def find_game_window(self) -> WindowInfo | None:
+        if not IS_WINDOWS:
+            return None
+        all_wins = self.list_visible_windows()
+        # 1. Exact user-pinned window title takes priority (ignores exclude list)
+        if self.pinned_title:
+            pinned_low = self.pinned_title.lower()
+            exact = [w for w in all_wins if w.title.strip().lower() == pinned_low]
+            if exact:
+                exact.sort(
+                    key=lambda w: (w.is_foreground, w.client_rect.width * w.client_rect.height),
+                    reverse=True,
+                )
+                return exact[0]
+        # 2. Keyword match with browser/assistant exclusions
+        matches = [
+            w
+            for w in all_wins
+            if matches_game_title(w.title, self.title_keywords, self.exclude_keywords)
+        ]
+        if not matches:
+            return None
+        matches.sort(
+            key=lambda w: (w.is_foreground, w.client_rect.width * w.client_rect.height),
+            reverse=True,
+        )
+        return matches[0]
+
+    def get_foreground_hwnd(self) -> int | None:
+        if not IS_WINDOWS:
+            return None
+        hwnd = int(user32.GetForegroundWindow())
+        return hwnd or None
+
+    def get_cursor_pos(self) -> tuple[int, int] | None:
+        if not IS_WINDOWS:
+            return None
+        try:
+            pt = _POINT(0, 0)
+            if user32.GetCursorPos(ctypes.byref(pt)):
+                return (int(pt.x), int(pt.y))
+        except Exception:
+            pass
+        return None
+
+    def focus_window(self, hwnd: int) -> bool:
+        """Bring a window to foreground on Windows (restoring if minimized)."""
+        if not IS_WINDOWS or not hwnd:
+            return False
+        try:
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, SW_RESTORE)
+            else:
+                user32.ShowWindow(hwnd, SW_SHOW)
+
+            fg_hwnd = int(user32.GetForegroundWindow())
+            cur_tid = int(kernel32.GetCurrentThreadId())
+            fg_tid = int(user32.GetWindowThreadProcessId(fg_hwnd, None)) if fg_hwnd else 0
+            target_tid = int(user32.GetWindowThreadProcessId(hwnd, None))
+
+            attached_fg = False
+            attached_target = False
+            if fg_tid and fg_tid != cur_tid:
+                attached_fg = bool(user32.AttachThreadInput(fg_tid, cur_tid, True))
+            if target_tid and target_tid != cur_tid:
+                attached_target = bool(user32.AttachThreadInput(target_tid, cur_tid, True))
+            try:
+                user32.BringWindowToTop(hwnd)
+                user32.SetForegroundWindow(hwnd)
+            finally:
+                if attached_target:
+                    user32.AttachThreadInput(target_tid, cur_tid, False)
+                if attached_fg:
+                    user32.AttachThreadInput(fg_tid, cur_tid, False)
+            time.sleep(0.05)
+            return int(user32.GetForegroundWindow()) == int(hwnd)
+        except Exception:
+            return False
+
+    def is_key_pressed(self, key_name: str) -> bool:
+        """Check if a global key (e.g. F12 emergency stop) is currently pressed on Windows."""
+        if not IS_WINDOWS:
+            return False
+        try:
+            vk = key_name_to_vk(key_name)
+            state = user32.GetAsyncKeyState(vk)
+            return bool(state & 0x8000)
+        except Exception:
+            return False
+
+
+class MockWindowManager(WindowManager):
+    """Deterministic window manager for tests and macOS/headless preview."""
+
+    def __init__(
+        self,
+        title: str = "Petit Planet",
+        width: int = 1920,
+        height: int = 1080,
+        is_foreground: bool = True,
+    ) -> None:
+        super().__init__(title_keywords=["Petit Planet", "PetitPlanet"])
+        self._window = WindowInfo(
+            hwnd=1001,
+            title=title,
+            client_rect=Rect(0, 0, width, height),
+            is_foreground=is_foreground,
+        )
+        self.pressed_keys: set[str] = set()
+        self.focus_history: list[int] = []
+
+    def set_foreground(self, foreground: bool) -> None:
+        self._window = WindowInfo(
+            hwnd=self._window.hwnd,
+            title=self._window.title,
+            client_rect=self._window.client_rect,
+            is_foreground=foreground,
+        )
+
+    def list_visible_windows(self) -> list[WindowInfo]:
+        return [self._window]
+
+    def find_game_window(self) -> WindowInfo | None:
+        return self._window
+
+    def get_foreground_hwnd(self) -> int | None:
+        return self._window.hwnd if self._window.is_foreground else 9999
+
+    def get_cursor_pos(self) -> tuple[int, int] | None:
+        return (int(self._window.client_rect.width * 0.82), int(self._window.client_rect.height * 0.85))
+
+    def focus_window(self, hwnd: int) -> bool:
+        self.focus_history.append(int(hwnd))
+        self.set_foreground(int(hwnd) == self._window.hwnd)
+        return True
+
+    def is_key_pressed(self, key_name: str) -> bool:
+        return key_name.strip().lower() in self.pressed_keys
+
+
+class RawMouseTracker:
+    """Captures exact relative mouse movement deltas (dx, dy) via Win32 Raw Input (WM_INPUT).
+
+    Works even when 3D games lock & re-center the cursor every frame. Safe no-op outside Windows.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._dx: int = 0
+        self._dy: int = 0
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._hwnd: int = 0
+
+    def start(self) -> None:
+        if not IS_WINDOWS:
+            return
+        if self._thread and self._thread.is_alive():
+            return
+        with self._lock:
+            self._dx = 0
+            self._dy = 0
+        self._stop_event.clear()
+        self._thread = threading.Thread(target=self._msg_loop, name="raw-mouse-tracker", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        if IS_WINDOWS and self._hwnd:
+            try:
+                ctypes.windll.user32.PostMessageW(self._hwnd, 0x0010, 0, 0)  # WM_CLOSE
+            except Exception:
+                pass
+        t = self._thread
+        if t and t.is_alive() and t is not threading.current_thread():
+            t.join(timeout=0.5)
+
+    def inject_delta(self, dx: int, dy: int) -> None:
+        """Test helper to feed synthetic mouse deltas."""
+        with self._lock:
+            self._dx += int(dx)
+            self._dy += int(dy)
+
+    def consume_delta(self) -> tuple[int, int]:
+        with self._lock:
+            dx, dy = self._dx, self._dy
+            self._dx = 0
+            self._dy = 0
+            return dx, dy
+
+    def _msg_loop(self) -> None:
+        if not IS_WINDOWS:
+            return
+        try:
+            from ctypes import wintypes
+
+            WM_INPUT = 0x00FF
+            WM_CLOSE = 0x0010
+            WM_DESTROY = 0x0002
+            RID_INPUT = 0x10000003
+            RIM_TYPEMOUSE = 0
+            RIDEV_INPUTSINK = 0x00000100
+            HWND_MESSAGE = ctypes.c_void_p(-3)
+
+            LRESULT = ctypes.c_ssize_t
+            WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+            class WNDCLASSEXW(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", wintypes.UINT),
+                    ("style", wintypes.UINT),
+                    ("lpfnWndProc", WNDPROC),
+                    ("cbClsExtra", ctypes.c_int),
+                    ("cbWndExtra", ctypes.c_int),
+                    ("hInstance", wintypes.HINSTANCE),
+                    ("hIcon", wintypes.HICON),
+                    ("hCursor", wintypes.HANDLE),
+                    ("hbrBackground", wintypes.HBRUSH),
+                    ("lpszMenuName", wintypes.LPCWSTR),
+                    ("lpszClassName", wintypes.LPCWSTR),
+                    ("hIconSm", wintypes.HICON),
+                ]
+
+            class RAWINPUTDEVICE(ctypes.Structure):
+                _fields_ = [
+                    ("usUsagePage", wintypes.USHORT),
+                    ("usUsage", wintypes.USHORT),
+                    ("dwFlags", wintypes.DWORD),
+                    ("hwndTarget", wintypes.HWND),
+                ]
+
+            class RAWINPUTHEADER(ctypes.Structure):
+                _fields_ = [
+                    ("dwType", wintypes.DWORD),
+                    ("dwSize", wintypes.DWORD),
+                    ("hDevice", wintypes.HANDLE),
+                    ("wParam", wintypes.WPARAM),
+                ]
+
+            class RAWMOUSE(ctypes.Structure):
+                _fields_ = [
+                    ("usFlags", wintypes.USHORT),
+                    ("_pad", wintypes.USHORT),
+                    ("usButtonFlags", wintypes.USHORT),
+                    ("usButtonData", wintypes.USHORT),
+                    ("ulRawButtons", wintypes.ULONG),
+                    ("lLastX", wintypes.LONG),
+                    ("lLastY", wintypes.LONG),
+                    ("ulExtraInformation", wintypes.ULONG),
+                ]
+
+            class RAWINPUT(ctypes.Structure):
+                _fields_ = [
+                    ("header", RAWINPUTHEADER),
+                    ("mouse", RAWMOUSE),
+                ]
+
+            u32 = ctypes.WinDLL("user32", use_last_error=True)
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+            u32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+            u32.DefWindowProcW.restype = LRESULT
+            u32.GetRawInputData.argtypes = [
+                wintypes.HANDLE,
+                wintypes.UINT,
+                ctypes.c_void_p,
+                ctypes.POINTER(wintypes.UINT),
+                wintypes.UINT,
+            ]
+            u32.GetRawInputData.restype = wintypes.UINT
+            u32.RegisterRawInputDevices.argtypes = [ctypes.POINTER(RAWINPUTDEVICE), wintypes.UINT, wintypes.UINT]
+            u32.RegisterRawInputDevices.restype = wintypes.BOOL
+            u32.CreateWindowExW.restype = wintypes.HWND
+            k32.GetModuleHandleW.restype = wintypes.HMODULE
+
+            tracker = self
+
+            def _wnd_proc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
+                if msg == WM_INPUT:
+                    size = wintypes.UINT(ctypes.sizeof(RAWINPUT))
+                    raw = RAWINPUT()
+                    res = u32.GetRawInputData(
+                        ctypes.c_void_p(lparam),
+                        RID_INPUT,
+                        ctypes.byref(raw),
+                        ctypes.byref(size),
+                        ctypes.sizeof(RAWINPUTHEADER),
+                    )
+                    if res != 0xFFFFFFFF and raw.header.dwType == RIM_TYPEMOUSE:
+                        # Only accumulate relative deltas (bit 0 == 0 is MOUSE_MOVE_RELATIVE)
+                        if (raw.mouse.usFlags & 0x01) == 0:
+                            dx = int(raw.mouse.lLastX)
+                            dy = int(raw.mouse.lLastY)
+                            if dx or dy:
+                                with tracker._lock:
+                                    tracker._dx += dx
+                                    tracker._dy += dy
+                    return 0
+                if msg == WM_CLOSE:
+                    u32.DestroyWindow(hwnd)
+                    return 0
+                if msg == WM_DESTROY:
+                    u32.PostQuitMessage(0)
+                    return 0
+                return int(u32.DefWindowProcW(hwnd, msg, wparam, lparam))
+
+            wnd_proc_cb = WNDPROC(_wnd_proc)
+            hinst = k32.GetModuleHandleW(None)
+            cls_name = f"PPRawMouseCls_{os.getpid()}_{id(self)}"
+            wc = WNDCLASSEXW()
+            wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
+            wc.lpfnWndProc = wnd_proc_cb
+            wc.hInstance = hinst
+            wc.lpszClassName = cls_name
+            u32.RegisterClassExW(ctypes.byref(wc))
+
+            hwnd = u32.CreateWindowExW(0, cls_name, "", 0, 0, 0, 0, 0, HWND_MESSAGE, None, hinst, None)
+            if not hwnd:
+                return
+            self._hwnd = int(hwnd)
+
+            rid = RAWINPUTDEVICE(usUsagePage=0x01, usUsage=0x02, dwFlags=RIDEV_INPUTSINK, hwndTarget=hwnd)
+            u32.RegisterRawInputDevices(ctypes.byref(rid), 1, ctypes.sizeof(RAWINPUTDEVICE))
+
+            msg = wintypes.MSG()
+            while not self._stop_event.is_set():
+                ret = u32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+                if ret <= 0:
+                    break
+                u32.TranslateMessage(ctypes.byref(msg))
+                u32.DispatchMessageW(ctypes.byref(msg))
+
+            self._hwnd = 0
+            u32.UnregisterClassW(cls_name, hinst)
+        except Exception:
+            self._hwnd = 0

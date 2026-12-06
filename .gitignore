@@ -1,0 +1,22 @@
+# Python & virtualenv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# PyInstaller build outputs
+build/
+dist/
+*.exe
+
+# Local user data, DB, logs, routes & cropped templates
+data/
+logs/
+config/user_config.json
+config/beach_route.json
+config/routes/
+templates/*.png
+
+# OS files
+.DS_Store
+Thumbs.db

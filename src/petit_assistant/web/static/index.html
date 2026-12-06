@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PP Companion Dashboard — Trợ lý Tự động &amp; Sổ tay</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- SLIM TOPBAR -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon">🪐</div>
+        <div>
+          <h1>Petit Planet Assistant</h1>
+          <div class="brand-sub">
+            <span id="status-pill" class="pill pill-idle">Đang tải...</span>
+            <span id="env-pill" class="pill pill-muted">Đang kiểm tra...</span>
+            <span id="timer-reset-pill" class="pill pill-muted" title="Đếm ngược Reset ngày 04:00 &amp; Đổi giá chợ Greenmarket (04:00 / 12:00 / 20:00)">⏳ Reset 04:00: --:--</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <label class="toggle-switch" title="Khi BẬT: chỉ nhận diện &amp; ghi log, không gửi phím/chuột tới game">
+          <input type="checkbox" id="dry-run-toggle" checked />
+          <span id="dry-run-label">Dry-Run (An toàn)</span>
+        </label>
+        <button id="btn-emergency-stop" class="btn btn-danger">⛔ DỪNG (F12)</button>
+        <button id="btn-shutdown" class="btn btn-secondary" title="Tắt hẳn tiến trình nền của trợ lý">⏻ Tắt</button>
+      </div>
+    </header>
+
+    <!-- NAVIGATION BAR + SUBTLE SAFETY HINT -->
+    <div class="nav-row">
+      <nav class="tabs">
+        <button class="tab active" data-tab="automation">🤖 Tự động</button>
+        <button class="tab" data-tab="calibration">🎯 Hiệu chỉnh</button>
+        <button class="tab" data-tab="flowers">🌸 Lai tạo Hoa</button>
+        <button class="tab" data-tab="daily">🌱 Hằng ngày</button>
+        <button class="tab" data-tab="neighbors">🐾 Neighbors</button>
+        <button class="tab" data-tab="cooking">🍲 Kho &amp; Sự kiện</button>
+      </nav>
+      <details class="safety-chip">
+        <summary>🛡️ An toàn &amp; Phím tắt</summary>
+        <div class="safety-popover">
+          <p><strong>An toàn &amp; ToS:</strong> Chỉ dùng chụp màn hình (OpenCV/OCR) và phím chuột chuẩn Windows (<code>SendInput</code>), <strong>không can thiệp bộ nhớ game</strong>. Tự dừng ngay khi gặp CAPTCHA hoặc mất focus cửa sổ game.</p>
+          <p><strong>Phím tắt trong game:</strong> <code>F7</code> Đổi mục · <code>F8</code> Ghi lộ trình · <code>F9</code> Bật/Tắt · <code>Mouse4</code> Thám hiểm · <code id="badge-cap-hotkey">F10</code> Chụp mẫu · <code>F12</code> Dừng khẩn cấp.</p>
+        </div>
+      </details>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+    <div id="input-error-banner" class="alert-banner hidden"></div>
+
+    <main>
+      <!-- =========================================================
+           TAB 1: AUTOMATION (CLEAN 2-COLUMN MASTER-DETAIL WORKSPACE)
+           ========================================================= -->
+      <section id="tab-automation" class="tab-panel active">
+        <div class="workspace-grid">
+          <!-- LEFT SIDEBAR: MODE SELECTOR + ONE-CLICK ROUTINE + GAME STATUS -->
+          <aside class="sidebar-col">
+            <div class="card sidebar-card">
+              <div class="section-label">Chế độ tự động <span class="kbd-hint" id="f7-count-badge">F7: 4/7 mục</span></div>
+              <div class="f7-subhint">Tick ô bên trái để chọn mục hiện lên HUD &amp; xoay nhanh bằng phím <code>F7</code>.</div>
+              <div class="mode-list">
+                <div class="mode-row">
+                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="fishing" checked onchange="saveHudTasks()" /></label>
+                  <button class="mode-pill selected" data-mode-pick="fishing" onclick="selectQuickTask('fishing')">
+                    <span class="mode-name">🎣 Câu cá &amp; AI Kéo cá</span>
+                    <span class="badge badge-mini" id="state-fishing">idle</span>
+                  </button>
+                </div>
+                <div class="mode-row">
+                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="cooking" checked onchange="saveHudTasks()" /></label>
+                  <button class="mode-pill" data-mode-pick="cooking" onclick="selectQuickTask('cooking')">
+                    <span class="mode-name">🍳 Tự động Nấu ăn</span>
+                    <span class="badge badge-mini" id="state-cooking">idle</span>
+                  </button>
+                </div>
+                <div class="mode-row">
+                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="explore_assist" checked onchange="saveHudTasks()" /></label>
+                  <button class="mode-pill" data-mode-pick="explore_assist" onclick="selectQuickTask('explore_assist')">
+                    <span class="mode-name">🧭 Thám hiểm &amp; Nhặt đồ</span>
+                    <span class="badge badge-mini" id="state-explore_assist">idle</span>
+                  </button>
+                </div>
+                <div class="mode-row">
+                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="beachcombing" checked onchange="saveHudTasks()" /></label>
+                  <button class="mode-pill" data-mode-pick="beachcombing" onclick="selectQuickTask('beachcombing')">
+                    <span class="mode-name">🐚 Nhặt đồ bãi biển</span>
+                    <span class="badge badge-mini" id="state-beachcombing">idle</span>
+                  </button>
+                </div>
+                <div class="mode-row">
+                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="farming" onchange="saveHudTasks()" /></label>
+                  <button class="mode-pill" data-mode-pick="farming" onclick="selectQuickTask('farming')">
+                    <span class="mode-name">🌾 Trồng trọt &amp; Tưới</span>
+                    <span class="badge badge-mini" id="state-farming">idle</span>
+                  </button>
+                </div>
+                <div class="mode-row">
+                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="beacon_nav" onchange="saveHudTasks()" /></label>
+                  <button class="mode-pill" data-mode-pick="beacon_nav" onclick="selectQuickTask('beacon_nav')">
+                    <span class="mode-name">🗺️ Pin bản đồ 3D</span>
+                    <span class="badge badge-mini" id="state-beacon_nav">idle</span>
+                  </button>
+                </div>
+                <div class="mode-row">
+                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="daily_neighbors" onchange="saveHudTasks()" /></label>
+                  <button class="mode-pill" data-mode-pick="daily_neighbors" onclick="selectQuickTask('daily_neighbors')">
+                    <span class="mode-name">💌 Hằng ngày &amp; NPC</span>
+                    <span class="badge badge-mini" id="state-daily_neighbors">idle</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- ONE-CLICK ROUTINE -->
+            <div class="card sidebar-card">
+              <div class="card-head" style="margin-bottom:6px;">
+                <span class="section-label" style="margin:0;">🚀 Chuỗi Việc Một Chạm</span>
+                <span id="routine-status-badge" class="badge hidden"></span>
+              </div>
+              <div class="routine-list">
+                <label class="checkbox-inline"><input type="checkbox" class="routine-chk" value="beachcombing" checked /> 🐚 Bãi biển</label>
+                <label class="checkbox-inline"><input type="checkbox" class="routine-chk" value="farming" /> 🌾 Trồng trọt</label>
+                <label class="checkbox-inline"><input type="checkbox" class="routine-chk" value="cooking" /> 🍳 Nấu ăn</label>
+                <label class="checkbox-inline"><input type="checkbox" class="routine-chk" value="fishing" /> 🎣 Câu cá</label>
+                <label class="checkbox-inline"><input type="checkbox" class="routine-chk" value="explore_assist" /> 🧭 Thám hiểm</label>
+              </div>
+              <button class="btn btn-primary btn-block mt-8" onclick="startRoutine()">🚀 Chạy Chuỗi Một Chạm</button>
+            </div>
+
+            <!-- GAME CONNECTION & DIAGNOSTICS -->
+            <div class="card sidebar-card">
+              <div class="section-label">Kết nối cửa sổ game</div>
+              <div class="conn-line" id="window-info">Chưa tìm thấy</div>
+              <div class="conn-meta">
+                <span>CV: <strong id="opencv-info">—</strong></span>
+                <span>OCR: <strong id="ocr-info">—</strong></span>
+                <span>Admin: <strong id="admin-info">—</strong></span>
+              </div>
+              <div class="btn-pair mt-8">
+                <button class="btn btn-secondary btn-sm" onclick="focusGameWindow()">🎮 Vào game</button>
+                <button class="btn btn-secondary btn-sm" onclick="testGameInput()">🧪 Test phím D</button>
+              </div>
+            </div>
+          </aside>
+
+          <!-- RIGHT MAIN STAGE: ACTIVE TASK DETAIL + GLOBAL BAR + LIVE LOGS -->
+          <div class="stage-col">
+            <!-- COMPACT RUN BAR -->
+            <div class="run-bar">
+              <div class="run-bar-info">
+                <div id="status-message" class="status-text">Sẵn sàng.</div>
+                <div class="hud-inline">
+                  <span id="hud-preview-pill" class="pill pill-idle">● Đang tắt</span>
+                </div>
+              </div>
+              <div class="run-bar-actions">
+                <button class="btn btn-primary" onclick="startSelectedTask()">▶ BẮT ĐẦU (F9)</button>
+                <button class="btn btn-secondary" onclick="stopTask()">⏹ Dừng</button>
+              </div>
+            </div>
+
+            <!-- ONLY THE CURRENTLY SELECTED TASK CARD IS DISPLAYED HERE -->
+            <div class="task-stage">
+              <!-- 1. FISHING -->
+              <div class="card task-card selected-card" data-task="fishing">
+                <div class="card-head">
+                  <h3>🎣 Câu cá tự động (Cơ chế MaaPetit + AI Kéo cá)</h3>
+                  <span class="hint-tag">Hough Dây Đỏ · Đa tỷ lệ · 10–12 click/s</span>
+                </div>
+                <p class="desc">Bắt cắn câu đa tỷ lệ (8 mức zoom, kiểm tra hình + màu), giữ chắc đóng cá <code>1.1s</code>, nhận diện dây đỏ hình học <code>HoughLinesP</code> + khóa vùng dây và nhấp xả lực thông minh.</p>
+
+                <div class="form-grid">
+                  <label>Chế độ vận hành
+                    <select id="fish-op-mode">
+                      <option value="assist_reel_only">🤝 Chỉ AI kéo cá khi hiện icon (bạn tự quăng)</option>
+                      <option value="full_auto">🤖 Tự động câu toàn phần (tìm bóng → quăng → kéo)</option>
+                    </select>
+                  </label>
+                  <label>Cơ chế kéo cá &amp; chống đứt dây
+                    <select id="fish-reel-mode">
+                      <option value="maapetit_smart">🎯 Chuẩn MaaPetit (Giữ kéo 1.1s + Hough dây đỏ nhấp 45ms)</option>
+                      <option value="ai_tired_reel">🧠 AI Sóng: Cá giẫy nhả · Cá mệt kéo</option>
+                      <option value="red_line_tap">🔴 Trắng giữ · Đỏ nhấp nhanh (Đo % màu đỏ)</option>
+                      <option value="smart_pulse">⚡ Nhấp-nhả chủ động + canh dây đỏ</option>
+                    </select>
+                  </label>
+                  <label>Phát hiện cá cắn (Chống tự giật)
+                    <select id="fish-bite-mode">
+                      <option value="auto">🎯 Thông minh (Có icon → bỏ qua sóng nước)</option>
+                      <option value="template_only">🖼️ Chỉ giật khi hiện icon (Không giật bậy)</option>
+                      <option value="motion_splash">🌊 Nhận diện bọt phao (chờ phao yên + đo sóng)</option>
+                    </select>
+                  </label>
+                  <label>Kiểu kéo khi dây an toàn
+                    <select id="fish-pull-style">
+                      <option value="hold_pull">✊ Chuẩn MaaPetit: GIỮ CHUỘT kéo liên tục (Khuyên dùng)</option>
+                      <option value="auto_detect">✨ Tự đổi sang nhấp nhanh nếu thấy fishing_tap_icon.png</option>
+                      <option value="rapid_tap_pull">⚡ Luôn NHẤP CHUỘT LIÊN TỤC (nhả khi dây đỏ)</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div class="toggle-row">
+                  <label class="checkbox-inline"><input type="checkbox" id="fish-golden-priority" checked /> 🌟 Ưu tiên bóng cá viền vàng</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="fish-detect-shadow" checked /> 🐟 Quét &amp; ngắm bóng cá</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="fish-auto-move" checked /> 🚶 Tự đổi điểm khi hết cá</label>
+                </div>
+
+                <details class="adv-box">
+                  <summary>⚙️ Cài đặt nâng cao (Đóng cá 1.1s, Dây đỏ, Tốc độ nhấp, Lộ trình F8)</summary>
+                  <div class="form-grid mt-10">
+                    <label>Giữ chắc đóng cá đầu (giây)
+                      <input type="number" id="fish-lift-sec" value="1.10" min="0.0" max="3.0" step="0.05" title="Giữ chuột chắc lúc cá mới cắn theo chuẩn MaaPetit (mặc định 1.10s)" />
+                    </label>
+                    <label>Tốc độ nhấp kéo (khi dùng chế độ nhấp)
+                      <input type="number" id="fish-burst-clicks" value="3" min="1" max="6" step="1" title="Số click/nhịp cho cá cần nhấp liên tục (mặc định 3 ≈ 10-12 click/giây)" />
+                    </label>
+                    <label>Phím quăng &amp; kéo cần
+                      <select id="fish-key">
+                        <option value="mouse_left">Chuột trái (Mặc định)</option>
+                        <option value="f">Phím F</option>
+                        <option value="e">Phím E</option>
+                        <option value="space">Phím Space</option>
+                      </select>
+                    </label>
+                    <label>Ngưỡng nhạy dây đỏ (%)
+                      <input type="number" id="fish-red-pct" value="0.22" min="0.05" max="15" step="0.05" />
+                    </label>
+                    <label>Chờ phao yên sau khi quăng (giây)
+                      <input type="number" id="fish-settle-sec" value="2.0" min="0.5" max="6.0" step="0.5" />
+                    </label>
+                    <label>Thử lại khi hụt / Đổi chỗ sau (lần)
+                      <div class="split-2">
+                        <input type="number" id="fish-max-retries" value="4" min="1" max="10" title="Số lần thử lại tại 1 bóng cá" />
+                        <input type="number" id="fish-empty-timeouts" value="2" min="1" max="10" title="Số lần không cắn trước khi đổi chỗ" />
+                      </div>
+                    </label>
+                    <label>Hướng đi dọc bờ / Xoay ra nước
+                      <div class="split-2">
+                        <select id="fish-spot-axis">
+                          <option value="horizontal">Ngang (D↔A)</option>
+                          <option value="vertical">Dọc (W↔S)</option>
+                        </select>
+                        <select id="fish-face-key">
+                          <option value="">Không xoay</option>
+                          <option value="w">Quay W</option>
+                          <option value="s">Quay S</option>
+                          <option value="a">Quay A</option>
+                          <option value="d">Quay D</option>
+                        </select>
+                      </div>
+                    </label>
+                    <label class="checkbox-inline"><input type="checkbox" id="fish-geo-red" checked /> 📐 Bắt dây đỏ hình học Hough + Khóa vùng dây</label>
+                    <label class="checkbox-inline"><input type="checkbox" id="fish-splash-ai" checked /> 🌊 Phân tích sóng quẫy</label>
+                    <label class="checkbox-inline"><input type="checkbox" id="fish-use-route" /> 🗺️ Đổi điểm theo lộ trình F8</label>
+                    <label class="checkbox-inline full-span">
+                      <input type="checkbox" id="fish-auto-eat" /> 🍱 Tự ăn hồi thể lực riêng cho câu cá — phím
+                      <input type="text" id="fish-food-key" value="z" style="width:48px;padding:3px 6px;" />
+                    </label>
+                  </div>
+                </details>
+
+                <div class="metrics-row mt-10" id="metrics-fishing"></div>
+                <div class="card-actions">
+                  <button class="btn btn-primary" onclick="saveAndStartFishing()">▶ Lưu &amp; Chạy Câu cá</button>
+                  <button class="btn btn-secondary" onclick="stopTask()">⏹ Dừng</button>
+                </div>
+              </div>
+
+              <!-- 2. BEACHCOMBING -->
+              <div class="card task-card" data-task="beachcombing">
+                <div class="card-head">
+                  <h3>🐚 Nhặt đồ bãi biển (Beachcombing)</h3>
+                  <span class="hint-tag">Hỗ trợ lộ trình WASD + chuột camera</span>
+                </div>
+                <p class="desc">Nhấn <code>F8</code> trong game đi 1 vòng bờ biển rồi nhấn <code>F8</code> để lưu — trợ lý tự chạy đúng vòng đó, xoay camera và gom toàn bộ vỏ sò / sao rơi.</p>
+
+                <div class="route-bar" id="route-status-box">
+                  <span id="route-status-text">Lộ trình bờ biển: Chưa ghi (nhấn F8 trong game để ghi)</span>
+                  <div class="btn-inline">
+                    <button class="btn btn-secondary btn-sm" id="btn-route-start" onclick="startRouteRecord()">🔴 Ghi (F8)</button>
+                    <button class="btn btn-primary btn-sm hidden" id="btn-route-stop" onclick="stopRouteRecord()">⏹ Lưu (F8)</button>
+                    <button class="btn btn-secondary btn-sm" onclick="clearRoute()">🗑</button>
+                  </div>
+                </div>
+
+                <div class="form-grid">
+                  <label>Chế độ di chuyển
+                    <select id="beach-mode">
+                      <option value="recorded_route">🗺️ Đi theo lộ trình đã ghi (F8)</option>
+                      <option value="long_sweep">🌊 Quét dài dọc bờ biển (không cần ghi)</option>
+                      <option value="assist_walk">🕹️ Tự đi WASD, trợ lý tự nhặt</option>
+                    </select>
+                  </label>
+                  <label>Phím nhặt đồ
+                    <select id="beach-key">
+                      <option value="f">Phím F</option>
+                      <option value="e">Phím E</option>
+                      <option value="space">Phím Space</option>
+                      <option value="mouse_left">Chuột trái</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div class="toggle-row">
+                  <label class="checkbox-inline"><input type="checkbox" id="beach-blind" checked /> Tự bấm nhặt liên tục dọc đường</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="beach-loop" /> Lặp lại lộ trình liên tục</label>
+                </div>
+
+                <details class="adv-box">
+                  <summary>⚙️ Tùy chỉnh quét dài (khi không dùng lộ trình F8)</summary>
+                  <div class="form-grid mt-10">
+                    <label>Chiều quét dài
+                      <select id="beach-axis">
+                        <option value="horizontal">Ngang (D ↔ A)</option>
+                        <option value="vertical">Dọc (W ↔ S)</option>
+                      </select>
+                    </label>
+                    <label>Số bước × Thời gian/bước (ms)
+                      <div class="split-2">
+                        <input type="number" id="beach-sweep-steps" value="12" min="2" max="60" />
+                        <input type="number" id="beach-step-ms" value="750" min="150" max="2500" step="50" />
+                      </div>
+                    </label>
+                  </div>
+                </details>
+
+                <div class="metrics-row mt-10" id="metrics-beachcombing"></div>
+                <div class="card-actions">
+                  <button class="btn btn-primary" onclick="saveAndStartBeach()">▶ Lưu &amp; Chạy Bãi biển</button>
+                  <button class="btn btn-secondary" onclick="stopTask()">⏹ Dừng</button>
+                </div>
+              </div>
+
+              <!-- 4. FARMING -->
+              <div class="card task-card" data-task="farming">
+                <div class="card-head">
+                  <h3>🌾 Trồng trọt &amp; Tưới nước</h3>
+                  <span class="hint-tag">Không cần cắt ảnh mẫu</span>
+                </div>
+                <p class="desc">Cầm sẵn bình tưới / hạt giống rồi chạy theo lưới zic-zac tự động hoặc tự đi <code>WASD</code> để trợ lý bấm theo nhịp.</p>
+
+                <div class="form-grid">
+                  <label>Chế độ
+                    <select id="farm-mode">
+                      <option value="grid_auto">Lưới ô đất zic-zac (không cần mẫu)</option>
+                      <option value="assist_walk">Tự đi WASD, trợ lý bấm nhịp</option>
+                      <option value="template">Nhận diện biểu tượng (Template)</option>
+                    </select>
+                  </label>
+                  <label>Hành động đang cầm
+                    <select id="farm-action">
+                      <option value="water">💧 Tưới nước</option>
+                      <option value="plant">🌱 Gieo hạt (+đếm giờ)</option>
+                      <option value="harvest">🌾 Thu hoạch</option>
+                    </select>
+                  </label>
+                  <label>Kích thước luống (Cột × Hàng)
+                    <div class="split-2">
+                      <input type="number" id="farm-cols" value="4" min="1" max="30" />
+                      <input type="number" id="farm-rows" value="3" min="1" max="30" />
+                    </div>
+                  </label>
+                  <label>Phím dùng dụng cụ
+                    <select id="farm-tool-key">
+                      <option value="mouse_left">Chuột trái (mouse_left)</option>
+                      <option value="f">Phím F</option>
+                      <option value="e">Phím E</option>
+                      <option value="space">Phím Space</option>
+                      <option value="r">Phím R</option>
+                    </select>
+                  </label>
+                </div>
+
+                <details class="adv-box">
+                  <summary>⚙️ Tinh chỉnh tốc độ bước &amp; hoạt ảnh</summary>
+                  <div class="form-grid mt-10">
+                    <label>Bước sang 1 ô (ms)
+                      <input type="number" id="farm-step-ms" value="320" min="80" max="2000" step="20" />
+                    </label>
+                    <label>Chờ hoạt ảnh (giây)
+                      <input type="number" id="farm-wait-sec" value="1.1" min="0.3" max="5" step="0.1" />
+                    </label>
+                  </div>
+                </details>
+
+                <div class="metrics-row mt-10" id="metrics-farming"></div>
+                <div class="card-actions">
+                  <button class="btn btn-primary" onclick="saveAndStartFarming()">▶ Lưu &amp; Chạy Trồng trọt</button>
+                  <button class="btn btn-secondary" onclick="stopTask()">⏹ Dừng</button>
+                </div>
+              </div>
+
+              <!-- 5. COOKING -->
+              <div class="card task-card" data-task="cooking">
+                <div class="card-head">
+                  <h3>🍳 Tự động Nấu ăn hàng loạt</h3>
+                  <span class="hint-tag">Chọn món → Nấu Ăn → Quét Esc → Click tiếp tục → Lặp</span>
+                </div>
+                <p class="desc">Bấm <code>F</code> vào bếp → chọn món theo ảnh đã chụp → bấm nút <strong>Nấu Ăn</strong> → tự quét thấy chữ <strong>Esc</strong> thì bấm <code>Esc</code> → quét bảng <strong>Nhận vật phẩm / Ấn bất kỳ vào màn hình để tiếp tục</strong> thì click màn hình → lặp lại bấm <strong>Nấu Ăn</strong> cho tới khi nguyên liệu không đủ.</p>
+
+                <div class="form-grid">
+                  <label>Chế độ nấu
+                    <select id="cook-mode">
+                      <option value="petit_loop">🍳 Chuẩn Petit Planet (F → Món đầu → Esc → Click)</option>
+                      <option value="smart_auto">🤖 Tự động thông minh (cook_button.png / OCR)</option>
+                      <option value="template_auto">🎯 Chỉ tìm cook_button.png toàn màn hình</option>
+                      <option value="cursor_click">🖱️ Bấm tại vị trí con trỏ chuột (trỏ chuột → F9)</option>
+                    </select>
+                  </label>
+                  <label>Số món cần nấu (0 = đến khi hết nguyên liệu)
+                    <input type="number" id="cook-target" value="0" min="0" max="500" />
+                  </label>
+                  <label>Thời gian nấu 1 món (giây)
+                    <input type="number" id="cook-anim-sec" value="3.5" min="1.0" max="15.0" step="0.5" />
+                  </label>
+                  <label>Thao tác khi nấu xong
+                    <select id="cook-confirm-action">
+                      <option value="esc_then_click">Bấm Esc → Click đóng bảng tổng kết (Chuẩn)</option>
+                      <option value="click_same">Click chuột đóng bảng</option>
+                      <option value="space">Nhấn Space</option>
+                      <option value="f">Nhấn F</option>
+                      <option value="escape">Chỉ nhấn Esc</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div class="toggle-row">
+                  <label class="checkbox-inline"><input type="checkbox" id="cook-open-f" checked /> Tự bấm <code>F</code> vào bếp lúc bắt đầu</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="cook-stop-ocr" checked /> Tự dừng khi hết nguyên liệu / đầy túi</label>
+                </div>
+
+                <!-- VISUAL DISH PICKER GALLERY -->
+                <div class="dish-picker-box">
+                  <div class="dish-picker-head">
+                    <span>🍱 Chọn món cần nấu theo ảnh đã chụp</span>
+                    <button class="btn btn-secondary btn-sm" onclick="openNewDishCalibrator()">+ 📷 Cắt ảnh món ăn mới</button>
+                  </div>
+                  <input type="hidden" id="cook-target-dish" value="" />
+                  <div id="cook-dish-gallery" class="dish-gallery"></div>
+                </div>
+
+                <details class="adv-box mt-10">
+                  <summary>⚙️ Nhịp thời gian bếp nâng cao (chờ F / chờ Esc→Click)</summary>
+                  <div class="form-grid mt-10">
+                    <label>Chờ giao diện bếp mở sau bấm F (giây)
+                      <input type="number" id="cook-open-wait" value="1.2" min="0.3" max="5.0" step="0.1" />
+                    </label>
+                    <label>Chờ giữa Esc &amp; Click đóng tổng kết (giây)
+                      <input type="number" id="cook-esc-wait" value="0.9" min="0.3" max="5.0" step="0.1" />
+                    </label>
+                    <label>Nghỉ về màn hình bếp trước món tiếp (giây)
+                      <input type="number" id="cook-confirm-wait" value="1.0" min="0.3" max="5.0" step="0.1" />
+                    </label>
+                    <label class="checkbox-inline" style="align-self:end;padding-bottom:6px;">
+                      <input type="checkbox" id="cook-stop-static" checked /> Tự dừng nếu màn hình bếp đứng im 2 lượt (hết nguyên liệu)
+                    </label>
+                  </div>
+                </details>
+
+                <div class="metrics-row mt-10" id="metrics-cooking"></div>
+                <div class="card-actions">
+                  <button class="btn btn-primary" onclick="saveAndStartCooking()">▶ Lưu &amp; Chạy Nấu ăn</button>
+                  <button class="btn btn-secondary" onclick="stopTask()">⏹ Dừng</button>
+                </div>
+              </div>
+
+              <!-- 6. EXPLORE ASSIST (MERGED WITH AROUND-HOME GATHER) -->
+              <div class="card task-card" data-task="explore_assist">
+                <div class="card-head">
+                  <h3>🧭 Thám hiểm &amp; Tự nhặt / hái mọi vật phẩm</h3>
+                  <span class="hint-tag">Nhặt tất cả chữ "Nhặt" &amp; "Hái" · Mouse4</span>
+                </div>
+                <p class="desc">Đã gộp Quanh nhà vào Thám hiểm: tự động nhấn <code>F</code> nhặt/hái <strong>tất cả</strong> vật phẩm ngay khi thấy biểu tượng hoặc chữ <strong>"Nhặt"</strong> / <strong>"Hái"</strong> (bằng cả ảnh mẫu đa tỷ lệ lẫn OCR tự đọc chữ không phân biệt dấu), tự qua thoại NPC và tùy chọn chạy lộ trình <code>F8</code>.</p>
+
+                <div class="form-grid">
+                  <label>Chế độ hoạt động
+                    <select id="exp-mode">
+                      <option value="resident">🕹️ Thường trực (bạn tự đi WASD, bot tự nhặt mọi thứ)</option>
+                      <option value="explore_route">🗺️ Tự đi theo lộ trình đã ghi (F8) + tự nhặt</option>
+                    </select>
+                  </label>
+                  <label>Phím tắt chuột hông bật/tắt nhanh
+                    <select id="exp-hotkey">
+                      <option value="mouse_x1">Mouse4 — Nút hông lùi (Khuyên dùng)</option>
+                      <option value="mouse_x2">Mouse5 — Nút hông tiến</option>
+                      <option value="mouse_middle">Chuột giữa (Middle Click)</option>
+                      <option value="F6">Phím F6</option>
+                      <option value="F11">Phím F11</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div class="toggle-row">
+                  <label class="checkbox-inline"><input type="checkbox" id="exp-auto-pickup" checked /> ✨ Bật tự nhặt đồ (phím F)</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="exp-pickup-all" checked /> 🧺 Nhặt TẤT CẢ khi hiện chữ "Nhặt" / "Hái"</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="exp-pickup-ocr" checked /> 🔤 Tự nhận diện chữ "Nhặt" / "Hái" bằng OCR</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="exp-auto-dialogue" checked /> 💬 Tự qua thoại NPC</label>
+                </div>
+
+                <details class="adv-box mt-10">
+                  <summary>⚙️ Lộ trình tự đi (F8) &amp; Bộ lọc Blacklist / Whitelist (tùy chọn)</summary>
+                  <div class="route-bar mt-10">
+                    <span id="route-explore-text">Lộ trình Thám hiểm: Chưa ghi</span>
+                    <div class="btn-inline">
+                      <button class="btn btn-secondary btn-sm" id="btn-explore-rec-start" onclick="startRouteRecord('home_gather')">🔴 Ghi lộ trình</button>
+                      <button class="btn btn-primary btn-sm hidden" id="btn-explore-rec-stop" onclick="stopRouteRecord()">⏹ Lưu</button>
+                      <button class="btn btn-secondary btn-sm" onclick="clearRoute('home_gather')">🗑</button>
+                    </div>
+                  </div>
+                  <div class="toggle-row mt-8">
+                    <label class="checkbox-inline"><input type="checkbox" id="exp-route-loop" /> Lặp lại lộ trình liên tục</label>
+                    <label class="checkbox-inline"><input type="checkbox" id="exp-auto-eat" /> 🍱 Tự ăn khi thể lực &lt;18%</label>
+                  </div>
+                  <div class="form-grid mt-10">
+                    <label>Phím ăn đồ hồi thể lực
+                      <input type="text" id="exp-food-key" value="z" placeholder="z / 1..9" />
+                    </label>
+                    <label>Blacklist (chỉ áp dụng khi bỏ tick "Nhặt TẤT CẢ")
+                      <input type="text" id="exp-blacklist" placeholder="vd: snowball, cầu tuyết, rác" />
+                    </label>
+                    <label class="full-span">Whitelist (chỉ nhặt đồ chứa từ khóa khi bỏ tick "Nhặt TẤT CẢ")
+                      <input type="text" id="exp-whitelist" placeholder="để trống = nhặt tất cả" />
+                    </label>
+                  </div>
+                </details>
+
+                <div class="metrics-row mt-10" id="metrics-explore_assist"></div>
+                <div class="card-actions">
+                  <button class="btn btn-primary" onclick="saveAndStartExplore()">▶ Lưu &amp; Bật Thám hiểm</button>
+                  <button class="btn btn-secondary" onclick="stopTask()">⏹ Dừng</button>
+                </div>
+              </div>
+
+              <!-- 7. BEACON AUTO-WALK -->
+              <div class="card task-card" data-task="beacon_nav">
+                <div class="card-head">
+                  <h3>🗺️ Tự chạy theo Pin bản đồ 3D</h3>
+                  <span class="hint-tag">Tự xoay camera · Tự nhảy vượt đá</span>
+                </div>
+                <p class="desc">Đặt điểm ghim (Pin/Waypoint) trên bản đồ → bấm Chạy. Trợ lý tự hướng camera về Pin 3D, chạy nhanh, nhảy <code>Space</code> vượt rào và tự dừng khi tới đích.</p>
+
+                <div class="form-grid">
+                  <label>Nhịp mỗi bước chạy (ms)
+                    <input type="number" id="bcn-step-ms" value="520" min="200" max="1500" step="20" />
+                  </label>
+                  <label>Tự dừng khi Pin biến mất (giây)
+                    <input type="number" id="bcn-arrival-sec" value="3.0" min="1.0" max="10.0" step="0.5" />
+                  </label>
+                </div>
+
+                <div class="toggle-row">
+                  <label class="checkbox-inline"><input type="checkbox" id="bcn-sprint" checked /> 🏃 Giữ Shift chạy nhanh</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="bcn-jump" checked /> 🦘 Tự nhảy Space vượt vật cản</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="bcn-interact" /> ✨ Tới nơi tự nhấn F</label>
+                </div>
+
+                <div class="metrics-row mt-10" id="metrics-beacon_nav"></div>
+                <div class="card-actions">
+                  <button class="btn btn-primary" onclick="saveAndStartBeacon()">▶ Lưu &amp; Chạy theo Pin 3D</button>
+                  <button class="btn btn-secondary" onclick="stopTask()">⏹ Dừng</button>
+                </div>
+              </div>
+
+              <!-- 8. DAILY & NEIGHBORS -->
+              <div class="card task-card" data-task="daily_neighbors">
+                <div class="card-head">
+                  <h3>💌 Nhiệm vụ hằng ngày &amp; Neighbors</h3>
+                  <span class="hint-tag">Tự nhận thưởng &amp; Gợi ý quà</span>
+                </div>
+                <p class="desc">Nhận thưởng hằng ngày (<code>claim_reward.png</code>), hỗ trợ qua thoại (<code>dialogue_next.png</code>) và gợi ý quà yêu thích của Neighbor đang nói chuyện.</p>
+                <div id="neighbor-live-hint" class="hint-box hidden"></div>
+                <div class="metrics-row mt-10" id="metrics-daily_neighbors"></div>
+                <div class="card-actions">
+                  <button class="btn btn-primary" onclick="startTask('daily_neighbors')">▶ Chạy Hằng ngày</button>
+                  <button class="btn btn-secondary" onclick="stopTask()">⏹ Dừng</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- COLLAPSIBLE GLOBAL HUD, AUTO-EAT & SMART-NAV STRIP -->
+            <details class="card compact-accordion" open>
+              <summary>🎛️ HUD nổi, Tự ăn khi đói (Z) &amp; Điều hướng thông minh</summary>
+              <div class="accordion-body">
+                <div class="pref-group">
+                  <span class="pref-title">🍱 Tự ăn khi đói (mọi auto):</span>
+                  <label class="checkbox-inline"><input type="checkbox" id="ae-enabled" checked onchange="saveAutoEatSettings()" /> Tự nhấn phím ăn khi đói (0 lực)</label>
+                  <label class="checkbox-inline">Phím ăn:
+                    <input type="text" id="ae-key" value="z" onchange="saveAutoEatSettings()" style="width:44px;padding:3px 6px;text-align:center;" title="Mặc định phím Z trong Petit Planet" />
+                  </label>
+                  <label class="checkbox-inline"><input type="checkbox" id="ae-stop-empty" onchange="saveAutoEatSettings()" /> Dừng an toàn nếu hết đồ ăn</label>
+                  <span id="ae-count-badge" class="badge">Đã ăn: 0</span>
+                </div>
+                <div class="pref-group">
+                  <span class="pref-title">🔔 Tín hiệu trong game:</span>
+                  <label class="checkbox-inline"><input type="checkbox" id="fb-hud" checked onchange="saveFeedbackSettings()" /> HUD nổi góc màn hình</label>
+                  <select id="fb-corner" onchange="saveFeedbackSettings()" class="select-sm">
+                    <option value="top-left">Trên-Trái</option>
+                    <option value="top-center">Giữa-Trên</option>
+                    <option value="top-right">Trên-Phải</option>
+                    <option value="bottom-left">Dưới-Trái</option>
+                    <option value="bottom-center">Giữa-Dưới</option>
+                    <option value="bottom-right">Dưới-Phải</option>
+                  </select>
+                  <label class="checkbox-inline"><input type="checkbox" id="fb-sound" checked onchange="saveFeedbackSettings()" /> Âm thanh bíp</label>
+                </div>
+                <div class="pref-group">
+                  <span class="pref-title">🧠 Điều hướng thông minh:</span>
+                  <label class="checkbox-inline"><input type="checkbox" id="sn-stuck" checked onchange="saveSmartNavSettings()" /> 🧭 Lách né khi kẹt</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="sn-aim" checked onchange="saveSmartNavSettings()" /> 🎯 Tự xoay camera ngắm cá</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="sn-seek" checked onchange="saveSmartNavSettings()" /> ✨ Bẻ lái tới vật phẩm</label>
+                </div>
+              </div>
+            </details>
+
+            <!-- UNIFIED TABBED LIVE LOGS / ACTION HISTORY -->
+            <div class="card log-card">
+              <div class="card-head" style="margin-bottom:8px;">
+                <div class="subtabs">
+                  <button class="subtab active" id="subtab-logs" onclick="switchLogTab('logs')">📜 Nhật ký trực tiếp</button>
+                  <button class="subtab" id="subtab-actions" onclick="switchLogTab('actions')">⌨️ Lịch sử phím/chuột</button>
+                </div>
+              </div>
+              <div id="live-logs" class="log-box"></div>
+              <div id="recent-actions" class="log-box hidden"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           TAB 2: CALIBRATION
+           ========================================================= -->
+      <section id="tab-calibration" class="tab-panel">
+        <div class="grid-2">
+          <div class="card">
+            <h3>🖼️ Chụp &amp; cắt Template từ cửa sổ game</h3>
+            <p class="desc">
+              Trong game nhấn <code id="inline-cap-hotkey">F10</code> để chụp tức thì (lưu 8 ảnh gần nhất), sau đó kéo chuột khoanh biểu tượng và bấm Lưu.
+            </p>
+            <div class="form-row">
+              <select id="calib-template-select" style="flex:1;"></select>
+              <button class="btn btn-primary" onclick="saveCroppedTemplate()">💾 Lưu mẫu</button>
+            </div>
+            <div class="form-row">
+              <input type="text" id="calib-custom-dish-name" style="flex:1;" placeholder="Hoặc nhập tên món ăn mới (vd: sup_nam, ca_nuong) rồi khoanh ảnh món..." />
+              <button class="btn btn-secondary btn-sm" onclick="saveCroppedDishTemplate()">🍳 Lưu ảnh món ăn</button>
+            </div>
+            <div class="form-row">
+              <select id="snapshot-select" style="flex:1;" onchange="loadSelectedSnapshot()"></select>
+              <button class="btn btn-secondary btn-sm" onclick="refreshPreview(0)">📸 Chụp ngay</button>
+              <button class="btn btn-secondary btn-sm" onclick="refreshPreview(3)">⏱ Chụp 3s</button>
+            </div>
+            <div class="canvas-wrap">
+              <canvas id="calib-canvas" width="640" height="360"></canvas>
+            </div>
+            <div id="calib-coords" class="muted small">Kéo chuột trên ảnh chụp để khoanh vùng biểu tượng (khung nét đứt vàng là vùng quét hiện tại).</div>
+
+            <details class="adv-box mt-12">
+              <summary>🪟 Chọn cửa sổ game &amp; đổi phím chụp ảnh</summary>
+              <div class="form-row mt-10">
+                <select id="window-select" style="flex:1;"></select>
+                <button class="btn btn-secondary btn-sm" onclick="refreshWindowsList()">🔄 Quét</button>
+                <button class="btn btn-secondary btn-sm" onclick="selectGameWindow()">📌 Ghim</button>
+              </div>
+              <div class="form-row">
+                <select id="cfg-capture-hotkey">
+                  <option value="F10">F10 (Khuyên dùng)</option>
+                  <option value="PrintScreen">PrintScreen (PrtSc)</option>
+                  <option value="F8">F8</option>
+                  <option value="F7">F7</option>
+                  <option value="F6">F6</option>
+                  <option value="F11">F11</option>
+                </select>
+                <button class="btn btn-secondary btn-sm" onclick="saveCaptureHotkey()">💾 Gán phím chụp</button>
+              </div>
+            </details>
+          </div>
+
+          <div class="stack-col">
+            <div class="card">
+              <h3>✅ Danh sách Template</h3>
+              <div id="template-checklist" class="list-stack scroll-list"></div>
+            </div>
+
+            <div class="card">
+              <h3>⚙️ Phím tắt &amp; An toàn chung</h3>
+              <form id="config-form" class="form-grid" onsubmit="saveQuickConfig(event)">
+                <label>Phím tương tác <input type="text" id="cfg-interact" value="f" /></label>
+                <label>Phím tưới nước <input type="text" id="cfg-water" value="e" /></label>
+                <label>Phím gieo hạt <input type="text" id="cfg-plant" value="r" /></label>
+                <label>Giới hạn phiên (phút) <input type="number" id="cfg-max-min" min="5" max="240" value="60" /></label>
+                <label>Tên cây mặc định <input type="text" id="cfg-crop-name" value="Starberry" /></label>
+                <label>Thời gian lớn (phút) <input type="number" id="cfg-crop-min" min="1" max="1440" value="45" /></label>
+                <label class="checkbox-inline"><input type="checkbox" id="cfg-patrol" /> Tuần tra bãi biển</label>
+                <label class="checkbox-inline"><input type="checkbox" id="cfg-foreground" checked /> Chỉ chạy khi đang mở game</label>
+                <label class="checkbox-inline full-span"><input type="checkbox" id="cfg-autofocus" checked /> Tự chuyển sang cửa sổ game khi bấm Chạy</label>
+                <div class="full-span"><button type="submit" class="btn btn-primary">💾 Lưu cấu hình</button></div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           TAB 3: FLOWER CROSSBREEDING WORKBENCH
+           ========================================================= -->
+      <section id="tab-flowers" class="tab-panel">
+        <div class="grid-2">
+          <div class="card">
+            <h3>🔍 Tra cứu Công thức Lai tạo</h3>
+            <div class="form-row">
+              <select id="flower-target-select" style="flex:1;" onchange="renderFlowerTargetRecipes()"></select>
+            </div>
+            <div id="flower-target-result" class="list-stack"></div>
+
+            <h4 class="mt-16">📖 Công thức phổ biến</h4>
+            <div id="flower-all-recipes" class="list-stack scroll-list"></div>
+          </div>
+
+          <div class="card">
+            <h3>📐 Sơ đồ Vườn Tối ưu (1-Click)</h3>
+            <div class="form-grid" style="margin-bottom:10px;">
+              <label>Hoa Bố (A) <select id="sim-parent-a"></select></label>
+              <label>Hoa Mẹ (B) <select id="sim-parent-b"></select></label>
+              <label>Hàng × Cột
+                <div class="split-2">
+                  <input type="number" id="sim-rows" value="5" min="3" max="8" />
+                  <input type="number" id="sim-cols" value="5" min="3" max="8" />
+                </div>
+              </label>
+              <label>Chiến thuật xếp luống
+                <select id="sim-pattern">
+                  <option value="cross_x">✨ Chữ X Kim Cương</option>
+                  <option value="checkerboard">♟️ Bàn Cờ Xen Kẽ</option>
+                  <option value="isolated_pairs">🌸 Cặp Đôi Cách Ly</option>
+                </select>
+              </label>
+              <div class="full-span">
+                <button class="btn btn-primary" onclick="generateFlowerLayout()">✨ Tạo đội hình tối ưu</button>
+              </div>
+            </div>
+            <div id="flower-sim-stats" class="metrics-row" style="margin-bottom:10px;"></div>
+            <div id="flower-grid-view" class="flower-grid-wrap"></div>
+          </div>
+        </div>
+
+        <div class="card mt-14">
+          <div class="card-head">
+            <h3>📘 Bộ sưu tập Hoa đã lai</h3>
+            <span id="flower-coll-progress" class="badge">0 / 0</span>
+          </div>
+          <div class="progress-bar"><div id="flower-coll-fill" class="progress-fill"></div></div>
+          <div id="flower-collection-grid" class="grid-2 mt-12"></div>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           TAB 4: DAILY & CROPS
+           ========================================================= -->
+      <section id="tab-daily" class="tab-panel">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h3>📋 Checklist hằng ngày</h3>
+              <span id="daily-progress" class="badge">0 / 0</span>
+            </div>
+            <div class="progress-bar"><div id="daily-progress-fill" class="progress-fill"></div></div>
+            <div id="daily-list" class="list-stack mt-12"></div>
+            <form class="form-inline mt-12" onsubmit="addDailyTask(event)">
+              <input type="text" id="new-daily-title" placeholder="Thêm việc hằng ngày..." required />
+              <select id="new-daily-cat">
+                <option value="farming">Trồng trọt</option>
+                <option value="fishing">Câu cá</option>
+                <option value="beachcombing">Bãi biển</option>
+                <option value="neighbors">Neighbors</option>
+                <option value="bazaar">Bazaar</option>
+                <option value="cooking">Nấu ăn</option>
+              </select>
+              <button class="btn btn-primary" type="submit">+ Thêm</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>⏱️ Bộ đếm giờ cây trồng</h3>
+              <span id="crops-ready-badge" class="badge">0 sẵn sàng</span>
+            </div>
+            <div id="crops-list" class="list-stack mt-12"></div>
+            <form class="form-inline mt-12" onsubmit="addCropTimer(event)">
+              <input type="text" id="new-crop-name" placeholder="Tên cây (vd: Starberry)" required />
+              <input type="text" id="new-crop-plot" placeholder="Vị trí" />
+              <input type="number" id="new-crop-min" value="45" min="1" max="1440" style="width:82px" />
+              <button class="btn btn-primary" type="submit">+ Gieo</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           TAB 5: NEIGHBORS
+           ========================================================= -->
+      <section id="tab-neighbors" class="tab-panel">
+        <div class="card">
+          <h3>🐾 Hồ sơ Fuzzy Neighbors &amp; Quà tặng</h3>
+          <div id="neighbors-grid" class="grid-3 mt-12"></div>
+
+          <details class="adv-box mt-14">
+            <summary>➕ Thêm Neighbor mới</summary>
+            <form class="form-grid mt-10" onsubmit="addNeighbor(event)">
+              <label>Tên Neighbor <input type="text" id="nb-name" required placeholder="Tên nhân vật" /></label>
+              <label>Mức thân mật <input type="number" id="nb-aff" value="1" min="1" max="20" /></label>
+              <label>Quà yêu thích <input type="text" id="nb-favs" placeholder="Starberry Jam, Herb Soup" /></label>
+              <label>Quà không thích <input type="text" id="nb-dislikes" placeholder="Soggy Boot" /></label>
+              <label class="full-span">Ghi chú <input type="text" id="nb-notes" placeholder="Lịch sinh hoạt, sở thích..." /></label>
+              <div class="full-span"><button class="btn btn-primary" type="submit">+ Lưu Neighbor</button></div>
+            </form>
+          </details>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           TAB 6: COOKING, INVENTORY & EVENTS
+           ========================================================= -->
+      <section id="tab-cooking" class="tab-panel">
+        <div class="grid-2">
+          <div class="card">
+            <h3>🍲 Công thức nấu ăn</h3>
+            <div id="recipes-list" class="list-stack mt-12"></div>
+            <details class="adv-box mt-14">
+              <summary>➕ Thêm công thức mới</summary>
+              <form class="form-grid mt-10" onsubmit="addRecipe(event)">
+                <label>Tên món ăn <input type="text" id="rec-name" required placeholder="vd: Moonlight Tea" /></label>
+                <label>Phân loại <input type="text" id="rec-cat" value="Món chính" /></label>
+                <label class="full-span">Nguyên liệu (<code>Tên:SL</code>, cách nhau dấu phẩy)
+                  <input type="text" id="rec-ing" required placeholder="Starberry:2, Spring Water:1" />
+                </label>
+                <label class="full-span">Hiệu ứng / Buff <input type="text" id="rec-buff" placeholder="Hồi thể lực" /></label>
+                <div class="full-span"><button class="btn btn-primary" type="submit">+ Thêm công thức</button></div>
+              </form>
+            </details>
+          </div>
+
+          <div class="stack-col">
+            <div class="card">
+              <h3>🎒 Kho nguyên liệu</h3>
+              <div id="inventory-list" class="list-stack mt-12"></div>
+              <form class="form-inline mt-12" onsubmit="upsertInventory(event)">
+                <input type="text" id="inv-name" placeholder="Tên vật phẩm" required />
+                <input type="text" id="inv-cat" placeholder="Nhóm" value="Nguyên liệu" style="width:110px" />
+                <input type="number" id="inv-qty" value="1" min="0" style="width:70px" />
+                <button class="btn btn-primary" type="submit">Lưu</button>
+              </form>
+            </div>
+
+            <div class="card">
+              <h3>✨ Lịch sự kiện hành tinh</h3>
+              <div id="events-list" class="list-stack mt-12"></div>
+              <form class="form-inline mt-12" onsubmit="addEvent(event)">
+                <input type="text" id="ev-title" placeholder="Tên sự kiện..." required />
+                <input type="text" id="ev-sched" placeholder="T7 20:00" style="width:120px" />
+                <button class="btn btn-primary" type="submit">+ Thêm</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

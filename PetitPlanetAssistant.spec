@@ -1,0 +1,65 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""PyInstaller spec for building standalone portable PetitPlanetAssistant.exe (Windows)."""
+
+from pathlib import Path
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
+ROOT = Path(SPECPATH).resolve()
+
+datas = [
+    (str(ROOT / "config" / "default_config.json"), "config"),
+    (str(ROOT / "config" / "seed_companion_data.json"), "config"),
+    (str(ROOT / "src" / "petit_assistant" / "web" / "static"), "web/static"),
+]
+
+hiddenimports = [
+    "cv2",
+    "numpy",
+    "mss",
+    "PIL",
+    "winsound",
+] + collect_submodules("petit_assistant")
+
+# Bundle RapidOCR models & configs automatically if installed in the build venv
+try:
+    datas += collect_data_files("rapidocr_onnxruntime")
+    hiddenimports += collect_submodules("rapidocr_onnxruntime")
+    hiddenimports += ["onnxruntime", "onnxruntime.capi._pybind_state"]
+except Exception:
+    pass
+
+a = Analysis(
+    [str(ROOT / "launcher.py")],
+    pathex=[str(ROOT / "src")],
+    binaries=[],
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=["pytest", "matplotlib", "scipy", "pandas", "tkinter", "_tkinter"],
+    noarchive=False,
+)
+
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    a.binaries,
+    a.datas,
+    [],
+    name="PetitPlanetAssistant",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    runtime_tmpdir=None,
+    console=False,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+)

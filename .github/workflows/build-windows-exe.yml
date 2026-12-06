@@ -1,0 +1,44 @@
+name: Build PetitPlanetAssistant Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies and PyInstaller
+        shell: cmd
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-windows.txt
+          pip install pyinstaller
+
+      - name: Run unit tests
+        shell: cmd
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m unittest discover -s tests -v
+
+      - name: Build standalone PetitPlanetAssistant.exe
+        shell: cmd
+        run: |
+          pyinstaller --clean --noconfirm PetitPlanetAssistant.spec
+
+      - name: Upload PetitPlanetAssistant.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PetitPlanetAssistant-Windows-EXE
+          path: dist/PetitPlanetAssistant.exe
+          if-no-files-found: error

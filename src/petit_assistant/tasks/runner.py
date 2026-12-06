@@ -1,0 +1,957 @@
+"""Background TaskOrchestrator: runs selected task loop with SafetyGuard and live telemetry."""
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import Any
+
+from ..config import ConfigManager
+from ..core.capture import MockScreenCapture, MssScreenCapture, ScreenCapture
+from ..core.feedback import SoundNotifier
+from ..core.input_ctrl import InputController, MockInputController, WindowsSendInputController
+from ..core.models import BotStatus, Frame, TaskLogEntry
+from ..core.route_recorder import RouteRecorder
+from ..core.safety import SafetyGuard
+from ..core.vision import VisionEngine
+from ..core.window_win import IS_WINDOWS, MockWindowManager, WindowManager, is_user_admin
+from .base import BaseTask
+from .beachcombing import BeachcombingTask
+from .beacon_nav import BeaconNavTask
+from .cooking import CookingTask
+from .daily_neighbors import DailyNeighborsTask
+from .explore_assist import ExploreAssistTask
+from .farming import FarmingTask
+from .fishing import FishingTask
+
+
+TASK_ORDER = (
+    "fishing",
+    "cooking",
+    "explore_assist",
+    "beachcombing",
+    "farming",
+    "beacon_nav",
+    "daily_neighbors",
+)
+LEGACY_TASK_ALIASES = {
+    "home_gather": "explore_assist",
+}
+HUNGRY_OCR_KEYWORDS = (
+    "没有力气",
+    "无法使用工具",
+    "食用食物",
+    "体力不足",
+    "饱食度不足",
+    "out of stamina",
+    "no stamina",
+    "no energy",
+    "hungry",
+    "hết thể lực",
+)
+TASK_ROUTE_MAP = {
+    "fishing": "fishing_coast",
+    "beachcombing": "beach",
+    "explore_assist": "home_gather",
+    "farming": "flower_garden",
+    "daily_neighbors": "home_gather",
+}
+
+
+class TaskOrchestrator:
+    """Coordinates vision, safety checks, input control, and active automation task."""
+
+    def __init__(
+        self,
+        config_manager: ConfigManager,
+        companion_db: Any = None,
+        window_manager: WindowManager | None = None,
+        capture: ScreenCapture | None = None,
+        input_ctrl: InputController | None = None,
+        vision: VisionEngine | None = None,
+        use_mock: bool | None = None,
+    ) -> None:
+        self.config_manager = config_manager
+        self.companion_db = companion_db
+
+        cfg = self.config_manager.data
+        safety_cfg = cfg.get("safety", {})
+        win_cfg = cfg.get("window", {})
+
+        if use_mock is None:
+            use_mock = not IS_WINDOWS
+
+        self.is_mock_mode = bool(use_mock)
+
+        if window_manager is not None:
+            self.window_manager = window_manager
+        elif self.is_mock_mode:
+            self.window_manager = MockWindowManager()
+        else:
+            self.window_manager = WindowManager(
+                win_cfg.get("title_keywords", ["Petit Planet", "PetitPlanet", "星布谷地"]),
+                exclude_keywords=win_cfg.get("exclude_title_keywords"),
+                pinned_title=str(win_cfg.get("pinned_title", "")),
+            )
+
+        if capture is not None:
+            self.capture = capture
+        elif self.is_mock_mode:
+            self.capture = MockScreenCapture()
+        else:
+            try:
+                self.capture = MssScreenCapture()
+            except Exception:
+                self.capture = MockScreenCapture()
+                self.is_mock_mode = True
+
+        if input_ctrl is not None:
+            self.input_ctrl = input_ctrl
+        elif self.is_mock_mode:
+            self.input_ctrl = MockInputController(
+                dry_run=bool(safety_cfg.get("dry_run", True)),
+                min_interval_ms=int(safety_cfg.get("min_action_interval_ms", 180)),
+                jitter_ms=int(safety_cfg.get("action_jitter_ms", 90)),
+            )
+        else:
+            self.input_ctrl = WindowsSendInputController(
+                dry_run=bool(safety_cfg.get("dry_run", True)),
+                min_interval_ms=int(safety_cfg.get("min_action_interval_ms", 180)),
+                jitter_ms=int(safety_cfg.get("action_jitter_ms", 90)),
+            )
+
+        if vision is not None:
+            self.vision = vision
+        else:
+            self.vision = VisionEngine(
+                templates_dir=self.config_manager.resolve_path("templates_dir"),
+                reference_width=int(win_cfg.get("reference_width", 1920)),
+                reference_height=int(win_cfg.get("reference_height", 1080)),
+            )
+
+        self.safety = SafetyGuard(self.config_manager, self.window_manager, self.vision)
+        fb_cfg = cfg.get("feedback", {})
+        self.sound = SoundNotifier(enabled=bool(fb_cfg.get("sound_enabled", True)))
+        self.route_recorder = RouteRecorder(
+            route_path=self.config_manager.user_path.parent / "beach_route.json",
+            window_manager=self.window_manager,
+        )
+
+        self.tasks: dict[str, BaseTask] = {
+            "fishing": FishingTask(
+                config_manager,
+                self.vision,
+                self.input_ctrl,
+                self.add_log,
+                companion_db,
+                route_recorder=self.route_recorder,
+            ),
+            "beachcombing": BeachcombingTask(
+                config_manager,
+                self.vision,
+                self.input_ctrl,
+                self.add_log,
+                companion_db,
+                route_recorder=self.route_recorder,
+            ),
+            "farming": FarmingTask(config_manager, self.vision, self.input_ctrl, self.add_log, companion_db),
+            "cooking": CookingTask(
+                config_manager,
+                self.vision,
+                self.input_ctrl,
+                self.add_log,
+                companion_db,
+                window_manager=self.window_manager,
+            ),
+            "explore_assist": ExploreAssistTask(
+                config_manager,
+                self.vision,
+                self.input_ctrl,
+                self.add_log,
+                companion_db,
+                route_recorder=self.route_recorder,
+            ),
+            "beacon_nav": BeaconNavTask(
+                config_manager, self.vision, self.input_ctrl, self.add_log, companion_db
+            ),
+            "daily_neighbors": DailyNeighborsTask(
+                config_manager, self.vision, self.input_ctrl, self.add_log, companion_db
+            ),
+        }
+
+        self._lock = threading.RLock()
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._hotkey_stop = threading.Event()
+        self._hotkey_thread: threading.Thread | None = None
+        self.active_task_name: str | None = None
+        self.last_selected_task: str = "fishing"
+        self._routine_queue: list[str] = []
+        self.routine_total: int = 0
+        self.routine_step_index: int = 0
+        self.auto_eat_count: int = 0
+        self._last_auto_eat_ts: float = 0.0
+        self._last_hungry_ocr_ts: float = 0.0
+        self._auto_eat_consec_fails: int = 0
+        self._was_hungry_prev_eat: bool = False
+        self.status: BotStatus = BotStatus.IDLE
+        self.status_message: str = "Sẵn sàng. Chế độ Dry-Run đang bật để bảo vệ an toàn."
+        self._last_hud_state: dict[str, str] = {
+            "color": "#9aa7cc",
+            "headline": "TẮT · CÂU CÁ",
+            "detail": "F9 Chạy · F7 Đổi · F12 Dừng",
+        }
+        self.logs: list[TaskLogEntry] = []
+        self.last_frame: Frame | None = None
+        self.snapshots: list[dict[str, Any]] = []
+        self._snapshot_seq: int = 0
+        self.tick_interval_sec: float = 0.08
+
+    def start_hotkey_listener(self) -> None:
+        """Start background global Windows hotkey listener (F9 toggle, F12 emergency stop)."""
+        if not IS_WINDOWS or (self._hotkey_thread and self._hotkey_thread.is_alive()):
+            return
+        self._hotkey_stop.clear()
+        self._hotkey_thread = threading.Thread(target=self._hotkey_loop, name="hotkey-listener", daemon=True)
+        self._hotkey_thread.start()
+
+    def stop_hotkey_listener(self) -> None:
+        self._hotkey_stop.set()
+
+    def _resolve_task_name(self, task_name: str) -> str:
+        name = str(task_name or "").strip()
+        return LEGACY_TASK_ALIASES.get(name, name)
+
+    def get_f7_tasks(self) -> list[str]:
+        """Return the ordered list of tasks enabled for HUD / F7 quick-cycling."""
+        raw = self.config_manager.data.get("feedback", {}).get("hud_tasks")
+        if isinstance(raw, list):
+            seen: set[str] = set()
+            valid: list[str] = []
+            for item in raw:
+                resolved = self._resolve_task_name(str(item))
+                if resolved in TASK_ORDER and resolved not in seen:
+                    seen.add(resolved)
+                    valid.append(resolved)
+            if valid:
+                # Preserve clean TASK_ORDER ordering
+                return [t for t in TASK_ORDER if t in seen]
+        return list(TASK_ORDER)
+
+    def select_task(self, task_name: str) -> dict[str, Any]:
+        """Select which task F9 / Quick Start will run (without starting it yet)."""
+        with self._lock:
+            resolved = self._resolve_task_name(task_name)
+            if resolved not in self.tasks:
+                raise ValueError(f"Unknown task: {task_name}")
+            self.last_selected_task = resolved
+            if not (self._thread and self._thread.is_alive()):
+                self.active_task_name = resolved
+            label = self.tasks[resolved].display_name
+            f7_list = self.get_f7_tasks()
+            pos_txt = (
+                f" [{f7_list.index(resolved) + 1}/{len(f7_list)} F7]"
+                if resolved in f7_list
+                else ""
+            )
+            self.add_log("info", "system", f"Đã chọn chế độ: {label}{pos_txt} (nhấn F9 hoặc ▶ để chạy).")
+            self.sound.play("switch")
+            return self.get_status()
+
+    def cycle_task(self) -> dict[str, Any]:
+        """Cycle ONLY through the user's selected HUD/F7 tasks (bound to F7 in-game)."""
+        was_running = bool(self._thread and self._thread.is_alive())
+        if was_running:
+            self.stop_task(emergency=False)
+        with self._lock:
+            cycle_list = self.get_f7_tasks()
+            cur = self._resolve_task_name(self.last_selected_task)
+            if cur in cycle_list:
+                nxt = cycle_list[(cycle_list.index(cur) + 1) % len(cycle_list)]
+            else:
+                nxt = cycle_list[0]
+        return self.select_task(nxt)
+
+    def _hotkey_loop(self) -> None:
+        was_switch_down = False
+        was_toggle_down = False
+        was_capture_down = False
+        was_record_down = False
+        was_resident_down = False
+        while not self._hotkey_stop.is_set():
+            try:
+                safety_cfg = self.config_manager.data.get("safety", {})
+                switch_key = str(safety_cfg.get("switch_task_hotkey", "F7"))
+                record_key = str(safety_cfg.get("record_route_hotkey", "F8"))
+                toggle_key = str(safety_cfg.get("toggle_hotkey", "F9"))
+                capture_key = str(safety_cfg.get("capture_hotkey", "F10"))
+                stop_key = str(safety_cfg.get("emergency_stop_key", "F12"))
+                resident_key = str(safety_cfg.get("resident_hotkey", "mouse_x1")).strip()
+
+                if self.window_manager.is_key_pressed(stop_key):
+                    if self.route_recorder.is_recording:
+                        self.stop_route_recording()
+                    if self._thread and self._thread.is_alive():
+                        self.stop_task(emergency=True)
+
+                is_switch_down = self.window_manager.is_key_pressed(switch_key)
+                if is_switch_down and not was_switch_down:
+                    self.cycle_task()
+                was_switch_down = is_switch_down
+
+                is_record_down = self.window_manager.is_key_pressed(record_key)
+                if is_record_down and not was_record_down:
+                    if self.route_recorder.is_recording:
+                        self.stop_route_recording()
+                    else:
+                        route_slot = self._default_route_for_selected_task()
+                        self.start_route_recording(route_name=route_slot, focus_game=False)
+                was_record_down = is_record_down
+
+                is_toggle_down = self.window_manager.is_key_pressed(toggle_key)
+                if is_toggle_down and not was_toggle_down:
+                    is_running = bool(self._thread and self._thread.is_alive())
+                    if is_running:
+                        self.add_log("info", "hotkey", f"Nhấn {toggle_key} trong game -> Tạm dừng tác vụ.")
+                        self.stop_task(emergency=False)
+                    else:
+                        target = self.last_selected_task or self.active_task_name or "fishing"
+                        self.add_log("info", "hotkey", f"Nhấn {toggle_key} trong game -> Bắt đầu {target}.")
+                        self.start_task(target, focus_game=False)
+                was_toggle_down = is_toggle_down
+
+                if resident_key:
+                    is_resident_down = self.window_manager.is_key_pressed(resident_key)
+                    if is_resident_down and not was_resident_down:
+                        is_running = bool(self._thread and self._thread.is_alive())
+                        if is_running and self.active_task_name == "explore_assist":
+                            self.add_log("info", "hotkey", f"Nhấn {resident_key} -> Tắt Trợ lý Thám hiểm.")
+                            self.stop_task(emergency=False)
+                        else:
+                            self.add_log("info", "hotkey", f"Nhấn {resident_key} -> BẬT Trợ lý Thám hiểm Thường trực!")
+                            self.start_task("explore_assist", focus_game=False)
+                    was_resident_down = is_resident_down
+
+                is_capture_down = self.window_manager.is_key_pressed(capture_key)
+                if is_capture_down and not was_capture_down:
+                    self.capture_in_game_snapshot(source=f"phím {capture_key}")
+                was_capture_down = is_capture_down
+            except Exception:
+                pass
+            self._hotkey_stop.wait(0.10)
+
+    def _default_route_for_selected_task(self) -> str:
+        task_name = self._resolve_task_name(self.last_selected_task or "beachcombing")
+        return TASK_ROUTE_MAP.get(task_name, "beach")
+
+    def start_route_recording(self, route_name: str | None = None, focus_game: bool = True) -> dict[str, Any]:
+        slot = route_name or self._default_route_for_selected_task()
+        if self._thread and self._thread.is_alive():
+            self.stop_task(emergency=False)
+        if focus_game and not self.is_mock_mode:
+            win = self.window_manager.find_game_window()
+            if win is not None and not win.is_foreground:
+                self.window_manager.focus_window(win.hwnd)
+        info = self.route_recorder.start(route_name=slot)
+        self.add_log(
+            "info",
+            "route",
+            f"🔴 Đang GHI lộ trình [{info['route_name']}] (WASD + chuột camera)! Đi 1 vòng rồi nhấn F8 để lưu.",
+        )
+        return info
+
+    def stop_route_recording(self) -> dict[str, Any]:
+        info = self.route_recorder.stop()
+        rname = info.get("route_name", "beach")
+        if info.get("has_route"):
+            if rname == "beach":
+                self.config_manager.save_user_overrides({"tasks": {"beachcombing": {"mode": "recorded_route"}}})
+            elif rname == "home_gather":
+                self.config_manager.save_user_overrides({"tasks": {"explore_assist": {"mode": "explore_route"}}})
+            elif rname == "flower_garden":
+                self.config_manager.save_user_overrides({"tasks": {"explore_assist": {"mode": "explore_route"}}})
+            elif rname == "fishing_coast":
+                self.config_manager.save_user_overrides({"tasks": {"fishing": {"use_recorded_route": True}}})
+            self.add_log(
+                "info",
+                "route",
+                f"✅ Đã lưu lộ trình [{rname}] ({info['segment_count']} đoạn · {info['total_duration_sec']}s)!",
+            )
+        else:
+            self.add_log("warning", "route", f"Đã dừng ghi lộ trình [{rname}] (chưa ghi được phím/chuột nào).")
+        return info
+
+    def clear_route(self, route_name: str = "beach") -> dict[str, Any]:
+        self.route_recorder.clear_route(route_name=route_name)
+        self.add_log("info", "route", f"Đã xóa lộ trình [{route_name}] đã lưu.")
+        return self.route_recorder.get_info(route_name=route_name)
+
+    def add_log(self, level: str, task: str, message: str) -> None:
+        with self._lock:
+            self.logs.append(TaskLogEntry(timestamp=time.time(), level=level, task=task, message=message))
+            if len(self.logs) > 250:
+                self.logs = self.logs[-250:]
+
+    def set_dry_run(self, enabled: bool) -> None:
+        with self._lock:
+            self.input_ctrl.set_dry_run(enabled)
+            self.config_manager.save_user_overrides({"safety": {"dry_run": bool(enabled)}})
+            mode_txt = "BẬT (chỉ mô phỏng, không gửi phím)" if enabled else "TẮT (gửi thao tác thật tới Windows)"
+            self.add_log("warning" if not enabled else "info", "system", f"Chế độ Dry-Run: {mode_txt}")
+
+    def start_task(self, task_name: str, focus_game: bool | None = None) -> dict[str, Any]:
+        return self._start_task_internal(task_name, focus_game=focus_game, clear_routine=True)
+
+    def start_routine(self, task_names: list[str], focus_game: bool | None = None) -> dict[str, Any]:
+        """MaaPetit-style One-Click Chained Routine: runs tasks sequentially as each completes."""
+        cleaned: list[str] = []
+        for raw in task_names:
+            name = self._resolve_task_name(str(raw))
+            if name not in self.tasks:
+                raise ValueError(f"Unknown task in routine: {name}")
+            if name not in cleaned:
+                cleaned.append(name)
+        if not cleaned:
+            raise ValueError("Danh sách chuỗi tác vụ trống.")
+        if self._thread and self._thread.is_alive():
+            self.stop_task()
+        with self._lock:
+            self._routine_queue = list(cleaned[1:])
+            self.routine_total = len(cleaned)
+            self.routine_step_index = 1
+            labels = " → ".join(self.tasks[n].display_name for n in cleaned)
+            self.add_log("info", "routine", f"🚀 Bắt đầu Chuỗi Việc Một Chạm ({len(cleaned)} bước): {labels}")
+        return self._start_task_internal(cleaned[0], focus_game=focus_game, clear_routine=False)
+
+    def _start_task_internal(
+        self,
+        task_name: str,
+        focus_game: bool | None = None,
+        clear_routine: bool = True,
+    ) -> dict[str, Any]:
+        with self._lock:
+            task_name = self._resolve_task_name(task_name)
+            if task_name not in self.tasks:
+                raise ValueError(f"Unknown task: {task_name}")
+            if self._thread and self._thread.is_alive():
+                self.stop_task()
+            if clear_routine:
+                self._routine_queue = []
+                self.routine_total = 0
+                self.routine_step_index = 0
+            self.safety.start_session()
+            self._auto_eat_consec_fails = 0
+            self._was_hungry_prev_eat = False
+            self._last_auto_eat_ts = 0.0
+            self.active_task_name = task_name
+            self.last_selected_task = task_name
+            task = self.tasks[task_name]
+            task.reset()
+            self._stop_event.clear()
+            self.status = BotStatus.RUNNING
+            self.status_message = f"Đang chạy: {task.display_name}"
+            self.add_log(
+                "info",
+                task_name,
+                f"Bắt đầu {task.display_name} (Dry-Run={self.input_ctrl.dry_run}, Mock={self.is_mock_mode}).",
+            )
+            should_focus = (
+                bool(self.config_manager.data.get("window", {}).get("auto_focus_on_start", True))
+                if focus_game is None
+                else bool(focus_game)
+            )
+            if should_focus and not self.is_mock_mode:
+                win = self.window_manager.find_game_window()
+                if win is not None and not win.is_foreground:
+                    self.window_manager.focus_window(win.hwnd)
+                    self.add_log("info", "system", f"Đã tự động chuyển sang cửa sổ game '{win.title}'.")
+            self._thread = threading.Thread(target=self._run_loop, name=f"task-{task_name}", daemon=True)
+            self._thread.start()
+            self.sound.play("start")
+            return self.get_status()
+
+    def focus_game_window(self) -> tuple[bool, str]:
+        win = self.window_manager.find_game_window()
+        if win is None:
+            return False, "Không tìm thấy cửa sổ game. Hãy mở Petit Planet hoặc chọn cửa sổ ở tab Hiệu chỉnh."
+        ok = self.window_manager.focus_window(win.hwnd)
+        if ok:
+            return True, f"Đã chuyển sang cửa sổ game '{win.title}'."
+        return False, f"Không thể tự chuyển focus sang '{win.title}' (nếu game chạy quyền Admin, hãy Alt+Tab thủ công hoặc chạy trợ lý bằng Run as administrator)."
+
+    def stop_task(self, emergency: bool = False) -> dict[str, Any]:
+        with self._lock:
+            if emergency:
+                self.safety.trigger_emergency_stop()
+            self._stop_event.set()
+            thread = self._thread
+        if thread and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
+        with self._lock:
+            self._routine_queue = []
+            self.routine_total = 0
+            self.routine_step_index = 0
+            if self.active_task_name and self.active_task_name in self.tasks:
+                self.tasks[self.active_task_name].on_stop()
+            self.input_ctrl.release_all()
+            if emergency:
+                self.status = BotStatus.STOPPED_EMERGENCY
+                self.status_message = "Đã dừng khẩn cấp và nhả toàn bộ phím/chuột."
+                self.add_log("warning", "safety", self.status_message)
+                self.sound.play("emergency")
+            else:
+                self.status = BotStatus.IDLE
+                self.status_message = "Đã dừng tác vụ."
+                self.add_log("info", "system", "Đã dừng tác vụ an toàn.")
+                self.sound.play("stop")
+            return self.get_status()
+
+    def step_once(self) -> BotStatus:
+        """Run a single orchestration tick (useful for deterministic testing)."""
+        with self._lock:
+            task_name = self.active_task_name
+            if not task_name or task_name not in self.tasks:
+                return BotStatus.IDLE
+            task = self.tasks[task_name]
+
+        window = self.window_manager.find_game_window()
+        frame = self.capture.grab(window.client_rect if window else None)
+        self.last_frame = frame
+        modal_roi = self.config_manager.get_roi("center_modal", frame.width, frame.height)
+
+        safety_res = self.safety.check(window, frame, center_modal_roi=modal_roi)
+        if not safety_res.allowed:
+            self.input_ctrl.release_all()
+            with self._lock:
+                prev_status = self.status
+                self.status = safety_res.status
+                self.status_message = safety_res.reason
+                if prev_status != safety_res.status:
+                    self.add_log("warning", "safety", safety_res.reason)
+                if safety_res.status in (
+                    BotStatus.STOPPED_EMERGENCY,
+                    BotStatus.STOPPED_TIME_LIMIT,
+                    BotStatus.PAUSED_VERIFICATION,
+                ):
+                    task.on_stop()
+                    self._stop_event.set()
+                    self.sound.play("emergency")
+            return safety_res.status
+
+        with self._lock:
+            self.status = BotStatus.RUNNING
+            self.status_message = f"Đang chạy: {task.display_name}"
+
+        eat_res = self._check_and_auto_eat(frame, task_name)
+        if eat_res == "out_of_food_stop":
+            self.input_ctrl.release_all()
+            with self._lock:
+                task.on_stop()
+                self.status = BotStatus.IDLE
+                self.status_message = "Đã dừng an toàn vì hết thức ăn hồi thể lực."
+                self._stop_event.set()
+            self.sound.play("stop")
+            return BotStatus.IDLE
+        if eat_res == "ate":
+            return BotStatus.RUNNING
+
+        task_state = task.step(frame)
+        if task_state == "completed":
+            self.input_ctrl.release_all()
+            with self._lock:
+                if self._routine_queue:
+                    nxt_name = self._routine_queue.pop(0)
+                    self.routine_step_index += 1
+                    self.active_task_name = nxt_name
+                    self.last_selected_task = nxt_name
+                    nxt_task = self.tasks[nxt_name]
+                    nxt_task.reset()
+                    self.status = BotStatus.RUNNING
+                    self.status_message = f"Chuỗi [{self.routine_step_index}/{self.routine_total}]: {nxt_task.display_name}"
+                    self.add_log(
+                        "info",
+                        "routine",
+                        f"⏭️ Xong {task.display_name} -> chuyển sang bước [{self.routine_step_index}/{self.routine_total}]: {nxt_task.display_name}!",
+                    )
+                    self.sound.play("switch")
+                    return BotStatus.RUNNING
+                self.routine_total = 0
+                self.routine_step_index = 0
+                self.status = BotStatus.IDLE
+                self.status_message = f"Đã hoàn thành: {task.display_name}"
+                self._stop_event.set()
+            self.sound.play("complete")
+            return BotStatus.IDLE
+        return BotStatus.RUNNING
+
+    def _run_loop(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                self.step_once()
+            except Exception as exc:
+                self.input_ctrl.release_all()
+                with self._lock:
+                    self.status = BotStatus.ERROR
+                    self.status_message = f"Lỗi runtime: {exc}"
+                    self.add_log("error", self.active_task_name or "system", str(exc))
+                    self._stop_event.set()
+                break
+            # High-speed 25 FPS tick during active fishing reeling so AI reacts to red line / fish tired in ~40ms!
+            wait_sec = self.tick_interval_sec
+            if self.active_task_name == "fishing" and getattr(self.tasks["fishing"], "state", "") == "reeling":
+                wait_sec = 0.04
+            self._stop_event.wait(wait_sec)
+
+    def _check_and_auto_eat(self, frame: Frame, task_name: str) -> str:
+        """Global Auto-Eat guard running across all auto tasks (skips active fishing reel & cooking UI)."""
+        ae_cfg = self.config_manager.data.get("auto_eat", {})
+        if not bool(ae_cfg.get("enabled", True)):
+            return "none"
+        if task_name == "cooking":
+            return "none"
+        if task_name == "fishing" and getattr(self.tasks["fishing"], "state", "") == "reeling":
+            return "none"
+
+        now = time.monotonic()
+        cooldown = max(2.0, float(ae_cfg.get("cooldown_sec", 6.0)))
+        if self._last_auto_eat_ts > 0.0 and (now - self._last_auto_eat_ts) < cooldown:
+            return "none"
+
+        hunger_roi = self.config_manager.get_roi("hunger_zero_area", frame.width, frame.height)
+        is_hungry, reason = self.vision.detect_hunger_zero(
+            frame,
+            roi=hunger_roi,
+            check_orange_zero=bool(ae_cfg.get("check_orange_zero", True)),
+        )
+
+        if not is_hungry and bool(ae_cfg.get("check_ocr_toast", True)):
+            if ("ocr_text" in frame.mock_signals) or (self.vision.has_ocr and (now - self._last_hungry_ocr_ts) >= 1.5):
+                self._last_hungry_ocr_ts = now
+                modal_roi = self.config_manager.get_roi("center_modal", frame.width, frame.height)
+                txt = self.vision.read_text(frame, roi=modal_roi).lower()
+                if txt and any(kw in txt for kw in HUNGRY_OCR_KEYWORDS):
+                    is_hungry = True
+                    reason = "thông báo hết thể lực"
+
+        if not is_hungry:
+            self._auto_eat_consec_fails = 0
+            self._was_hungry_prev_eat = False
+            return "none"
+
+        # Check optional `food_empty.png` slot indicator
+        slot_roi = self.config_manager.get_roi("food_slot_area", frame.width, frame.height)
+        empty_match = self.vision.match_template(frame, "food_empty.png", roi=slot_roi, threshold=0.76)
+        max_fails = max(1, int(ae_cfg.get("max_consecutive_fails", 3)))
+        if self._was_hungry_prev_eat:
+            self._auto_eat_consec_fails += 1
+
+        if empty_match.found or self._auto_eat_consec_fails >= max_fails:
+            food_key = str(ae_cfg.get("food_key", "z")).strip() or "z"
+            self.add_log(
+                "warning",
+                "auto_eat",
+                f"⚠️ Phát hiện hết thức ăn ở ô phím tắt [{food_key.upper()}] — hãy gắn thêm đồ ăn!",
+            )
+            self._last_auto_eat_ts = now
+            if bool(ae_cfg.get("stop_when_out_of_food", False)):
+                return "out_of_food_stop"
+            return "none"
+
+        food_key = str(ae_cfg.get("food_key", "z")).strip() or "z"
+        self.input_ctrl.release_all()
+        self.input_ctrl.press(food_key, hold_ms=80)
+        self._last_auto_eat_ts = now
+        self._was_hungry_prev_eat = True
+        self.auto_eat_count += 1
+        self.add_log(
+            "info",
+            "auto_eat",
+            f"🍱 Phát hiện bị đói ({reason}) -> tự nhấn [{food_key.upper()}] ăn hồi lực! (lần #{self.auto_eat_count})",
+        )
+        return "ate"
+
+    def _play_capture_beep(self) -> None:
+        self.sound.play("capture")
+
+    def get_hud_state(self) -> dict[str, str]:
+        """Non-blocking real-time state dictionary rendered by the native Win32 HUD overlay."""
+        task_labels = {
+            "fishing": "CÂU CÁ",
+            "cooking": "NẤU ĂN",
+            "explore_assist": "THÁM HIỂM",
+            "beachcombing": "BÃI BIỂN",
+            "farming": "TRỒNG TRỌT",
+            "beacon_nav": "PIN BẢN ĐỒ",
+            "daily_neighbors": "HẰNG NGÀY",
+        }
+        # Never block the HUD Win32 UI thread if a worker thread temporarily holds self._lock
+        if not self._lock.acquire(blocking=False):
+            return dict(self._last_hud_state)
+        try:
+            if self.route_recorder.is_recording:
+                rname = self.route_recorder.recording_route_name
+                rt = self.route_recorder.get_info(rname)
+                res = {
+                    "color": "#ff5d73",
+                    "headline": f"ĐANG GHI [{rname}] · {rt['recording_elapsed_sec']}s",
+                    "detail": "Đi 1 vòng bằng WASD + chuột rồi nhấn F8 để lưu",
+                }
+                self._last_hud_state = res
+                return res
+            mode_tag = "DRY-RUN" if self.input_ctrl.dry_run else "LIVE"
+            tname = task_labels.get(self.active_task_name or "", "")
+            metrics = (
+                self.tasks[self.active_task_name].metrics
+                if self.active_task_name and self.active_task_name in self.tasks
+                else None
+            )
+            if self.status == BotStatus.RUNNING and metrics is not None:
+                color = "#ffbe5c" if self.input_ctrl.dry_run else "#5be49b"
+                prefix = (
+                    f"CHUỖI [{self.routine_step_index}/{self.routine_total}]: {tname}"
+                    if self.routine_total > 1
+                    else f"CHẠY: {tname}"
+                )
+                headline = f"{prefix} [{mode_tag}] · {metrics.cycles_completed} lượt"
+                detail = metrics.last_action or metrics.last_detection or f"Trạng thái: {metrics.state}"
+                res = {"color": color, "headline": headline, "detail": detail}
+                self._last_hud_state = res
+                return res
+            if self.status == BotStatus.PAUSED_FOCUS:
+                res = {
+                    "color": "#ffbe5c",
+                    "headline": f"CHỜ GAME: {tname} [{mode_tag}]",
+                    "detail": "Alt+Tab vào game để tự chạy tiếp · F9 Tắt",
+                }
+                self._last_hud_state = res
+                return res
+            if self.status in (BotStatus.PAUSED_VERIFICATION, BotStatus.STOPPED_EMERGENCY, BotStatus.ERROR):
+                res = {
+                    "color": "#ff5d73",
+                    "headline": "ĐÃ DỪNG KHẨN CẤP / CẢNH BÁO",
+                    "detail": self.status_message[:54],
+                }
+                self._last_hud_state = res
+                return res
+            f7_list = self.get_f7_tasks()
+            cur_sel = self._resolve_task_name(self.last_selected_task)
+            last_label = task_labels.get(cur_sel, "CÂU CÁ")
+            f7_pos = f"{f7_list.index(cur_sel) + 1}/{len(f7_list)}" if cur_sel in f7_list else f"0/{len(f7_list)}"
+            res = {
+                "color": "#9aa7cc",
+                "headline": f"TẮT · {last_label} [{f7_pos} F7]",
+                "detail": f"F9 Chạy · F7 Đổi ({len(f7_list)} mục) · F12 Dừng",
+            }
+            self._last_hud_state = res
+            return res
+        finally:
+            self._lock.release()
+
+    def _store_snapshot(self, frame: Frame, jpeg_bytes: bytes | None, source: str) -> dict[str, Any]:
+        with self._lock:
+            self._snapshot_seq += 1
+            entry = {
+                "id": self._snapshot_seq,
+                "timestamp": frame.timestamp,
+                "width": frame.width,
+                "height": frame.height,
+                "source": source,
+                "frame": frame,
+                "jpeg": jpeg_bytes,
+            }
+            self.last_frame = frame
+            self.snapshots.append(entry)
+            if len(self.snapshots) > 8:
+                self.snapshots = self.snapshots[-8:]
+            return entry
+
+    def capture_in_game_snapshot(self, source: str = "hotkey") -> dict[str, Any]:
+        """Immediately grab the game window (or primary screen fallback) without switching windows."""
+        win = self.window_manager.find_game_window()
+        region = (
+            win.client_rect
+            if (win is not None and win.client_rect.width > 0 and win.client_rect.height > 0)
+            else None
+        )
+        frame = self.capture.grab(region)
+        jpg = self.capture.encode_jpeg(frame)
+        entry = self._store_snapshot(frame, jpg, source=source)
+        self.add_log(
+            "info",
+            "calibrate",
+            f"Đã chụp ảnh mẫu #{entry['id']} ({frame.width}x{frame.height}) qua {source}.",
+        )
+        self._play_capture_beep()
+        return {
+            "id": entry["id"],
+            "timestamp": entry["timestamp"],
+            "width": entry["width"],
+            "height": entry["height"],
+            "source": entry["source"],
+            "has_image": jpg is not None,
+        }
+
+    def list_snapshots(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                {
+                    "id": s["id"],
+                    "timestamp": s["timestamp"],
+                    "width": s["width"],
+                    "height": s["height"],
+                    "source": s["source"],
+                    "has_image": s["jpeg"] is not None,
+                }
+                for s in reversed(self.snapshots)
+            ]
+
+    def get_snapshot(self, snapshot_id: int) -> dict[str, Any] | None:
+        with self._lock:
+            for s in self.snapshots:
+                if s["id"] == snapshot_id:
+                    return s
+            return None
+
+    def capture_preview_jpeg(
+        self,
+        switch_to_game: bool = True,
+        delay_sec: float = 0.0,
+    ) -> tuple[bytes | None, str | None]:
+        """Capture the game window as JPEG.
+
+        On Windows single-screen setups, optionally switches focus to the game window,
+        waits briefly for Windows DWM to paint it, captures the client area, and restores
+        the user's previous foreground window (the Dashboard browser).
+        """
+        if delay_sec > 0:
+            time.sleep(min(10.0, float(delay_sec)))
+
+        window = self.window_manager.find_game_window()
+        if window is None:
+            return (
+                None,
+                "Không tìm thấy cửa sổ game Petit Planet! Hãy mở game hoặc chọn đúng cửa sổ game ở danh sách bên dưới.",
+            )
+
+        prev_fg = self.window_manager.get_foreground_hwnd()
+        switched = False
+        if switch_to_game and not window.is_foreground:
+            switched = self.window_manager.focus_window(window.hwnd)
+            # Allow Windows/DirectX to render the restored/focused frame
+            time.sleep(0.45)
+            refreshed = self.window_manager.find_game_window()
+            if refreshed is not None:
+                window = refreshed
+
+        try:
+            if window.client_rect.width <= 0 or window.client_rect.height <= 0:
+                return (
+                    None,
+                    f"Cửa sổ '{window.title}' đang bị thu nhỏ (minimized). Hãy mở lại cửa sổ game rồi thử chụp lại.",
+                )
+            frame = self.capture.grab(window.client_rect)
+            jpg = self.capture.encode_jpeg(frame)
+            self._store_snapshot(frame, jpg, source="nút chụp Dashboard")
+            if jpg is None:
+                return (
+                    None,
+                    "Chưa có khung hình OpenCV (đang chạy Mock hoặc chưa cài opencv-python trên Windows).",
+                )
+            return jpg, None
+        finally:
+            if switched and prev_fg and prev_fg != window.hwnd:
+                time.sleep(0.05)
+                self.window_manager.focus_window(prev_fg)
+
+    def test_game_input(self, key: str = "d", hold_ms: int = 300) -> dict[str, Any]:
+        """Diagnostic helper: switches to game window and sends 1 real test key (even if dry_run is checked, reports clearly)."""
+        win = self.window_manager.find_game_window()
+        if win is None:
+            return {
+                "ok": False,
+                "message": "Không tìm thấy cửa sổ game Petit Planet! Hãy mở game trước khi test phím.",
+            }
+        prev_fg = self.window_manager.get_foreground_hwnd()
+        if not win.is_foreground:
+            self.window_manager.focus_window(win.hwnd)
+            time.sleep(0.35)
+
+        was_dry = self.input_ctrl.dry_run
+        before_blocked = self.input_ctrl.blocked_count
+        try:
+            # Always test live OS SendInput during explicit user input test
+            self.input_ctrl.dry_run = False
+            self.input_ctrl.press(key, hold_ms=max(80, min(1000, int(hold_ms))))
+        finally:
+            self.input_ctrl.dry_run = was_dry
+
+        blocked_now = self.input_ctrl.blocked_count > before_blocked
+        if blocked_now:
+            msg = self.input_ctrl.last_error or "Windows đã chặn SendInput (hãy chạy bằng Run as administrator)."
+            self.add_log("error", "test", msg)
+            return {"ok": False, "blocked": True, "is_admin": is_user_admin(), "message": msg}
+
+        if prev_fg and prev_fg != win.hwnd:
+            time.sleep(0.15)
+            self.window_manager.focus_window(prev_fg)
+
+        msg = (
+            f"Windows ĐÃ CHẤP NHẬN lệnh gửi phím '{key.upper()}' ({hold_ms}ms) vào '{win.title}'! "
+            "Nếu nhân vật trong game vẫn KHÔNG nhúc nhích dù đã chạy quyền Admin, có thể game chỉ nhận phần cứng thật (anti-cheat chặn SendInput ảo)."
+        )
+        self.add_log("info", "test", msg)
+        return {"ok": True, "blocked": False, "is_admin": is_user_admin(), "message": msg}
+
+    def get_status(self) -> dict[str, Any]:
+        with self._lock:
+            win = self.window_manager.find_game_window()
+            active_metrics = (
+                self.tasks[self.active_task_name].metrics.to_dict()
+                if self.active_task_name and self.active_task_name in self.tasks
+                else None
+            )
+            return {
+                "status": self.status.value,
+                "status_message": self.status_message,
+                "active_task": self.active_task_name,
+                "selected_task": self._resolve_task_name(self.last_selected_task),
+                "f7_tasks": self.get_f7_tasks(),
+                "routine_queue": list(self._routine_queue),
+                "routine_total": self.routine_total,
+                "routine_step_index": self.routine_step_index,
+                "resident_hotkey": str(self.config_manager.data.get("safety", {}).get("resident_hotkey", "mouse_x1")),
+                "auto_eat_count": self.auto_eat_count,
+                "auto_eat": self.config_manager.data.get("auto_eat", {"enabled": True, "food_key": "z", "stop_when_out_of_food": False}),
+                "dry_run": self.input_ctrl.dry_run,
+                "is_mock_mode": self.is_mock_mode,
+                "is_windows": IS_WINDOWS,
+                "is_admin": is_user_admin(),
+                "last_input_error": self.input_ctrl.last_error,
+                "blocked_input_count": self.input_ctrl.blocked_count,
+                "has_opencv": self.vision.has_opencv,
+                "has_ocr": self.vision.has_ocr,
+                "capture_hotkey": str(self.config_manager.data.get("safety", {}).get("capture_hotkey", "F10")),
+                "feedback": self.config_manager.data.get("feedback", {"hud_enabled": True, "hud_corner": "top-left", "sound_enabled": True}),
+                "hud_preview": self.get_hud_state(),
+                "beach_route": self.route_recorder.get_info("beach"),
+                "routes": self.route_recorder.get_all_routes_info(),
+                "snapshot_seq": self._snapshot_seq,
+                "snapshots": self.list_snapshots(),
+                "templates": self.vision.list_templates(),
+                "window": (
+                    {
+                        "title": win.title,
+                        "is_foreground": win.is_foreground,
+                        "rect": win.client_rect.to_dict(),
+                    }
+                    if win
+                    else None
+                ),
+                "active_metrics": active_metrics,
+                "tasks": {
+                    k: {"name": t.name, "display_name": t.display_name, "metrics": t.metrics.to_dict()}
+                    for k, t in self.tasks.items()
+                },
+                "recent_actions": self.input_ctrl.history[-20:],
+                "logs": [entry.to_dict() for entry in self.logs[-60:]],
+            }
