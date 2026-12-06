@@ -372,7 +372,7 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual(pixel_cv.detect_fishing_rod_status_pixel(base), "not_equipped")
         # Bright sunlit beach sand spilling across ROD_ACTIVE_ROI_720 must NEVER cause false "active"!
         f_sand = f_rod.copy()
-        cv2.rectangle(f_sand, (1188, 632), (1262, 712), (218, 226, 232), -1)
+        cv2.rectangle(f_sand, (1190, 632), (1260, 712), (218, 226, 232), -1)
         self.assertEqual(pixel_cv.detect_rod_action_pixel(f_sand), "idle")
         f_wheel = base.copy()
         cv2.circle(f_wheel, (642, 206), 34, (72, 210, 245), -1)

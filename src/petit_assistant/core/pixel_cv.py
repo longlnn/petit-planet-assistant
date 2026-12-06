@@ -58,8 +58,8 @@ REF_H = 720.0
 # Calibrated 1280x720 ROIs (normalized on demand to any frame resolution).
 BITE_ROI_720 = (80, 40, 1120, 620)
 RED_STRUGGLE_ROI_720 = (64, 72, 1152, 576)
-ROD_IDLE_ROI_720 = (1118, 632, 74, 80)
-ROD_ACTIVE_ROI_720 = (1188, 632, 74, 80)
+ROD_IDLE_ROI_720 = (1118, 632, 70, 80)
+ROD_ACTIVE_ROI_720 = (1190, 632, 70, 80)
 WHEEL_CENTER_720 = (640, 360)
 WHEEL_ROD_SLOT_720 = (642, 206)
 
@@ -326,7 +326,7 @@ def detect_rod_action_pixel(frame_bgr: Any) -> str:
             + int(np.count_nonzero(mask[:, -b:]))
         )
         border_area = max(1, 2 * b * crop.shape[1] + 2 * b * crop.shape[0])
-        if (border / float(border_area)) > 0.18:
+        if (border / float(border_area)) > 0.32:
             return 0
         # Real tool action icons are thin linework inside a compact central box
         ys, xs = np.nonzero(mask)
