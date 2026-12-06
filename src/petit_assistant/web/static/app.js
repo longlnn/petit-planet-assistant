@@ -55,15 +55,53 @@ function fmtDuration(sec) {
   return `${m}p ${String(r).padStart(2, "0")}s`;
 }
 
+// ---------- Theme (Dark / Light MaaPetit-style) ----------
+function applyTheme(theme) {
+  const mode = theme === "light" ? "light" : "dark";
+  if (mode === "light") {
+    document.documentElement.setAttribute("data-theme", "light");
+  } else {
+    document.documentElement.removeAttribute("data-theme");
+  }
+  const btn = document.getElementById("btn-theme-toggle");
+  if (btn) btn.textContent = mode === "light" ? "🌙" : "☀️";
+  try {
+    localStorage.setItem("pp_theme", mode);
+  } catch (_) {}
+}
+
+function toggleTheme() {
+  const isLight = document.documentElement.getAttribute("data-theme") === "light";
+  applyTheme(isLight ? "dark" : "light");
+}
+
+try {
+  applyTheme(localStorage.getItem("pp_theme") || "dark");
+} catch (_) {}
+
 // ---------- Tabs ----------
+function switchMainTab(tabName) {
+  const targetBtn = document.querySelector(`.tab[data-tab="${tabName}"]`);
+  const targetPanel = document.getElementById(`tab-${tabName}`);
+  if (!targetBtn || !targetPanel) return;
+  document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+  targetBtn.classList.add("active");
+  targetPanel.classList.add("active");
+}
+
 document.querySelectorAll(".tab").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
-    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-    btn.classList.add("active");
-    document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
-  });
+  btn.addEventListener("click", () => switchMainTab(btn.dataset.tab));
 });
+
+async function toggleExploreQuick(enabled) {
+  if (enabled) {
+    highlightSelectedTask("explore_assist");
+    await saveAndStartExplore();
+  } else {
+    await stopTask();
+  }
+}
 
 function switchLogTab(which) {
   const showLogs = which !== "actions";
@@ -638,6 +676,11 @@ function renderStatus(data) {
       hp.innerHTML = `<span style="color:${escapeHtml(data.hud_preview.color)}">●</span> ${escapeHtml(data.hud_preview.headline)}`;
     }
   }
+  const quickExp = document.getElementById("quick-explore-toggle");
+  if (quickExp) {
+    quickExp.checked = data.status === "running" && data.active_task === "explore_assist";
+  }
+
   const aeBadge = document.getElementById("ae-count-badge");
   if (aeBadge) {
     aeBadge.textContent = `Đã ăn: ${data.auto_eat_count || 0}`;
