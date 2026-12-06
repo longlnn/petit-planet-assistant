@@ -22,17 +22,21 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-windows.txt
-          pip install pyinstaller
+          pip install rapidocr-onnxruntime pyinstaller
 
       - name: Run unit tests
         shell: cmd
         env:
           PYTHONPATH: src
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: "utf-8"
         run: |
           python -m unittest discover -s tests -v
 
       - name: Build standalone PetitPlanetAssistant.exe
         shell: cmd
+        env:
+          PYTHONUTF8: "1"
         run: |
           pyinstaller --clean --noconfirm PetitPlanetAssistant.spec
 

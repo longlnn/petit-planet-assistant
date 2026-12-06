@@ -2,7 +2,7 @@
 """PyInstaller spec for building standalone portable PetitPlanetAssistant.exe (Windows)."""
 
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
 ROOT = Path(SPECPATH).resolve()
 
@@ -20,9 +20,12 @@ hiddenimports = [
     "winsound",
 ] + collect_submodules("petit_assistant")
 
-# Bundle RapidOCR models & configs automatically if installed in the build venv
+binaries = []
+
+# Bundle RapidOCR models, configs & ONNXRuntime native DLLs automatically if installed
 try:
     datas += collect_data_files("rapidocr_onnxruntime")
+    binaries += collect_dynamic_libs("onnxruntime")
     hiddenimports += collect_submodules("rapidocr_onnxruntime")
     hiddenimports += ["onnxruntime", "onnxruntime.capi._pybind_state"]
 except Exception:
@@ -31,7 +34,7 @@ except Exception:
 a = Analysis(
     [str(ROOT / "launcher.py")],
     pathex=[str(ROOT / "src")],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
