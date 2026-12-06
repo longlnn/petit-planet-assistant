@@ -279,6 +279,8 @@ class AssistantWebApp:
                 int(win_cfg.get("reference_width", 1920)),
                 int(win_cfg.get("reference_height", 1080)),
             )
+            if "maafw" in body:
+                self.orchestrator.apply_maafw_config(updated.get("maafw", {}))
             return self._json_resp({"config": updated})
         if path == "/api/templates/restore-defaults":
             overwrite = bool(body.get("overwrite", False))

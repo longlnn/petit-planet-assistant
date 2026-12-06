@@ -60,6 +60,8 @@ BITE_ROI_720 = (80, 40, 1120, 620)
 RED_STRUGGLE_ROI_720 = (64, 72, 1152, 576)
 ROD_IDLE_ROI_720 = (1118, 632, 74, 80)
 ROD_ACTIVE_ROI_720 = (1188, 632, 74, 80)
+WHEEL_CENTER_720 = (640, 360)
+WHEEL_ROD_SLOT_720 = (642, 206)
 
 # Interact `[F] Nhặt / 拾取` scan region (covers calibrated (830..1085, 340..520) + aspect margin).
 INTERACT_SCAN_ROI_720 = (720, 275, 455, 290)
@@ -208,9 +210,9 @@ def detect_bite_badge_pixel(
     best_hit: PixelHit | None = None
 
     for lbl in range(1, num_lbl):
-        gx, gy, gw_h, gh_h, _ = stats[lbl]
-        bw = int(gw_h) * 2
-        bh = int(gh_h) * 2
+        gx, gy, gw_h, gh_h = int(stats[lbl, 0]), int(stats[lbl, 1]), int(stats[lbl, 2]), int(stats[lbl, 3])
+        bw = gw_h * 2
+        bh = gh_h * 2
         if not (min_dim <= bw <= max_dim and min_dim <= bh <= max_dim):
             continue
         aspect = bw / float(max(1, bh))
@@ -323,6 +325,109 @@ def detect_rod_action_pixel(frame_bgr: Any) -> str:
     return "unknown"
 
 
+def detect_fishing_rod_status_pixel(frame_bgr: Any) -> str:
+    """Pure-pixel check of whether the Fishing Rod is equipped on the bottom-right HUD.
+
+    Returns:
+      - `'active'`       : rod is already aiming or cast in water (shifted +70px right).
+      - `'equipped'`     : thin curved diagonal fishing-rod silhouette visible in idle action slot.
+      - `'not_equipped'` : empty hands (no white tool icon) or a chunky/solid non-rod tool.
+      - `'unknown'`      : frame unavailable.
+    """
+    if not _valid_bgr(frame_bgr):
+        return "unknown"
+
+    fh, fw = frame_bgr.shape[:2]
+    scale = fw / REF_W
+    sx = fw / REF_W
+    sy = fh / REF_H
+
+    # 1. Check active-cast shifted slot first (`ROD_ACTIVE_ROI_720`)
+    if detect_rod_action_pixel(frame_bgr) == "active":
+        return "active"
+
+    # 2. Inspect idle tool action icon (`ROD_IDLE_ROI_720`) white silhouette geometry
+    rx, ry, rw, rh = _scale_roi(ROD_IDLE_ROI_720, fw, fh)
+    crop = frame_bgr[ry : ry + rh, rx : rx + rw]
+    if crop.size == 0:
+        return "unknown"
+
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    white = ((hsv[:, :, 2] >= 195) & (hsv[:, :, 1] <= 62)).astype(np.uint8)
+    white_px = int(np.count_nonzero(white))
+
+    # Empty hands -> very few white pixels in action circle
+    min_px = max(35, int(round(85 * scale * scale)))
+    max_px = max(380, int(round(920 * scale * scale)))
+    if white_px < min_px:
+        return "not_equipped"
+    if white_px > max_px:
+        # Too solid/chunky to be a thin fishing rod (e.g. bright UI overlay or solid tool block)
+        return "not_equipped"
+
+    ys, xs = np.nonzero(white)
+    bw = int(xs.max()) - int(xs.min()) + 1
+    bh = int(ys.max()) - int(ys.min()) + 1
+    if bw < max(16, int(round(24 * sx))) or bh < max(18, int(round(26 * sy))):
+        return "not_equipped"
+
+    # Fishing rod silhouette is thin linework (diagonal curved shaft + dangling hook line):
+    # low bounding-box fill ratio (0.08..0.38) compared to chunky solid tools (watering can/shovel/axe >0.42).
+    fill_ratio = white_px / float(max(1, bw * bh))
+    if not (0.08 <= fill_ratio <= 0.39):
+        return "not_equipped"
+
+    # Verify both diagonal rod body (lower-left / upper-right) and hook line presence
+    sub = white[int(ys.min()) : int(ys.max()) + 1, int(xs.min()) : int(xs.max()) + 1]
+    sh, sw = sub.shape[:2]
+    upper_right = int(np.count_nonzero(sub[: max(1, sh // 2), sw // 2 :]))
+    lower_half = int(np.count_nonzero(sub[sh // 2 :, :]))
+    if upper_right < max(6, int(round(12 * scale * scale))) or lower_half < max(10, int(round(18 * scale * scale))):
+        return "not_equipped"
+
+    return "equipped"
+
+
+def detect_wheel_slot_highlighted_pixel(
+    frame_bgr: Any,
+    slot_xy_720: tuple[int, int] = WHEEL_ROD_SLOT_720,
+) -> PixelHit:
+    """Detect whether the radial `[Tab]` tool-wheel slot at `slot_xy_720` has the bright golden selection fill."""
+    if not _valid_bgr(frame_bgr):
+        return PixelHit(found=False, source="pixel_wheel_gold")
+    fh, fw = frame_bgr.shape[:2]
+    sx = fw / REF_W
+    sy = fh / REF_H
+    cx = int(round(slot_xy_720[0] * sx))
+    cy = int(round(slot_xy_720[1] * sy))
+    half_x = max(24, int(round(48 * sx)))
+    half_y = max(24, int(round(48 * sy)))
+    x0, y0 = max(0, cx - half_x), max(0, cy - half_y)
+    x1, y1 = min(fw, cx + half_x), min(fh, cy + half_y)
+    if x1 <= x0 or y1 <= y0:
+        return PixelHit(found=False, source="pixel_wheel_gold")
+    hsv = cv2.cvtColor(frame_bgr[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+    gold = (
+        (hsv[:, :, 0] >= 14)
+        & (hsv[:, :, 0] <= 36)
+        & (hsv[:, :, 1] >= 95)
+        & (hsv[:, :, 2] >= 185)
+    )
+    cnt = int(np.count_nonzero(gold))
+    min_gold = max(220, int(round(850 * sx * sy)))
+    if cnt >= min_gold:
+        rect = Rect(x=x0, y=y0, width=x1 - x0, height=y1 - y0)
+        return PixelHit(
+            found=True,
+            confidence=round(min(0.99, cnt / float(max(1, min_gold * 2))), 3),
+            center=(cx, cy),
+            rect=rect,
+            source="pixel_wheel_gold",
+            detail=f"ô cần câu đang sáng vàng ({cnt}px)",
+        )
+    return PixelHit(found=False, source="pixel_wheel_gold")
+
+
 def _vivid_danger_red_mask(crop_bgr: Any) -> Any:
     """Return binary uint8 mask (0/255) of Petit Planet's vivid danger-red struggle pixels.
 
@@ -397,8 +502,7 @@ def detect_red_struggle_pixel(
     best_raw = 0
     best_rect: Rect | None = None
     for lbl in range(1, num_lbl):
-        bx, by, bw, bh, _ = stats[lbl]
-        bx, by, bw, bh = int(bx), int(by), int(bw), int(bh)
+        bx, by, bw, bh = int(stats[lbl, 0]), int(stats[lbl, 1]), int(stats[lbl, 2]), int(stats[lbl, 3])
         raw_px = int(cv2.countNonZero(red_mask[by : by + bh, bx : bx + bw]))
         if raw_px >= min_cluster_raw and raw_px > best_raw:
             best_raw = raw_px
@@ -482,8 +586,7 @@ def detect_interact_pickup_pixel(
 
     best_hit: PixelHit | None = None
     for lbl in range(1, num_lbl):
-        px, py, pw, ph, area = stats[lbl]
-        px, py, pw, ph, area = int(px), int(py), int(pw), int(ph), int(area)
+        px, py, pw, ph, area = int(stats[lbl, 0]), int(stats[lbl, 1]), int(stats[lbl, 2]), int(stats[lbl, 3]), int(stats[lbl, 4])
         if not (min_w <= pw <= max_w and min_h <= ph <= max_h):
             continue
         aspect = pw / float(max(1, ph))
@@ -664,9 +767,9 @@ def detect_dialogue_state_pixel(frame_bgr: Any) -> DialoguePixelState:
         dmax = max(14, int(round(20 * sx)))
         darea = max(25, int(round(45 * sx * sy)))
         dots = [
-            int(st_d[i][1])
+            int(st_d[i, 1])
             for i in range(1, cnt_d)
-            if dmin <= st_d[i][2] <= dmax and dmin <= st_d[i][3] <= dmax and st_d[i][4] >= darea
+            if dmin <= int(st_d[i, 2]) <= dmax and dmin <= int(st_d[i, 3]) <= dmax and int(st_d[i, 4]) >= darea
         ]
         if len(dots) >= 3 and (max(dots) - min(dots)) <= max(4, int(round(5 * sy))):
             return DialoguePixelState(
@@ -736,8 +839,7 @@ def detect_cook_button_pixel(
 
     best_hit: PixelHit | None = None
     for lbl in range(1, num_lbl):
-        bx, by, bw, bh, area = stats[lbl]
-        bx, by, bw, bh, area = int(bx), int(by), int(bw), int(bh), int(area)
+        bx, by, bw, bh, area = int(stats[lbl, 0]), int(stats[lbl, 1]), int(stats[lbl, 2]), int(stats[lbl, 3]), int(stats[lbl, 4])
         if not (min_w <= bw <= max_w and min_h <= bh <= max_h):
             continue
         aspect = bw / float(max(1, bh))
@@ -824,8 +926,7 @@ def detect_cook_esc_pixel(
     max_h = max(24, int(round(36 * sy)))
 
     for lbl in range(1, num_lbl):
-        ex, ey, ew, eh, area = stats[lbl]
-        ex, ey, ew, eh, area = int(ex), int(ey), int(ew), int(eh), int(area)
+        ex, ey, ew, eh, area = int(stats[lbl, 0]), int(stats[lbl, 1]), int(stats[lbl, 2]), int(stats[lbl, 3]), int(stats[lbl, 4])
         if not (min_w <= ew <= max_w and min_h <= eh <= max_h):
             continue
         aspect = ew / float(max(1, eh))
@@ -1003,8 +1104,7 @@ def detect_low_stamina_toast_pixel(frame_bgr: Any) -> PixelHit:
     max_h = max(42, int(round(60 * sy)))
 
     for lbl in range(1, num_lbl):
-        bx, by, bw, bh, area = stats[lbl]
-        bx, by, bw, bh, area = int(bx), int(by), int(bw), int(bh), int(area)
+        bx, by, bw, bh, area = int(stats[lbl, 0]), int(stats[lbl, 1]), int(stats[lbl, 2]), int(stats[lbl, 3]), int(stats[lbl, 4])
         if bw < min_w or not (min_h <= bh <= max_h):
             continue
         if (area / float(max(1, bw * bh))) < 0.68:
@@ -1136,6 +1236,7 @@ def run_pixel_diagnostics(frame_bgr: Any) -> dict[str, Any]:
 
     _bench("bite", "🎣 Móc cá cắn (pixel vàng)", lambda: detect_bite_badge_pixel(frame_bgr))
     _bench("red_struggle", "🔴 Pixel đỏ cá vùng vẫy (buông cần)", lambda: detect_red_struggle_pixel(frame_bgr))
+    _bench("rod_equipped", "🎣 Kiểm tra cầm Cần Câu", lambda: detect_fishing_rod_status_pixel(frame_bgr))
     _bench("rod_hud", "🎣 Trạng thái cần câu (góc dưới phải)", lambda: detect_rod_action_pixel(frame_bgr))
     _bench("pickup", "🧭 Nhặt đồ [F] (pill than + chữ sáng)", lambda: detect_interact_pickup_pixel(frame_bgr))
     _bench("dialogue", "💬 Hộp thoại NPC (nền kem + nút chọn)", lambda: detect_dialogue_state_pixel(frame_bgr))

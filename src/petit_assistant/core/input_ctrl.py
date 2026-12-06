@@ -258,6 +258,14 @@ class InputController(ABC):
             self._raw_up(button)
             self.held_inputs.discard(button)
 
+    def move_to(self, screen_x: int, screen_y: int) -> None:
+        """Move cursor to absolute screen coordinate (screen_x, screen_y) safely respecting dry_run."""
+        ix, iy = int(screen_x), int(screen_y)
+        self._record("move_to", "mouse", x=ix, y=iy)
+        if self.dry_run:
+            return
+        self._raw_move(ix, iy)
+
     def move_relative(self, dx: int, dy: int) -> None:
         """Send relative mouse delta (dx, dy) for 3D camera rotation."""
         ix, iy = int(dx), int(dy)

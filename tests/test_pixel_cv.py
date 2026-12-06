@@ -113,6 +113,39 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertNotIn("mouse_left", inp.held_inputs)
         self.assertEqual(task.metrics.extra["catches"], 1)
 
+    def test_fishing_auto_equip_rod_switches_via_tab_wheel_before_scanning(self) -> None:
+        cfg, vision, inp, logs = self._make_env()
+        task = FishingTask(cfg, vision, inp, lambda lv, t, m: logs.append(m))
+        task.reset()
+        t = 180.0
+
+        # 1. Start fishing while NOT holding rod -> holds Tab and enters equipping_rod
+        st = task.step(Frame(width=1280, height=720, mock_signals={"rod_equipped": False}), now=t)
+        self.assertEqual(st, "equipping_rod")
+        self.assertIn("tab", inp.held_inputs)
+
+        # 2. Wheel opens, rod not highlighted yet -> steers mouse up to 12 o'clock
+        t += 0.2
+        st = task.step(Frame(width=1280, height=720, mock_signals={"rod_equipped": False, "wheel_rod_highlighted": False}), now=t)
+        self.assertEqual(st, "equipping_rod")
+        self.assertTrue(any(h["action"] == "move_relative" and h.get("dy", 0) < 0 for h in inp.history))
+
+        # 3. Releases Tab to confirm selection
+        t += 0.2
+        st = task.step(Frame(width=1280, height=720, mock_signals={"rod_equipped": False, "wheel_rod_highlighted": True}), now=t)
+        self.assertEqual(st, "equipping_rod")
+        self.assertNotIn("tab", inp.held_inputs)
+
+        # 4. Rod now detected as equipped -> transitions to scanning_spot, then scans fish shadow!
+        t += 0.3
+        st = task.step(Frame(width=1280, height=720, mock_signals={"rod_equipped": "equipped"}), now=t)
+        self.assertEqual(st, "scanning_spot")
+        self.assertEqual(task.metrics.extra.get("rod_auto_equipped"), 1)
+
+        t += 0.1
+        st = task.step(Frame(width=1280, height=720, mock_signals={"fish_shadow": {"rect": [620, 320, 40, 20]}}), now=t)
+        self.assertEqual(st, "waiting_bite")
+
     def test_explore_assist_pure_pixel_pickup_and_dialogue_guards_zero_templates(self) -> None:
         cfg, vision, inp, logs = self._make_env()
         self.assertEqual(vision.list_templates(), [])
@@ -305,8 +338,18 @@ class TestPurePixelPipelines(unittest.TestCase):
         cv2.line(f_eat, (1104, 562), (1074, 592), (235, 235, 235), 3)
         self.assertTrue(pixel_cv.detect_food_slot_empty_pixel(f_eat).found)
 
-        # 8. Real-BGR FishingTask + fishing_cv (ocean shadows + cast reticle + red line + JSON status serialization!)
+        # 8. Real-BGR FishingTask + fishing_cv (rod-equipped check + ocean shadows + cast reticle + red line + JSON!)
         from petit_assistant.core import fishing_cv
+
+        # Draw thin diagonal white fishing rod silhouette in bottom-right idle slot + test wheel highlight
+        f_rod = base.copy()
+        cv2.line(f_rod, (1134, 692), (1176, 648), (242, 242, 242), 3)
+        cv2.line(f_rod, (1176, 648), (1174, 682), (242, 242, 242), 2)
+        self.assertEqual(pixel_cv.detect_fishing_rod_status_pixel(f_rod), "equipped")
+        self.assertEqual(pixel_cv.detect_fishing_rod_status_pixel(base), "not_equipped")
+        f_wheel = base.copy()
+        cv2.circle(f_wheel, (642, 206), 34, (72, 210, 245), -1)
+        self.assertTrue(pixel_cv.detect_wheel_slot_highlighted_pixel(f_wheel).found)
 
         # 1920x1080 ocean frame with dark navy fish shadow & solid white aiming ring
         ocean_1080 = np.full((1080, 1920, 3), (185, 130, 35), dtype=np.uint8)
@@ -326,6 +369,7 @@ class TestPurePixelPipelines(unittest.TestCase):
             self.assertIs(type(ret.cy), int)
 
         cfg, vision, inp, logs = self._make_env()
+        cfg.save_user_overrides({"tasks": {"fishing": {"auto_equip_rod": False}}})
         ftask = FishingTask(cfg, vision, inp, lambda lv, t, m: logs.append(m))
         ftask.reset()
         t = 500.0

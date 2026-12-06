@@ -33,6 +33,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-windows.txt
           pip install rapidocr-onnxruntime pyinstaller
+          python -c "import maa; print('MaaFramework loaded:', getattr(maa, '__version__', 'ok'))"
 
       - name: Run unit tests
         shell: cmd
@@ -82,10 +83,11 @@ jobs:
             2. Nhấp đúp **`PetitPlanetAssistant.exe`** (hoặc chuột phải → **Run as administrator** nếu game chạy quyền Admin).
             3. Dùng **`stop_windows.bat`** nếu muốn tắt nhanh toàn bộ tiến trình nền & HUD.
 
-            ### Tính năng nổi bật (100% Quét Pixel thuần <1ms · 0 ảnh mẫu)
+            ### Tính năng nổi bật (MaaFramework C++ + 100% Quét Pixel thuần <1ms · 0 ảnh mẫu)
+            - ⚡ **Tích hợp lõi MaaFramework (`MaaFw` C++)**: chụp màn hình phần cứng siêu tốc & hỗ trợ nền bằng `Win32Controller` (`FramePool/WGC`, `DXGI`, `PrintWindow`, tự fallback MSS) kết hợp nhận diện C++ `ColorMatch / FeatureMatch (SIFT/ORB) / OCR` trực tiếp.
+            - 🎣 **Câu cá tự động 45 FPS + Tự trang bị Cần Câu**: tự kiểm tra góc dưới phải xem nhân vật đã cầm Cần Câu chưa (chưa cầm → tự mở vòng `[Tab]` chuyển sang Cần Câu rồi mới tìm cá); quét bóng cá 4 nhánh, ngắm vòng sáng 3D, quét pixel móc cắn vàng (<0.6ms), quét pixel ĐỎ 2 lớp (**thấy ĐỎ tự buông cần 0 click → hết ĐỎ kéo tiếp ngay lập tức**).
             - 🚀 **Tự động cập nhật từ GitHub Releases**: kiểm tra phiên bản mới, tự tải ZIP, tự ghi đè an toàn (giữ nguyên `config/` & `data/`) và tự mở lại app.
             - 🖥️ **Cửa sổ Desktop App độc lập & End Task sạch toàn bộ**: mở cửa sổ ứng dụng riêng; đóng nút `X` hoặc bấm **⏻ Tắt hẳn** sẽ End Task toàn bộ app, HUD và mọi tiến trình nền.
-            - 🎣 **Câu cá tự động 45 FPS**: quét bóng cá 4 nhánh, ngắm vòng sáng 3D đón đầu cá bơi, quét pixel móc cắn vàng (<0.6ms), quét pixel đỏ 2 lớp (**thấy ĐỎ tự buông cần 0 click → hết ĐỎ kéo tiếp ngay lập tức**).
             - 🍳 **Tự động Nấu ăn thuần pixel**: tự tìm nút `Nấu Ăn` vàng cam → quét `Esc Bỏ qua` góc trên phải → đóng bảng nhận thưởng → tự dừng khi nút chuyển xám (hết nguyên liệu).
             - 🧭 **Thám hiểm & Tự nhặt đồ (`Mouse4`)**: quét pixel thanh `[F]` 40 FPS (<0.5ms), tự qua hộp thoại nền kem (tự dừng khi gặp nút lựa chọn NPC / dấu `○ ○ ○`).
             - 🍱 **Tự ăn khi bị đói (`Z`)** bằng quét pixel số `0` cam + thanh báo hết thể lực + kiểm tra ô thức ăn trống.

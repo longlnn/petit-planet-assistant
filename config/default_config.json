@@ -7,6 +7,13 @@
     "templates_dir": "templates",
     "logs_dir": "logs"
   },
+  "maafw": {
+    "enabled": true,
+    "use_for_capture": true,
+    "use_for_recognition": true,
+    "screencap_method": "framepool",
+    "resource_dir": "data/maafw_resource"
+  },
   "feedback": {
     "hud_enabled": true,
     "hud_corner": "top-center",
@@ -82,6 +89,7 @@
   },
   "keybinds": {
     "interact": "f",
+    "tool_wheel": "tab",
     "cast_rod": "mouse_left",
     "reel": "mouse_left",
     "use_tool": "mouse_left",
@@ -122,6 +130,7 @@
   "tasks": {
     "fishing": {
       "enabled": true,
+      "auto_equip_rod": true,
       "auto_cast": true,
       "auto_move_spots": true,
       "target_quality": "gold_priority",

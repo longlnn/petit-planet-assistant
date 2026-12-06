@@ -19,6 +19,7 @@ from .fishing_cv import (
     detect_fish_shadows_advanced as _cv_detect_fish_shadows,
     segment_open_water as _cv_segment_open_water,
 )
+from .maafw_bridge import HAS_MAAFW, MAAFW_VERSION, MaaRecognitionEngine
 from .models import Frame, MatchResult, Rect
 from .pixel_cv import (
     DialoguePixelState,
@@ -30,12 +31,14 @@ from .pixel_cv import (
     detect_cook_esc_pixel as _px_detect_cook_esc,
     detect_cook_reward_pixel as _px_detect_cook_reward,
     detect_dialogue_state_pixel as _px_detect_dialogue_state,
+    detect_fishing_rod_status_pixel as _px_detect_fishing_rod_status,
     detect_food_slot_empty_pixel as _px_detect_food_slot_empty,
     detect_hunger_zero_pixel as _px_detect_hunger_zero,
     detect_interact_pickup_pixel as _px_detect_interact_pickup,
     detect_low_stamina_toast_pixel as _px_detect_low_stamina_toast,
     detect_red_struggle_pixel as _px_detect_red_struggle,
     detect_rod_action_pixel as _px_detect_rod_action,
+    detect_wheel_slot_highlighted_pixel as _px_detect_wheel_slot_highlighted,
     run_pixel_diagnostics as _px_run_diagnostics,
     snapshot_cook_esc_baseline as _px_snapshot_cook_esc_baseline,
 )
@@ -135,6 +138,9 @@ class VisionEngine:
         reference_width: int = 1920,
         reference_height: int = 1080,
         enable_ocr: bool = True,
+        maafw_enabled: bool = True,
+        maafw_resource_dir: Path | None = None,
+        maafw_log_dir: Path | None = None,
     ) -> None:
         self.templates_dir = Path(templates_dir)
         self.reference_width = max(1, int(reference_width))
@@ -148,6 +154,12 @@ class VisionEngine:
                 self._ocr_engine = RapidOCR()
             except Exception:
                 self._ocr_engine = None
+        self.maafw = MaaRecognitionEngine(
+            resource_dir=maafw_resource_dir,
+            templates_dir=self.templates_dir,
+            log_dir=maafw_log_dir,
+            enabled=bool(maafw_enabled),
+        )
 
     @property
     def has_opencv(self) -> bool:
@@ -155,7 +167,59 @@ class VisionEngine:
 
     @property
     def has_ocr(self) -> bool:
-        return self._ocr_engine is not None
+        return self._ocr_engine is not None or bool(self.maafw.available and self.maafw._has_ocr_model)
+
+    @property
+    def has_maafw(self) -> bool:
+        return bool(self.maafw.available)
+
+    @property
+    def maafw_version(self) -> str:
+        return MAAFW_VERSION
+
+    def maafw_color_match(
+        self,
+        frame: Frame,
+        *,
+        lower: list[list[int]],
+        upper: list[list[int]],
+        roi: Rect | None = None,
+        method: int = 40,
+        count: int = 1,
+        connected: bool = True,
+        name: str = "maafw_color",
+    ) -> MatchResult:
+        """Run MaaFramework native C++ ColorMatch on `frame` (falls back cleanly when MaaFw is absent)."""
+        return self.maafw.color_match(
+            frame,
+            lower=lower,
+            upper=upper,
+            roi=roi,
+            method=method,
+            count=count,
+            connected=connected,
+            name=name,
+        )
+
+    def maafw_feature_match(
+        self,
+        frame: Frame,
+        template_name: str,
+        *,
+        roi: Rect | None = None,
+        detector: str = "SIFT",
+        count: int = 4,
+        ratio: float = 0.6,
+    ) -> MatchResult:
+        """Run MaaFramework native C++ SIFT/ORB FeatureMatch on `frame`."""
+        return self.maafw.feature_match(
+            frame,
+            template_name,
+            roi=roi,
+            detector=detector,
+            count=count,
+            ratio=ratio,
+        )
 
     def clear_cache(self) -> None:
         self._template_cache.clear()
@@ -1531,6 +1595,29 @@ class VisionEngine:
             return "unknown"
         return _px_detect_rod_action(frame.image)
 
+    def detect_fishing_rod_status_pixel(self, frame: Frame) -> str:
+        """Pure-pixel check if Fishing Rod is equipped: `'equipped'`, `'active'`, `'not_equipped'`, or `'unavailable'`."""
+        if "rod_equipped" in frame.mock_signals:
+            val = frame.mock_signals["rod_equipped"]
+            if isinstance(val, str):
+                return val
+            return "equipped" if bool(val) else "not_equipped"
+        if "rod_action" in frame.mock_signals and str(frame.mock_signals["rod_action"]) == "active":
+            return "active"
+        if not self.has_opencv or frame.image is None:
+            return "unavailable"
+        return _px_detect_fishing_rod_status(frame.image)
+
+    def detect_wheel_slot_highlighted_pixel(self, frame: Frame) -> MatchResult:
+        """Pure-pixel check if the 12-o'clock Fishing Rod slot on the `[Tab]` wheel is golden-highlighted."""
+        if "wheel_rod_highlighted" in frame.mock_signals:
+            val = bool(frame.mock_signals["wheel_rod_highlighted"])
+            return MatchResult(found=val, confidence=0.95 if val else 0.0, template_name="wheel_rod", source="mock")
+        if not self.has_opencv or frame.image is None:
+            return MatchResult(found=False, confidence=0.0, template_name="wheel_rod", source="unavailable")
+        hit = _px_detect_wheel_slot_highlighted(frame.image)
+        return self._pixel_hit_to_match(hit, "wheel_rod")
+
     def detect_interact_pickup_pixel(self, frame: Frame, roi: Rect | None = None) -> MatchResult:
         """Pure-pixel (<0.5ms, ZERO templates) `[F] Nhặt / Hái / 拾取` charcoal pill + `[F]` detector."""
         if "pixel_pickup" in frame.mock_signals:
@@ -1662,14 +1749,21 @@ class VisionEngine:
         return self._pixel_hit_to_match(hit, "pixel_food_empty")
 
     def run_pixel_diagnostics(self, frame: Frame) -> dict[str, Any]:
-        """Benchmark all pure-pixel detectors on the given frame."""
+        """Benchmark all pure-pixel detectors + MaaFramework C++ recognition probe on the given frame."""
         if not self.has_opencv or frame.image is None:
             return {
                 "ok": False,
                 "error": "Chưa có khung hình game OpenCV (đang chạy chế độ Mock hoặc chưa mở game).",
                 "checks": [],
+                "maafw": self.maafw.get_info(),
             }
-        return _px_run_diagnostics(frame.image)
+        report = _px_run_diagnostics(frame.image)
+        if report.get("ok") and isinstance(report.get("checks"), list):
+            maa_probe = self.maafw.benchmark_on_frame(frame)
+            report["checks"].insert(0, maa_probe)
+            report["total_ms"] = round(float(report.get("total_ms", 0.0)) + float(maa_probe.get("ms", 0.0)), 2)
+        report["maafw"] = self.maafw.get_info()
+        return report
 
     def detect_hunger_zero(
         self,

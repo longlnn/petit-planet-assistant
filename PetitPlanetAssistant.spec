@@ -2,7 +2,7 @@
 """PyInstaller spec for building PetitPlanetAssistant (--onedir for fast launch & minimal Defender false positives)."""
 
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_dynamic_libs, collect_submodules
 
 ROOT = Path(SPECPATH).resolve()
 
@@ -29,6 +29,15 @@ try:
     binaries += collect_dynamic_libs("onnxruntime")
     hiddenimports += collect_submodules("rapidocr_onnxruntime")
     hiddenimports += ["onnxruntime", "onnxruntime.capi._pybind_state"]
+except Exception:
+    pass
+
+# Bundle MaaFramework (`MaaFw`) native C++ DLLs (MaaFramework.dll, MaaToolkit.dll, etc.) & Python bindings
+try:
+    _maa_datas, _maa_binaries, _maa_hidden = collect_all("maa")
+    datas += _maa_datas
+    binaries += _maa_binaries
+    hiddenimports += _maa_hidden
 except Exception:
     pass
 

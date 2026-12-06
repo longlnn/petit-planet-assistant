@@ -90,6 +90,11 @@ class FishingTask(BaseTask):
         self._aim_last_water_ret: tuple[int, int] | None = None
         self._hdr_release_until: float = 0.0
         self._last_moved_ms: int = 0
+        self._rod_checked: bool = False
+        self._holding_tool_wheel: bool = False
+        self._equip_substate: str = ""
+        self._equip_attempts: int = 0
+        self._equip_step_ts: float = 0.0
         self._route_segments: list[dict[str, Any]] = []
         self._route_cursor: int = 0
 
@@ -102,9 +107,14 @@ class FishingTask(BaseTask):
     def reset(self) -> None:
         super().reset()
         self._release_reel()
+        self._release_tool_wheel()
         auto_cast = self._is_auto_cast()
         self.state = "scanning_spot" if auto_cast else "watching_bite"
         self.state_entered_at = 0.0
+        self._rod_checked = False
+        self._equip_substate = ""
+        self._equip_attempts = 0
+        self._equip_step_ts = 0.0
         self._holding_reel = False
         self._hold_started_at = 0.0
         self._fish_state = "idle"
@@ -179,6 +189,7 @@ class FishingTask(BaseTask):
 
     def on_stop(self) -> None:
         self._release_reel()
+        self._release_tool_wheel()
         super().on_stop()
         self.state = "idle"
 
@@ -200,6 +211,18 @@ class FishingTask(BaseTask):
             self.input_ctrl.hold_end(self.keybinds.get("reel", "mouse_left"))
             self._holding_reel = False
             self._hold_started_at = 0.0
+
+    def _start_tool_wheel_hold(self) -> None:
+        if not self._holding_tool_wheel:
+            wheel_key = self.keybinds.get("tool_wheel", "tab")
+            self.input_ctrl.hold_start(wheel_key)
+            self._holding_tool_wheel = True
+            self.metrics.actions_performed += 1
+
+    def _release_tool_wheel(self) -> None:
+        if self._holding_tool_wheel:
+            self.input_ctrl.hold_end(self.keybinds.get("tool_wheel", "tab"))
+            self._holding_tool_wheel = False
 
     def _match_bite_icon(self, frame: Frame) -> MatchResult:
         """100% Pure-Pixel (<0.6ms, ZERO templates) golden fish-bite hook icon detector."""
@@ -321,6 +344,96 @@ class FishingTask(BaseTask):
                 return "unstuck"
 
         elapsed = ts - self.state_entered_at
+
+        # -------------------- 00. AUTO-EQUIP FISHING ROD ON STARTUP --------------------
+        if (
+            not self._rod_checked
+            and self.state in ("scanning_spot", "watching_bite")
+            and bool(cfg.get("auto_equip_rod", True))
+        ):
+            rod_checker = getattr(self.vision, "detect_fishing_rod_status_pixel", None)
+            rod_status = rod_checker(frame) if callable(rod_checker) else "unavailable"
+            if rod_status == "not_equipped":
+                self._equip_attempts += 1
+                self._equip_substate = "wheel_opened"
+                self._equip_step_ts = ts
+                self._start_tool_wheel_hold()
+                self.metrics.last_detection = "Chưa cầm Cần Câu"
+                self.metrics.last_action = "🎣 Mở vòng dụng cụ [Tab] chuyển sang Cần Câu..."
+                self.log("info", "🎣 Phát hiện chưa cầm Cần Câu -> mở vòng dụng cụ [Tab] tự chuyển sang Cần Câu!")
+                self._transition("equipping_rod", ts)
+                self.prev_frame = frame
+                return self.state
+            self._rod_checked = True
+            if rod_status in ("equipped", "active"):
+                self.metrics.extra["rod_status"] = rod_status
+                self.log("info", f"✅ Đã kiểm tra: nhân vật đang cầm Cần Câu ({rod_status}) -> bắt đầu quét cá!")
+
+        if self.state == "equipping_rod":
+            slot_x = int(frame.origin_x + int(round(frame.width * (642.0 / 1280.0))))
+            slot_y = int(frame.origin_y + int(round(frame.height * (206.0 / 720.0))))
+            dy_up = -max(120, int(round(frame.height * 0.22)))
+            is_mock = bool(frame.mock_signals)
+            step_dt = ts - self._equip_step_ts
+            wheel_checker = getattr(self.vision, "detect_wheel_slot_highlighted_pixel", None)
+            rod_checker = getattr(self.vision, "detect_fishing_rod_status_pixel", None)
+            wheel_hit = wheel_checker(frame) if callable(wheel_checker) else MatchResult(found=False, confidence=0.0)
+
+            if self._equip_substate == "wheel_opened":
+                if is_mock or step_dt >= 0.18:
+                    if not wheel_hit.found:
+                        self.input_ctrl.move_relative(0, dy_up)
+                        if hasattr(self.input_ctrl, "move_to"):
+                            self.input_ctrl.move_to(slot_x, slot_y)
+                        self.metrics.actions_performed += 1
+                    self._equip_substate = "aimed_rod"
+                    self._equip_step_ts = ts
+                    self.metrics.last_action = "🎯 Đưa chuột lên hướng 12h chọn Cần Câu..."
+                self.prev_frame = frame
+                return self.state
+
+            if self._equip_substate == "aimed_rod":
+                if is_mock or step_dt >= 0.16:
+                    self._release_tool_wheel()
+                    self._equip_substate = "verifying"
+                    self._equip_step_ts = ts
+                    self.metrics.last_action = "🎣 Thả [Tab] xác nhận trang bị Cần Câu..."
+                self.prev_frame = frame
+                return self.state
+
+            # Substate: verifying rod equipped (with toggle-wheel click fallback & 1 retry)
+            if is_mock or step_dt >= 0.26:
+                rod_status = rod_checker(frame) if callable(rod_checker) else "equipped"
+                if rod_status in ("equipped", "active"):
+                    self._release_tool_wheel()
+                    self._rod_checked = True
+                    self._equip_substate = ""
+                    self.metrics.extra["rod_status"] = rod_status
+                    self.metrics.extra["rod_auto_equipped"] = int(self.metrics.extra.get("rod_auto_equipped", 0)) + 1
+                    self.metrics.last_action = "✅ Đã tự động chuyển sang Cần Câu!"
+                    self.log("info", "✅ Đã tự động trang bị Cần Câu -> bắt đầu tìm bóng cá!")
+                    self._transition("scanning_spot" if auto_cast else "watching_bite", ts)
+                elif wheel_hit.found and self._equip_substate != "toggle_clicked":
+                    # Game is in toggle-Tab mode: wheel stayed open -> click the 12-o'clock Fishing Rod slot directly!
+                    self.input_ctrl.click_at(slot_x, slot_y)
+                    self.metrics.actions_performed += 1
+                    self._equip_substate = "toggle_clicked"
+                    self._equip_step_ts = ts
+                    self.metrics.last_action = "🖱️ Click chọn ô Cần Câu (12h) trên vòng dụng cụ..."
+                elif self._equip_attempts < 2:
+                    self._equip_attempts += 1
+                    self._equip_substate = "wheel_opened"
+                    self._equip_step_ts = ts
+                    self._start_tool_wheel_hold()
+                    self.log("info", "Thử mở lại vòng dụng cụ [Tab] lần 2 để chuyển sang Cần Câu...")
+                else:
+                    self._release_tool_wheel()
+                    self._rod_checked = True
+                    self._equip_substate = ""
+                    self.log("warning", "⚠️ Chưa xác nhận được icon Cần Câu sau 2 lần thử — tiếp tục quét cá.")
+                    self._transition("scanning_spot" if auto_cast else "watching_bite", ts)
+            self.prev_frame = frame
+            return self.state
 
         # -------------------- A. MANUAL-CAST ASSIST (auto_cast=False) --------------------
         if self.state == "watching_bite":

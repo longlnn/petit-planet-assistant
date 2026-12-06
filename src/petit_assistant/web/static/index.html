@@ -28,7 +28,7 @@
           <input type="checkbox" id="dry-run-toggle" checked />
           <span id="dry-run-label">Dry-Run (An toàn)</span>
         </label>
-        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.16</button>
+        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.17</button>
         <button id="btn-theme-toggle" class="icon-btn" onclick="toggleTheme()" title="Chuyển giao diện Sáng / Tối">☀️</button>
         <button id="btn-shutdown" class="icon-btn icon-btn-danger" title="End Task toàn bộ ứng dụng, HUD và đóng cửa sổ app">⏻ Tắt hẳn</button>
       </div>
@@ -115,6 +115,15 @@
                         <option value="all">🐟 Câu tất cả bóng cá gần nhất</option>
                         <option value="gold_only">✨ Chỉ câu bóng cá viền vàng</option>
                       </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🎣 Tự kiểm tra &amp; chuyển sang Cần Câu khi bắt đầu</span>
+                      <span class="setting-sub">Tự quét góc dưới phải: nếu chưa cầm Cần Câu sẽ mở vòng dụng cụ [Tab] chọn Cần Câu rồi mới tìm cá</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <label class="mp-switch"><input type="checkbox" id="fish-auto-equip-rod" checked /></label>
                     </div>
                   </div>
                   <div class="setting-row">
@@ -380,12 +389,36 @@
                     <label class="checkbox-inline full-span"><input type="checkbox" id="cfg-autofocus" checked /> Tự chuyển sang cửa sổ game khi bấm Chạy</label>
                     <div class="full-span"><button type="submit" class="btn btn-primary btn-sm">💾 Lưu cấu hình</button></div>
                   </form>
+
+                  <div class="sub-card mt-16">
+                    <div class="card-head" style="margin-bottom:8px;">
+                      <h4>⚡ MaaFramework Engine (C++ Capture &amp; Recognition)</h4>
+                      <span id="maafw-status-badge" class="badge">Đang kiểm tra...</span>
+                    </div>
+                    <p id="maafw-backend-detail" class="desc" style="margin-bottom:10px;">
+                      Tích hợp lõi <strong>MaaFramework C++</strong>: chụp màn hình phần cứng <code>Win32Controller</code> (FramePool/WGC/DXGI) + nhận diện C++ <code>ColorMatch / FeatureMatch / OCR</code> kết hợp Pixel CV thuần.
+                    </p>
+                    <div class="form-grid">
+                      <label class="full-span">Chế độ chụp Win32 (MaaFramework)
+                        <select id="maafw-screencap-method">
+                          <option value="framepool">⚡ FramePool (WGC · GPU · Chụp nền tốt nhất)</option>
+                          <option value="background">🛡️ Background (FramePool + PrintWindow)</option>
+                          <option value="foreground">🚀 Foreground (DXGI DesktopDup + ScreenDC)</option>
+                          <option value="dxgi">🖥️ DXGI DesktopDup Window</option>
+                          <option value="gdi">🪟 GDI Classic (Tương thích cao)</option>
+                        </select>
+                      </label>
+                      <label class="checkbox-inline full-span"><input type="checkbox" id="maafw-capture-toggle" checked /> Dùng MaaFramework Win32Controller chụp khung hình game (tự fallback MSS nếu lỗi)</label>
+                      <label class="checkbox-inline full-span"><input type="checkbox" id="maafw-reco-toggle" checked /> Bật lõi nhận diện C++ MaaFramework (ColorMatch / SIFT / OCR)</label>
+                      <div class="full-span"><button type="button" class="btn btn-primary btn-sm" onclick="saveMaafwConfig()">⚡ Lưu cài đặt MaaFramework</button></div>
+                    </div>
+                  </div>
                 </div>
               </div>
 
               <div class="card">
                 <div class="card-head">
-                  <h3>⚡ Bộ quét Pixel thuần (11 cảm biến)</h3>
+                  <h3>⚡ MaaFramework C++ &amp; Bộ quét Pixel thuần</h3>
                   <div class="btn-inline">
                     <button class="btn btn-primary btn-sm" onclick="runPixelDiagnostics(true)">⚡ Quét Pixel thử</button>
                     <button class="btn btn-secondary btn-sm" onclick="runPixelDiagnostics(false)">🔄 Quét lại</button>
@@ -549,7 +582,7 @@
           <div class="resident-quick-card" style="flex-direction:column;align-items:stretch;gap:6px;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
               <span style="font-size:12px;font-weight:700;">🚀 Cập nhật GitHub</span>
-              <span id="upd-ver-badge" class="badge">v1.0.16</span>
+              <span id="upd-ver-badge" class="badge">v1.0.17</span>
             </div>
             <div id="upd-status-msg" class="resident-quick-sub">Tự kiểm tra Release mới nhất trên GitHub</div>
             <div id="upd-progress-wrap" class="progress-bar hidden"><div id="upd-progress-fill" class="progress-fill"></div></div>
@@ -569,6 +602,7 @@
           <div class="rail-acc-body">
             <div class="conn-line" id="window-info">Chưa tìm thấy</div>
             <div class="conn-meta">
+              <span>MaaFW: <strong id="maafw-info">—</strong></span>
               <span>CV: <strong id="opencv-info">—</strong></span>
               <span>OCR: <strong id="ocr-info">—</strong></span>
               <span>Admin: <strong id="admin-info">—</strong></span>

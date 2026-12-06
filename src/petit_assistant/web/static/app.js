@@ -332,6 +332,7 @@ async function saveAndStartFishing() {
         },
         tasks: {
           fishing: {
+            auto_equip_rod: Boolean(document.getElementById("fish-auto-equip-rod")?.checked ?? true),
             auto_cast: document.getElementById("fish-auto-cast").checked,
             auto_move_spots: document.getElementById("fish-auto-move").checked,
             target_quality: document.getElementById("fish-target-quality")?.value || "gold_priority",
@@ -498,6 +499,26 @@ function renderStatus(data) {
   document.getElementById("status-message").textContent = data.status_message || "";
   document.getElementById("opencv-info").textContent = data.has_opencv ? "Sẵn sàng" : "Chưa cài";
   document.getElementById("ocr-info").textContent = data.has_ocr ? "Sẵn sàng" : "Tùy chọn";
+  const maaInfoEl = document.getElementById("maafw-info");
+  if (maaInfoEl) {
+    maaInfoEl.textContent = data.has_maafw ? `v${data.maafw_version || "5.x"}` : "Fallback CV";
+  }
+  const maaBadgeEl = document.getElementById("maafw-status-badge");
+  if (maaBadgeEl) {
+    if (data.has_maafw) {
+      maaBadgeEl.textContent = `MaaFW v${data.maafw_version || "5.x"} · Sẵn sàng`;
+      maaBadgeEl.className = "badge badge-ready";
+    } else {
+      maaBadgeEl.textContent = "Chưa cài MaaFw (Fallback Pixel CV)";
+      maaBadgeEl.className = "badge";
+    }
+  }
+  const maaDetailEl = document.getElementById("maafw-backend-detail");
+  if (maaDetailEl) {
+    const capBk = data.capture_backend || "mss";
+    const recoBk = data.recognition_backend || "Pure-Pixel CV";
+    maaDetailEl.innerHTML = `Backend chụp: <strong>${escapeHtml(capBk)}</strong> · Nhận diện: <strong>${escapeHtml(recoBk)}</strong>`;
+  }
   const admEl = document.getElementById("admin-info");
   if (admEl) {
     admEl.textContent = data.is_windows ? (data.is_admin ? "Có (OK)" : "Chưa (nên chạy Admin)") : "N/A";
@@ -636,6 +657,9 @@ async function loadConfig() {
   // Sync streamlined Fishing controls
   if (document.getElementById("fish-auto-cast")) {
     const autoCast = fi.auto_cast !== undefined ? Boolean(fi.auto_cast) : fi.fishing_mode !== "assist_reel_only";
+    if (document.getElementById("fish-auto-equip-rod")) {
+      document.getElementById("fish-auto-equip-rod").checked = fi.auto_equip_rod !== false;
+    }
     document.getElementById("fish-auto-cast").checked = autoCast;
     document.getElementById("fish-auto-move").checked = fi.auto_move_spots !== false;
     if (document.getElementById("fish-target-quality")) {
@@ -675,6 +699,36 @@ async function loadConfig() {
     document.getElementById("cook-esc-wait").value = ck.esc_to_summary_sec ?? 0.9;
     document.getElementById("cook-confirm-wait").value = ck.confirm_wait_sec ?? 1.0;
     document.getElementById("cook-stop-static").checked = ck.stop_on_static_screen !== false;
+  }
+  // Sync MaaFramework Engine controls
+  const mf = state.config.maafw || {};
+  if (document.getElementById("maafw-screencap-method")) {
+    document.getElementById("maafw-screencap-method").value = mf.screencap_method || "framepool";
+    document.getElementById("maafw-capture-toggle").checked = mf.enabled !== false && mf.use_for_capture !== false;
+    document.getElementById("maafw-reco-toggle").checked = mf.enabled !== false && mf.use_for_recognition !== false;
+  }
+}
+
+async function saveMaafwConfig() {
+  try {
+    const useCap = Boolean(document.getElementById("maafw-capture-toggle")?.checked);
+    const useReco = Boolean(document.getElementById("maafw-reco-toggle")?.checked);
+    const method = document.getElementById("maafw-screencap-method")?.value || "framepool";
+    await api("/api/config", {
+      method: "POST",
+      body: JSON.stringify({
+        maafw: {
+          enabled: useCap || useReco,
+          use_for_capture: useCap,
+          use_for_recognition: useReco,
+          screencap_method: method,
+        },
+      }),
+    });
+    await Promise.all([loadConfig(), pollStatus()]);
+    showToast(`⚡ Đã áp dụng MaaFramework (${method}, capture=${useCap ? "ON" : "OFF"}, C++ reco=${useReco ? "ON" : "OFF"})!`);
+  } catch (err) {
+    showToast("Lỗi lưu cấu hình MaaFramework: " + err.message);
   }
 }
 

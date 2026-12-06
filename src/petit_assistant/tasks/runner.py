@@ -11,6 +11,7 @@ from ..config import ConfigManager
 from ..core.capture import MockScreenCapture, MssScreenCapture, ScreenCapture
 from ..core.feedback import SoundNotifier
 from ..core.input_ctrl import InputController, MockInputController, WindowsSendInputController
+from ..core.maafw_bridge import HAS_MAAFW, MAAFW_VERSION, MaaWin32Capture
 from ..core.models import BotStatus, Frame, TaskLogEntry
 from ..core.route_recorder import RouteRecorder
 from ..core.safety import SafetyGuard
@@ -80,6 +81,11 @@ class TaskOrchestrator:
         cfg = self.config_manager.data
         safety_cfg = cfg.get("safety", {})
         win_cfg = cfg.get("window", {})
+        maafw_cfg = cfg.get("maafw", {})
+        maafw_enabled = bool(maafw_cfg.get("enabled", True))
+        maafw_use_capture = maafw_enabled and bool(maafw_cfg.get("use_for_capture", True))
+        maafw_use_reco = maafw_enabled and bool(maafw_cfg.get("use_for_recognition", True))
+        maafw_method = str(maafw_cfg.get("screencap_method", "framepool") or "framepool")
 
         if use_mock is None:
             use_mock = not IS_WINDOWS
@@ -97,13 +103,24 @@ class TaskOrchestrator:
                 pinned_title=str(win_cfg.get("pinned_title", "")),
             )
 
+        self.maafw_capture: MaaWin32Capture | None = None
         if capture is not None:
             self.capture = capture
         elif self.is_mock_mode:
             self.capture = MockScreenCapture()
         else:
             try:
-                self.capture = MssScreenCapture()
+                mss_cap = MssScreenCapture()
+                if HAS_MAAFW:
+                    self.maafw_capture = MaaWin32Capture(
+                        self.window_manager,
+                        fallback=mss_cap,
+                        enabled=maafw_use_capture,
+                        screencap_method=maafw_method,
+                    )
+                    self.capture = self.maafw_capture
+                else:
+                    self.capture = mss_cap
             except Exception:
                 self.capture = MockScreenCapture()
                 self.is_mock_mode = True
@@ -126,10 +143,17 @@ class TaskOrchestrator:
         if vision is not None:
             self.vision = vision
         else:
+            res_rel = str(maafw_cfg.get("resource_dir", "data/maafw_resource") or "data/maafw_resource")
+            res_path = Path(res_rel)
+            if not res_path.is_absolute():
+                res_path = self.config_manager.user_path.parent.parent / res_path
             self.vision = VisionEngine(
                 templates_dir=self.config_manager.resolve_path("templates_dir"),
                 reference_width=int(win_cfg.get("reference_width", 1920)),
                 reference_height=int(win_cfg.get("reference_height", 1080)),
+                maafw_enabled=maafw_use_reco,
+                maafw_resource_dir=res_path,
+                maafw_log_dir=self.config_manager.resolve_path("logs_dir") / "maafw",
             )
 
         self.safety = SafetyGuard(self.config_manager, self.window_manager, self.vision)
@@ -1032,6 +1056,17 @@ class TaskOrchestrator:
         self.add_log("info", "test", msg)
         return {"ok": True, "blocked": False, "is_admin": is_user_admin(), "message": msg}
 
+    def apply_maafw_config(self, maafw_cfg: dict[str, Any]) -> None:
+        """Apply updated MaaFramework capture & recognition settings live without restarting."""
+        enabled = bool(maafw_cfg.get("enabled", True))
+        use_cap = enabled and bool(maafw_cfg.get("use_for_capture", True))
+        use_reco = enabled and bool(maafw_cfg.get("use_for_recognition", True))
+        method = str(maafw_cfg.get("screencap_method", "framepool") or "framepool")
+        if self.maafw_capture is not None:
+            self.maafw_capture.configure(enabled=use_cap, screencap_method=method)
+        if hasattr(self.vision, "maafw") and self.vision.maafw is not None:
+            self.vision.maafw.set_enabled(use_reco)
+
     def get_status(self) -> dict[str, Any]:
         with self._lock:
             win = self.window_manager.find_game_window()
@@ -1039,6 +1074,25 @@ class TaskOrchestrator:
                 self.tasks[self.active_task_name].metrics.to_dict()
                 if self.active_task_name and self.active_task_name in self.tasks
                 else None
+            )
+            maafw_cfg = self.config_manager.data.get("maafw", {})
+            cap_info = (
+                self.maafw_capture.get_info()
+                if self.maafw_capture is not None
+                else {
+                    "available": HAS_MAAFW,
+                    "enabled": bool(maafw_cfg.get("enabled", True) and maafw_cfg.get("use_for_capture", True)),
+                    "connected": False,
+                    "bound_hwnd": 0,
+                    "screencap_method": str(maafw_cfg.get("screencap_method", "framepool")),
+                    "active_backend": "mock" if self.is_mock_mode else "mss",
+                    "last_error": "",
+                }
+            )
+            reco_info = (
+                self.vision.maafw.get_info()
+                if hasattr(self.vision, "maafw") and self.vision.maafw is not None
+                else {"available": HAS_MAAFW, "enabled": False, "ready": False, "version": MAAFW_VERSION}
             )
             return {
                 "status": self.status.value,
@@ -1060,6 +1114,21 @@ class TaskOrchestrator:
                 "blocked_input_count": self.input_ctrl.blocked_count,
                 "has_opencv": self.vision.has_opencv,
                 "has_ocr": self.vision.has_ocr,
+                "has_maafw": bool(HAS_MAAFW or reco_info.get("available")),
+                "maafw_version": str(reco_info.get("version") or MAAFW_VERSION),
+                "capture_backend": str(cap_info.get("active_backend", "mss")),
+                "recognition_backend": (
+                    "MaaFramework C++ + Pixel CV"
+                    if reco_info.get("available") and reco_info.get("enabled")
+                    else "Pure-Pixel CV"
+                ),
+                "maafw": {
+                    "available": bool(HAS_MAAFW or reco_info.get("available")),
+                    "version": str(reco_info.get("version") or MAAFW_VERSION),
+                    "enabled": bool(maafw_cfg.get("enabled", True)),
+                    "capture": cap_info,
+                    "recognition": reco_info,
+                },
                 "capture_hotkey": str(self.config_manager.data.get("safety", {}).get("capture_hotkey", "F10")),
                 "feedback": self.config_manager.data.get("feedback", {"hud_enabled": True, "hud_corner": "top-left", "sound_enabled": True}),
                 "hud_preview": self.get_hud_state(),
