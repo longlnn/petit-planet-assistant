@@ -28,9 +28,6 @@ TASK_ORDER = (
     "fishing",
     "cooking",
     "explore_assist",
-    "beachcombing",
-    "farming",
-    "daily_neighbors",
 )
 LEGACY_TASK_ALIASES = {
     "home_gather": "explore_assist",

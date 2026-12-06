@@ -7,6 +7,9 @@ on:
         description: "Tùy chọn: nhập tag để xuất bản luôn GitHub Release mới (vd: v1.0.3). Để trống nếu chỉ muốn build Artifact."
         required: false
         default: ""
+  push:
+    tags:
+      - "v*"
 
 permissions:
   contents: write
@@ -82,7 +85,8 @@ jobs:
             > **Đã tích hợp sẵn ảnh hiệu chỉnh (nếu có trong `templates_builtin/`)** → người dùng tải về chạy là có sẵn ảnh mẫu trong `templates/` ngay!
 
             ### Tính năng nổi bật
-            - 🎣 **Câu cá chuẩn MaaPetit (1 cơ chế tối ưu duy nhất)**: ưu tiên bóng cá vàng, quét móc cắn đa tỷ lệ, giữ giật `1.1s`, bắt dây đỏ hình học `HoughLinesP` + khóa vùng dây.
+            - 🖥️ **Cửa sổ Desktop App độc lập & End Task sạch toàn bộ**: mở thành cửa sổ ứng dụng riêng (không dính tab trình duyệt cá nhân); đóng nút `X` hoặc bấm **⏻ Tắt hẳn** sẽ End Task toàn bộ app, HUD và mọi tiến trình nền.
+            - 🎣 **Câu cá tự động (1 cơ chế tối ưu duy nhất)**: ưu tiên bóng cá vàng, quét móc cắn đa tỷ lệ, giữ giật `1.1s`, bắt dây đỏ hình học `HoughLinesP` + khóa vùng dây.
             - 🍳 **Tự động Nấu ăn theo ảnh món**: chọn món bằng hình thu nhỏ, quét OCR chữ `Esc` → quét bảng `Nhận vật phẩm / Ấn bất kỳ để tiếp tục` → lặp bấm nút `Nấu Ăn` đến khi nguyên liệu không đủ.
             - 🧭 **Thám hiểm & Tự nhặt đồ (`Mouse4`)**: tự nhận diện biểu tượng & chữ **Nhặt / Hái** (không phân biệt dấu).
             - 🎛️ **HUD Win32 GDI thuần** (nhẹ, không treo, tùy chọn góc trên/dưới giữa) & chọn lọc các mục xoay bằng phím **`F7`**.

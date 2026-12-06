@@ -35,7 +35,7 @@ BITE_OCR_KEYWORDS = ("bite", "got a bite", "cắn câu", "can cau", "上钩", "�
 
 class FishingTask(BaseTask):
     name = "fishing"
-    display_name = "Câu cá tự động (Chuẩn MaaPetit)"
+    display_name = "Câu cá tự động"
 
     def __init__(self, *args: Any, route_recorder: Any = None, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -246,7 +246,7 @@ class FishingTask(BaseTask):
         else:
             self._start_reel_hold(ts)
             self.metrics.last_action = f"🎣 Cá cắn ({reason}) -> Giữ chắc đóng cá!"
-            self.log("info", f"Cá cắn ({reason}) -> Giữ chuột kéo chuẩn MaaPetit (1.1s đóng cá + Hough dây đỏ)!")
+            self.log("info", f"Cá cắn ({reason}) -> Giữ chuột kéo tự động (1.1s đóng cá + chống đứt dây đỏ)!")
         self._transition("reeling", ts)
 
     def _record_catch(self) -> None:

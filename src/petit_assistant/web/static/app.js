@@ -199,11 +199,9 @@ async function saveHudTasks() {
 
 async function startSelectedTask() {
   if (selectedQuickTask === "fishing") return saveAndStartFishing();
-  if (selectedQuickTask === "beachcombing") return saveAndStartBeach();
-  if (selectedQuickTask === "farming") return saveAndStartFarming();
   if (selectedQuickTask === "cooking") return saveAndStartCooking();
   if (selectedQuickTask === "explore_assist") return saveAndStartExplore();
-  return startTask(selectedQuickTask || "daily_neighbors");
+  return startTask(selectedQuickTask || "fishing");
 }
 
 async function startRoutine() {
@@ -452,58 +450,7 @@ async function saveAndStartFishing() {
   }
 }
 
-async function saveAndStartFarming() {
-  try {
-    await api("/api/config", {
-      method: "POST",
-      body: JSON.stringify({
-        tasks: {
-          farming: {
-            mode: document.getElementById("farm-mode").value,
-            action_type: document.getElementById("farm-action").value,
-            tool_key: document.getElementById("farm-tool-key").value,
-            grid_cols: Number(document.getElementById("farm-cols").value) || 4,
-            grid_rows: Number(document.getElementById("farm-rows").value) || 3,
-            step_move_ms: Number(document.getElementById("farm-step-ms").value) || 320,
-            action_wait_sec: Number(document.getElementById("farm-wait-sec").value) || 1.1,
-          },
-        },
-      }),
-    });
-    await startTask("farming");
-  } catch (err) {
-    showToast("Không thể chạy Trồng trọt: " + err.message);
-  }
-}
-
-async function saveAndStartBeach() {
-  try {
-    await api("/api/config", {
-      method: "POST",
-      body: JSON.stringify({
-        keybinds: {
-          interact: document.getElementById("beach-key").value,
-        },
-        tasks: {
-          beachcombing: {
-            mode: document.getElementById("beach-mode").value,
-            sweep_axis: document.getElementById("beach-axis").value,
-            sweep_steps: Number(document.getElementById("beach-sweep-steps").value) || 12,
-            patrol_step_ms: Number(document.getElementById("beach-step-ms").value) || 750,
-            blind_interact_on_patrol: document.getElementById("beach-blind").checked,
-            route_loop: document.getElementById("beach-loop").checked,
-            patrol_enabled: true,
-          },
-        },
-      }),
-    });
-    await startTask("beachcombing");
-  } catch (err) {
-    showToast("Không thể chạy Bãi biển: " + err.message);
-  }
-}
-
-async function startRouteRecord(routeName = "beach") {
+async function startRouteRecord(routeName = "home_gather") {
   try {
     await api("/api/route/start", { method: "POST", body: JSON.stringify({ route_name: routeName }) });
     showToast(`🔴 Đang GHI lộ trình [${routeName}]! Đi 1 vòng bằng WASD + chuột rồi nhấn F8 để lưu.`);
@@ -527,7 +474,7 @@ async function stopRouteRecord() {
   }
 }
 
-async function clearRoute(routeName = "beach") {
+async function clearRoute(routeName = "home_gather") {
   try {
     await api(`/api/route?name=${encodeURIComponent(routeName)}`, { method: "DELETE" });
     showToast(`Đã xóa lộ trình [${routeName}].`);
@@ -705,34 +652,6 @@ function renderStatus(data) {
     }
   }
 
-  const rt = data.beach_route;
-  const rtText = document.getElementById("route-status-text");
-  const btnRtStart = document.getElementById("btn-route-start");
-  const btnRtStop = document.getElementById("btn-route-stop");
-  if (rt && rtText) {
-    if (rt.is_recording) {
-      rtText.innerHTML = `🔴 <strong>ĐANG GHI LỘ TRÌNH (${rt.recording_elapsed_sec}s)...</strong> Hãy đi hết bờ biển rồi nhấn <code>F8</code>!`;
-      btnRtStart.classList.add("hidden");
-      btnRtStop.classList.remove("hidden");
-      state._wasRecordingRoute = true;
-    } else if (rt.has_route) {
-      const camTag = rt.has_mouse_turns ? " · 🖱️ có xoay camera" : " · ⚠️ bản cũ chưa có chuột (nên ghi lại bằng F8)";
-      rtText.innerHTML = `✅ Đã lưu lộ trình toàn bờ biển: <strong>${rt.segment_count} đoạn · ${rt.total_duration_sec}s${camTag}</strong>`;
-      btnRtStart.classList.remove("hidden");
-      btnRtStop.classList.add("hidden");
-      if (state._wasRecordingRoute) {
-        state._wasRecordingRoute = false;
-        const bm = document.getElementById("beach-mode");
-        if (bm) bm.value = "recorded_route";
-      }
-    } else {
-      rtText.innerHTML = `Lộ trình bờ biển: <strong>Chưa ghi</strong> (đứng đầu bờ biển rồi nhấn <code>F8</code> để ghi 1 vòng)`;
-      btnRtStart.classList.remove("hidden");
-      btnRtStop.classList.add("hidden");
-      state._wasRecordingRoute = false;
-    }
-  }
-
   const allRoutes = data.routes || {};
   const renderNamedRoute = (info, label, textId, startId, stopId) => {
     const tEl = document.getElementById(textId);
@@ -777,17 +696,6 @@ function renderStatus(data) {
         ${m.last_detection ? `<span class="metric-chip">Nhận diện: ${escapeHtml(m.last_detection)}</span>` : ""}
         ${m.last_action ? `<span class="metric-chip">Gần nhất: ${escapeHtml(m.last_action)}</span>` : ""}
       `;
-    }
-    if (key === "daily_neighbors") {
-      const hintBox = document.getElementById("neighbor-live-hint");
-      const nb = info.metrics.extra?.detected_neighbor;
-      const gifts = info.metrics.extra?.recommended_gifts || [];
-      if (nb) {
-        hintBox.classList.remove("hidden");
-        hintBox.innerHTML = `💡 Đang gặp <strong>${escapeHtml(nb)}</strong> — Quà gợi ý: <strong>${escapeHtml(gifts.join(", "))}</strong>`;
-      } else {
-        hintBox.classList.add("hidden");
-      }
     }
   }
 
@@ -840,8 +748,6 @@ async function loadConfig() {
   const ae = state.config.auto_eat || {};
   const sn = state.config.smart_nav || {};
   const fi = state.config.tasks?.fishing || {};
-  const fm = state.config.tasks?.farming || {};
-  const bc = state.config.tasks?.beachcombing || {};
   const ck = state.config.tasks?.cooking || {};
   const wn = state.config.window || {};
 
@@ -863,19 +769,14 @@ async function loadConfig() {
   }
 
   document.getElementById("cfg-interact").value = kb.interact || "f";
-  document.getElementById("cfg-water").value = kb.water_can || "e";
-  document.getElementById("cfg-plant").value = kb.plant_seed || "r";
   document.getElementById("cfg-max-min").value = sf.max_session_minutes || 60;
   if (document.getElementById("cfg-capture-hotkey")) {
     document.getElementById("cfg-capture-hotkey").value = sf.capture_hotkey || "F10";
   }
-  document.getElementById("cfg-crop-name").value = fm.default_crop_name || "Starberry";
-  document.getElementById("cfg-crop-min").value = fm.default_crop_growth_minutes || 45;
-  document.getElementById("cfg-patrol").checked = Boolean(bc.patrol_enabled);
   document.getElementById("cfg-foreground").checked = Boolean(wn.require_foreground);
   document.getElementById("cfg-autofocus").checked = wn.auto_focus_on_start !== false;
 
-  // Sync streamlined Fishing controls (1 single best MaaPetit engine)
+  // Sync streamlined Fishing controls
   if (document.getElementById("fish-auto-cast")) {
     const autoCast = fi.auto_cast !== undefined ? Boolean(fi.auto_cast) : fi.fishing_mode !== "assist_reel_only";
     document.getElementById("fish-auto-cast").checked = autoCast;
@@ -896,16 +797,6 @@ async function loadConfig() {
     document.getElementById("exp-auto-eat").checked = Boolean(ex.auto_eat_stamina);
     document.getElementById("exp-route-loop").checked = Boolean(ex.route_loop);
   }
-  // Sync inline Beachcombing controls
-  if (document.getElementById("beach-mode")) {
-    document.getElementById("beach-mode").value = bc.mode || "long_sweep";
-    document.getElementById("beach-axis").value = bc.sweep_axis || "horizontal";
-    document.getElementById("beach-sweep-steps").value = bc.sweep_steps || 12;
-    document.getElementById("beach-step-ms").value = bc.patrol_step_ms || 750;
-    document.getElementById("beach-blind").checked = bc.blind_interact_on_patrol !== false;
-    document.getElementById("beach-loop").checked = Boolean(bc.route_loop);
-    document.getElementById("beach-key").value = kb.interact || "f";
-  }
   // Sync inline Cooking controls
   if (document.getElementById("cook-mode")) {
     document.getElementById("cook-mode").value = ck.mode || "petit_loop";
@@ -923,16 +814,6 @@ async function loadConfig() {
     }
     renderDishGallery();
   }
-  // Sync inline Farming controls
-  if (document.getElementById("farm-mode")) {
-    document.getElementById("farm-mode").value = fm.mode || "grid_auto";
-    document.getElementById("farm-action").value = fm.action_type || "water";
-    document.getElementById("farm-tool-key").value = fm.tool_key || "mouse_left";
-    document.getElementById("farm-cols").value = fm.grid_cols || 4;
-    document.getElementById("farm-rows").value = fm.grid_rows || 3;
-    document.getElementById("farm-step-ms").value = fm.step_move_ms || 320;
-    document.getElementById("farm-wait-sec").value = fm.action_wait_sec || 1.1;
-  }
   drawCalibCanvas();
 }
 
@@ -944,8 +825,6 @@ async function saveQuickConfig(e) {
       body: JSON.stringify({
         keybinds: {
           interact: document.getElementById("cfg-interact").value.trim(),
-          water_can: document.getElementById("cfg-water").value.trim(),
-          plant_seed: document.getElementById("cfg-plant").value.trim(),
         },
         safety: {
           max_session_minutes: Number(document.getElementById("cfg-max-min").value),
@@ -953,15 +832,6 @@ async function saveQuickConfig(e) {
         window: {
           require_foreground: document.getElementById("cfg-foreground").checked,
           auto_focus_on_start: document.getElementById("cfg-autofocus").checked,
-        },
-        tasks: {
-          farming: {
-            default_crop_name: document.getElementById("cfg-crop-name").value.trim(),
-            default_crop_growth_minutes: Number(document.getElementById("cfg-crop-min").value),
-          },
-          beachcombing: {
-            patrol_enabled: document.getElementById("cfg-patrol").checked,
-          },
         },
       }),
     });
@@ -1239,90 +1109,6 @@ function renderCompanion() {
 
   // Crop timers
   renderCropsOnly();
-
-  // Neighbors
-  document.getElementById("neighbors-grid").innerHTML = c.neighbors
-    .map((n) => `
-      <div class="neighbor-card">
-        <div class="card-head">
-          <strong>${escapeHtml(n.name)}</strong>
-          <span class="badge">♥ Lv.${n.affinity_level}</span>
-        </div>
-        <div class="item-sub">${escapeHtml(n.notes || n.species)}</div>
-        <div class="gift-tags">
-          ${(n.favorite_gifts || []).map((g) => `<span class="tag-fav">🎁 ${escapeHtml(g)}</span>`).join("")}
-          ${(n.disliked_gifts || []).map((g) => `<span class="tag-dis">✕ ${escapeHtml(g)}</span>`).join("")}
-        </div>
-        <div class="card-actions" style="flex-wrap:wrap;margin-top:4px;">
-          <button class="btn btn-sm ${n.talked_today ? "btn-primary" : "btn-secondary"}"
-            onclick="interactNeighbor(${n.id}, {talked_today: ${!n.talked_today}})">
-            💬 ${n.talked_today ? "Đã trò chuyện" : "Trò chuyện"}
-          </button>
-          <button class="btn btn-sm ${n.gifted_today ? "btn-primary" : "btn-secondary"}"
-            onclick="interactNeighbor(${n.id}, {gifted_today: ${!n.gifted_today}})">
-            🎁 ${n.gifted_today ? "Đã tặng quà" : "Tặng quà"}
-          </button>
-          <button class="btn btn-sm btn-secondary"
-            onclick="interactNeighbor(${n.id}, {affinity_level: ${n.affinity_level + 1}})">+1 ♥</button>
-        </div>
-      </div>
-    `)
-    .join("");
-
-  // Recipes
-  document.getElementById("recipes-list").innerHTML = c.recipes
-    .map((r) => {
-      const ingText = Object.entries(r.ingredients || {}).map(([k, v]) => `${k} ×${v}`).join(", ");
-      const missText = Object.entries(r.missing || {}).map(([k, v]) => `thiếu ${v} ${k}`).join(", ");
-      return `
-        <div class="item-row">
-          <div>
-            <div class="item-title">${escapeHtml(r.name)} <span class="badge">${escapeHtml(r.category)}</span></div>
-            <div class="item-sub">Nguyên liệu: ${escapeHtml(ingText)}</div>
-            <div class="item-sub">${r.buff ? "✨ " + escapeHtml(r.buff) : ""} ${missText ? "· ⚠ " + escapeHtml(missText) : ""}</div>
-          </div>
-          <div style="display:flex;gap:6px;align-items:center;">
-            <button class="btn btn-sm ${r.can_cook ? "btn-primary" : "btn-secondary"}"
-              ${r.can_cook ? "" : "disabled"} onclick="cookRecipe(${r.id})">🍳 Nấu</button>
-            <button class="btn btn-sm btn-secondary" onclick="deleteCompanion('recipes', ${r.id})">✕</button>
-          </div>
-        </div>
-      `;
-    })
-    .join("");
-
-  // Inventory
-  document.getElementById("inventory-list").innerHTML = c.inventory
-    .map((i) => `
-      <div class="item-row">
-        <div>
-          <div class="item-title">${escapeHtml(i.item_name)}</div>
-          <div class="item-sub">${escapeHtml(i.category)}</div>
-        </div>
-        <div style="display:flex;gap:6px;align-items:center;">
-          <button class="btn btn-sm btn-secondary" onclick="adjustInv('${escapeHtml(i.item_name)}', '${escapeHtml(i.category)}', ${Math.max(0, i.quantity - 1)})">-</button>
-          <strong style="min-width:26px;text-align:center;">${i.quantity}</strong>
-          <button class="btn btn-sm btn-secondary" onclick="adjustInv('${escapeHtml(i.item_name)}', '${escapeHtml(i.category)}', ${i.quantity + 1})">+</button>
-        </div>
-      </div>
-    `)
-    .join("");
-
-  // Events
-  document.getElementById("events-list").innerHTML = c.events
-    .map((ev) => `
-      <div class="item-row ${ev.done ? "done" : ""}">
-        <label style="display:flex;align-items:center;gap:10px;cursor:pointer;flex:1;">
-          <input type="checkbox" ${ev.done ? "checked" : ""} onchange="toggleEvent(${ev.id})" />
-          <div>
-            <div class="item-title">${escapeHtml(ev.title)}</div>
-            <div class="item-sub">${escapeHtml(ev.schedule_text)} ${ev.notes ? "· " + escapeHtml(ev.notes) : ""}</div>
-          </div>
-        </label>
-        <button class="btn btn-secondary btn-sm" onclick="deleteCompanion('events', ${ev.id})">✕</button>
-      </div>
-    `)
-    .join("");
 }
 
 function renderCropsOnly() {
@@ -1349,7 +1135,7 @@ function renderCropsOnly() {
       `;
     })
     .join("");
-  document.getElementById("crops-list").innerHTML = html || '<div class="muted">Chưa có cây nào đang trồng. Hãy thêm cây mới hoặc chạy module Farming.</div>';
+  document.getElementById("crops-list").innerHTML = html || '<div class="muted">Chưa có cây nào đang trồng. Hãy thêm cây mới bên dưới để đếm giờ.</div>';
   document.getElementById("crops-ready-badge").textContent = `${readyCount} sẵn sàng`;
 }
 
@@ -1388,96 +1174,6 @@ async function harvestCrop(id) {
   await api(`/api/companion/crops/${id}/harvest`, { method: "POST", body: "{}" });
   await loadCompanion();
   showToast("Đã đánh dấu thu hoạch cây trồng!");
-}
-async function addNeighbor(e) {
-  e.preventDefault();
-  await api("/api/companion/neighbors", {
-    method: "POST",
-    body: JSON.stringify({
-      name: document.getElementById("nb-name").value,
-      affinity_level: Number(document.getElementById("nb-aff").value),
-      favorite_gifts: document.getElementById("nb-favs").value,
-      disliked_gifts: document.getElementById("nb-dislikes").value,
-      notes: document.getElementById("nb-notes").value,
-    }),
-  });
-  e.target.reset();
-  await loadCompanion();
-  showToast("Đã thêm Neighbor mới!");
-}
-async function interactNeighbor(id, payload) {
-  await api(`/api/companion/neighbors/${id}/interact`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-  await loadCompanion();
-}
-async function addRecipe(e) {
-  e.preventDefault();
-  const ingRaw = document.getElementById("rec-ing").value;
-  const ingredients = {};
-  ingRaw.split(",").forEach((pair) => {
-    const [k, v] = pair.split(":");
-    if (k && k.trim()) ingredients[k.trim()] = Math.max(1, Number(v || 1));
-  });
-  await api("/api/companion/recipes", {
-    method: "POST",
-    body: JSON.stringify({
-      name: document.getElementById("rec-name").value,
-      category: document.getElementById("rec-cat").value,
-      ingredients,
-      buff: document.getElementById("rec-buff").value,
-    }),
-  });
-  e.target.reset();
-  await loadCompanion();
-  showToast("Đã thêm công thức mới!");
-}
-async function cookRecipe(id) {
-  try {
-    const res = await api(`/api/companion/recipes/${id}/cook`, { method: "POST", body: "{}" });
-    showToast(res.message);
-    await loadCompanion();
-  } catch (err) {
-    showToast(err.message);
-  }
-}
-async function upsertInventory(e) {
-  e.preventDefault();
-  await api("/api/companion/inventory", {
-    method: "POST",
-    body: JSON.stringify({
-      item_name: document.getElementById("inv-name").value,
-      category: document.getElementById("inv-cat").value,
-      quantity: Number(document.getElementById("inv-qty").value),
-    }),
-  });
-  document.getElementById("inv-name").value = "";
-  await loadCompanion();
-}
-async function adjustInv(name, cat, qty) {
-  await api("/api/companion/inventory", {
-    method: "POST",
-    body: JSON.stringify({ item_name: name, category: cat, quantity: qty }),
-  });
-  await loadCompanion();
-}
-async function addEvent(e) {
-  e.preventDefault();
-  await api("/api/companion/events", {
-    method: "POST",
-    body: JSON.stringify({
-      title: document.getElementById("ev-title").value,
-      schedule_text: document.getElementById("ev-sched").value,
-    }),
-  });
-  document.getElementById("ev-title").value = "";
-  document.getElementById("ev-sched").value = "";
-  await loadCompanion();
-}
-async function toggleEvent(id) {
-  await api(`/api/companion/events/${id}/toggle`, { method: "POST", body: "{}" });
-  await loadCompanion();
 }
 async function deleteCompanion(resource, id) {
   await api(`/api/companion/${resource}/${id}`, { method: "DELETE" });

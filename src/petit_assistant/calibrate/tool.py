@@ -21,12 +21,9 @@ except ImportError:
 
 RECOMMENDED_TEMPLATES = [
     {"file": "fishing_bite.png", "roi": "fishing_bite_icon", "desc": "Icon móc câu vàng / dấu (!) khi cá cắn câu (quét đa tỷ lệ)"},
-    {"file": "pickup_label.png", "roi": "interact_prompt", "desc": "Chữ 'Nhặt' dùng chung cho cả Nhặt đồ bãi biển & Thám hiểm thu gom"},
+    {"file": "pickup_label.png", "roi": "interact_prompt", "desc": "Chữ 'Nhặt' hiện lên khi lại gần vật phẩm (Thám hiểm & Nhặt đồ)"},
     {"file": "harvest_label.png", "roi": "interact_prompt", "desc": "Chữ 'Hái' hiện lên khi lại gần hoa/trái cây (Thám hiểm)"},
-    {"file": "farm_water.png", "roi": "farming_prompt", "desc": "Icon/chữ Tưới nước"},
-    {"file": "farm_plant.png", "roi": "farming_prompt", "desc": "Icon/chữ Gieo hạt"},
-    {"file": "dialogue_next.png", "roi": "dialogue_area", "desc": "Biểu tượng qua thoại Neighbors"},
-    {"file": "claim_reward.png", "roi": "claim_button_area", "desc": "Nút Nhận thưởng nhiệm vụ hằng ngày"},
+    {"file": "dialogue_next.png", "roi": "dialogue_area", "desc": "Biểu tượng qua thoại NPC (Thám hiểm)"},
     {"file": "cook_button.png", "roi": "cooking_area", "desc": "Nút Nấu Ăn trong giao diện bếp"},
     {"file": "cook_esc_prompt.png", "roi": "cooking_esc_area", "desc": "Dòng nhắc nhấn [Esc] khi nấu xong (tùy chọn — đã có OCR)"},
     {"file": "cook_confirm.png", "roi": "center_modal", "desc": "Bảng nhận vật phẩm / Ấn bất kỳ để tiếp tục (tùy chọn — đã có OCR)"},
