@@ -722,23 +722,25 @@ class TaskOrchestrator:
             check_orange_zero=bool(ae_cfg.get("check_orange_zero", True)),
         )
 
-        if not is_hungry and bool(ae_cfg.get("check_ocr_toast", True)):
-            if ("ocr_text" in frame.mock_signals) or (self.vision.has_ocr and (now - self._last_hungry_ocr_ts) >= 5.0):
-                self._last_hungry_ocr_ts = now
-                modal_roi = self.config_manager.get_roi("center_modal", frame.width, frame.height)
-                txt = self.vision.read_text(frame, roi=modal_roi).lower()
-                if txt and any(kw in txt for kw in HUNGRY_OCR_KEYWORDS):
-                    is_hungry = True
-                    reason = "thông báo hết thể lực"
+        if not is_hungry and bool(ae_cfg.get("check_ocr_toast", True)) and ("ocr_text" in frame.mock_signals):
+            modal_roi = self.config_manager.get_roi("center_modal", frame.width, frame.height)
+            txt = self.vision.read_text(frame, roi=modal_roi).lower()
+            if txt and any(kw in txt for kw in HUNGRY_OCR_KEYWORDS):
+                is_hungry = True
+                reason = "thông báo hết thể lực"
 
         if not is_hungry:
             self._auto_eat_consec_fails = 0
             self._was_hungry_prev_eat = False
             return "none"
 
-        # Check optional `food_empty.png` slot indicator
+        # Pure-pixel empty food slot indicator (<0.1ms, ZERO `food_empty.png` template!)
         slot_roi = self.config_manager.get_roi("food_slot_area", frame.width, frame.height)
-        empty_match = self.vision.match_template(frame, "food_empty.png", roi=slot_roi, threshold=0.76)
+        empty_match = (
+            self.vision.detect_food_slot_empty_pixel(frame, roi=slot_roi)
+            if hasattr(self.vision, "detect_food_slot_empty_pixel")
+            else self.vision.match_template(frame, "food_empty.png", roi=slot_roi, threshold=0.76)
+        )
         max_fails = max(1, int(ae_cfg.get("max_consecutive_fails", 3)))
         if self._was_hungry_prev_eat:
             self._auto_eat_consec_fails += 1
@@ -770,6 +772,32 @@ class TaskOrchestrator:
 
     def _play_capture_beep(self) -> None:
         self.sound.play("capture")
+
+    def run_pixel_diagnostics_now(self, switch_to_game: bool = False) -> dict[str, Any]:
+        """Capture the current game window (or latest frame) and benchmark all pure-pixel detectors."""
+        win = self.window_manager.find_game_window()
+        if win is not None and win.client_rect.width > 0 and win.client_rect.height > 0:
+            prev_fg = self.window_manager.get_foreground_hwnd()
+            switched = False
+            if switch_to_game and not win.is_foreground:
+                switched = self.window_manager.focus_window(win.hwnd)
+                time.sleep(0.35)
+            try:
+                frame = self.capture.grab(win.client_rect)
+                self.last_frame = frame
+            finally:
+                if switched and prev_fg and prev_fg != win.hwnd:
+                    time.sleep(0.05)
+                    self.window_manager.focus_window(prev_fg)
+        elif self.last_frame is not None:
+            frame = self.last_frame
+        else:
+            return {
+                "ok": False,
+                "error": "Không tìm thấy cửa sổ game Petit Planet! Hãy mở game rồi bấm kiểm tra lại.",
+                "checks": [],
+            }
+        return self.vision.run_pixel_diagnostics(frame)
 
     def get_hud_state(self) -> dict[str, str]:
         """Non-blocking real-time state dictionary rendered by the native Win32 HUD overlay."""

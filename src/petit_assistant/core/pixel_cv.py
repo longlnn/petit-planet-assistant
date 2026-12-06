@@ -1,0 +1,1058 @@
+"""Ultra-fast (<1ms), 100% ZERO-TEMPLATE Pure-Pixel Computer Vision Engine for Petit Planet.
+
+Replaces slow template matching & CPU OCR across ALL active assistant features with
+direct HSV/BGR color-space + geometric + morphological pixel analysis, calibrated from
+both MaaPetit's 1280x720 Petit Planet UI geometry and real Vietnamese client frames.
+
+Resolution-independent: all ROIs and pixel size bounds scale proportionally from the
+1280x720 reference layout to any window size (720p, 768p, 900p, 1080p, 1440p).
+
+Detectors included:
+  1. Fishing Bite Badge (`detect_bite_badge_pixel`):
+       Half-res luminous-gold pre-filter + compact circular badge geometry + outer halo
+       rejection + internal hook stroke contrast + static scenery baseline suppression.
+  2. Fishing Idle / Active Rod HUD (`detect_rod_action_pixel`):
+       Bottom-right white fishing-rod silhouette shift between idle `(1118,632)` and
+       active-cast `(1188,632)` (MaaPetit +70px active shift).
+  3. Auto-Pickup `[F] Nhặt / Hái / 拾取` (`detect_interact_pickup_pixel`):
+       Dark uniform charcoal interact pill with crisp white/cream text paired with the
+       bright `[F]` keycap badge on its left (zero templates, zero OCR, <0.5ms).
+  4. Auto-Dialogue (`detect_dialogue_state_pixel`):
+       Warm cream dialogue bubble body + right-side golden/charcoal Choice Pill guard +
+       bottom-center 3-dot waiting wave (`○ ○ ○`) guard.
+  5. Auto-Cooking Suite (`detect_cook_button_pixel`, `detect_cook_esc_pixel`,
+       `detect_cook_reward_pixel`):
+       - Golden-amber `"Nấu Ăn" / "Cook"` rounded button pill (disappears when grayed out).
+       - Top-right `[Esc] Bỏ qua / 跳过 ⏭` skip prompt (with pre-cook baseline diff guard).
+       - `"Nhận vật phẩm / Ấn bất kỳ vào màn hình để tiếp tục"` golden title + dimmed
+         bottom prompt overlay.
+  6. Auto-Eat / Hunger Suite (`detect_hunger_zero_pixel`, `detect_low_stamina_toast_pixel`,
+       `detect_food_slot_empty_pixel`):
+       - Bright orange hollow `"0"` hunger digit at bottom-right.
+       - Top-center dark charcoal `"Không đủ thể lực / 没有力气..."` toast pill.
+       - Monochrome crossed spoon-and-fork empty `[Z]` food slot (0% bright saturated pixels).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import time
+from typing import Any
+
+from .models import Rect
+
+try:
+    import cv2  # type: ignore
+    import numpy as np  # type: ignore
+
+    HAS_CV2 = True
+except Exception:  # pragma: no cover - headless fallback without OpenCV
+    cv2 = None
+    np = None
+    HAS_CV2 = False
+
+
+REF_W = 1280.0
+REF_H = 720.0
+
+# Calibrated 1280x720 ROIs (normalized on demand to any frame resolution).
+BITE_ROI_720 = (80, 40, 1120, 620)
+ROD_IDLE_ROI_720 = (1118, 632, 74, 80)
+ROD_ACTIVE_ROI_720 = (1188, 632, 74, 80)
+
+# Interact `[F] Nhặt / 拾取` scan region (covers calibrated (830..1085, 340..520) + aspect margin).
+INTERACT_SCAN_ROI_720 = (720, 275, 455, 290)
+INTERACT_CORE_X_MIN = 820
+INTERACT_CORE_X_MAX = 1105
+INTERACT_CORE_Y_MIN = 315
+INTERACT_CORE_Y_MAX = 540
+
+# Dialogue bubble, choice pills, and 3-dot wait indicator (MaaPetit calibrated 1280x720).
+DIALOGUE_BUBBLE_ROI_720 = (360, 535, 560, 145)
+DIALOGUE_CHOICE_ROI_720 = (820, 60, 420, 430)
+DIALOGUE_DOTS_ROI_720 = (610, 666, 62, 22)
+
+# Cooking UI ROIs (calibrated 1280x720).
+COOK_BUTTON_ROI_720 = (540, 460, 725, 252)
+COOK_ESC_ROI_720 = (1030, 6, 245, 86)
+COOK_REWARD_TITLE_ROI_720 = (470, 105, 340, 112)
+COOK_REWARD_CONT_ROI_720 = (400, 602, 480, 108)
+
+# Auto-Eat / Hunger ROIs (calibrated 1280x720).
+HUNGER_ZERO_ROI_720 = (990, 550, 72, 50)
+LOW_STAMINA_TOAST_ROI_720 = (360, 145, 560, 82)
+FOOD_SLOT_ROI_720 = (1066, 554, 52, 46)
+
+
+@dataclass(frozen=True)
+class PixelHit:
+    found: bool
+    confidence: float = 0.0
+    center: tuple[int, int] | None = None
+    rect: Rect | None = None
+    source: str = "pixel"
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class DialoguePixelState:
+    active: bool
+    action: str = "none"  # "advance" | "choice" | "waiting_dots" | "none"
+    choice_count: int = 0
+    cream_ratio: float = 0.0
+    detail: str = ""
+
+
+def _scale_roi(roi_720: tuple[int, int, int, int], fw: int, fh: int) -> tuple[int, int, int, int]:
+    sx = fw / REF_W
+    sy = fh / REF_H
+    rx = max(0, min(fw - 1, int(round(roi_720[0] * sx))))
+    ry = max(0, min(fh - 1, int(round(roi_720[1] * sy))))
+    rw = max(1, min(fw - rx, int(round(roi_720[2] * sx))))
+    rh = max(1, min(fh - ry, int(round(roi_720[3] * sy))))
+    return rx, ry, rw, rh
+
+
+def _roi_tuple(frame_bgr: Any, roi: Rect | tuple[int, int, int, int] | None, default_720: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    fh, fw = frame_bgr.shape[:2]
+    if roi is None:
+        return _scale_roi(default_720, fw, fh)
+    if isinstance(roi, Rect):
+        rx, ry, rw, rh = roi.x, roi.y, roi.width, roi.height
+    else:
+        rx, ry, rw, rh = int(roi[0]), int(roi[1]), int(roi[2]), int(roi[3])
+    rx = max(0, min(fw - 1, rx))
+    ry = max(0, min(fh - 1, ry))
+    rw = max(1, min(fw - rx, rw))
+    rh = max(1, min(fh - ry, rh))
+    return rx, ry, rw, rh
+
+
+def _valid_bgr(frame_bgr: Any) -> bool:
+    return bool(HAS_CV2 and frame_bgr is not None and getattr(frame_bgr, "ndim", 0) == 3 and frame_bgr.shape[0] >= 120 and frame_bgr.shape[1] >= 160)
+
+
+# =============================================================================
+# 1. FISHING: PURE-PIXEL GOLDEN BITE BADGE & ROD ACTION SHIFT
+# =============================================================================
+
+
+def build_static_gold_mask(frame_bgr: Any, roi: Rect | tuple[int, int, int, int] | None = None) -> Any:
+    """Capture a half-res mask of pre-existing golden pixels in the bite search band right after cast."""
+    if not _valid_bgr(frame_bgr):
+        return None
+    rx, ry, rw, rh = _roi_tuple(frame_bgr, roi, BITE_ROI_720)
+    half = frame_bgr[ry : ry + rh : 2, rx : rx + rw : 2]
+    if half.size == 0:
+        return None
+    hb = half[:, :, 0].astype(np.int16)
+    hg = half[:, :, 1].astype(np.int16)
+    hr = half[:, :, 2].astype(np.int16)
+    gold = ((hr >= 190) & (hg >= 140) & ((hr - hb) >= 60) & ((hg - hb) >= 32)).astype(np.uint8) * 255
+    return cv2.dilate(gold, np.ones((7, 7), dtype=np.uint8))
+
+
+def detect_bite_badge_pixel(
+    frame_bgr: Any,
+    *,
+    roi: Rect | tuple[int, int, int, int] | None = None,
+    static_gold_mask: Any = None,
+) -> PixelHit:
+    """Detect Petit Planet's bright golden fish-bite hook icon in <0.6ms using pure pixel geometry.
+
+    Calibrated on real `fishing_bite.png` (32x32 @ 720p):
+      - Luminous warm gold body: H in [14..32], S >= 105, V >= 180, R >= 195, R-B >= 65
+      - Compact square/circular floating badge (16..58px @ 720p, aspect 0.60..1.68)
+      - Surrounded by non-gold background halo (outer ring gold <= 34%) so sunlit sand never triggers
+      - Internal hook/outline contrast (gray std >= 16 or interior dark/white stroke >= 5%)
+    """
+    if not _valid_bgr(frame_bgr):
+        return PixelHit(found=False, source="pixel_bite_gold")
+
+    fh, fw = frame_bgr.shape[:2]
+    scale = fw / REF_W
+    rx, ry, rw, rh = _roi_tuple(frame_bgr, roi, BITE_ROI_720)
+    crop = frame_bgr[ry : ry + rh, rx : rx + rw]
+    ch, cw = crop.shape[:2]
+    if ch < 24 or cw < 24:
+        return PixelHit(found=False, source="pixel_bite_gold")
+
+    # 1. Half-res luminous-gold pre-filter (~0.25ms on 720p ROI)
+    half = crop[::2, ::2]
+    hb = half[:, :, 0].astype(np.int16)
+    hg = half[:, :, 1].astype(np.int16)
+    hr = half[:, :, 2].astype(np.int16)
+    gold_half = (
+        (hr >= 195)
+        & (hg >= 145)
+        & ((hr - hb) >= 65)
+        & ((hg - hb) >= 35)
+    ).astype(np.uint8) * 255
+
+    # Suppress any golden objects that were already sitting at the exact same location before bite
+    if static_gold_mask is not None and getattr(static_gold_mask, "shape", None) == gold_half.shape:
+        gold_half = cv2.bitwise_and(gold_half, cv2.bitwise_not(static_gold_mask))
+
+    min_half_px = max(10, int(round(20 * scale * scale)))
+    if int(cv2.countNonZero(gold_half)) < min_half_px:
+        return PixelHit(found=False, source="pixel_bite_gold")
+
+    # Bridge the narrow internal hook stroke so the whole bite badge merges into 1 compact blob
+    k_sz = max(3, int(round(5 * scale)) | 1)
+    closed = cv2.morphologyEx(gold_half, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_sz, k_sz)))
+    num_lbl, _, stats, _ = cv2.connectedComponentsWithStats(closed)
+
+    min_dim = max(12, int(round(16 * scale)))
+    max_dim = max(44, int(round(62 * scale)))
+    best_hit: PixelHit | None = None
+
+    for lbl in range(1, num_lbl):
+        gx, gy, gw_h, gh_h, _ = stats[lbl]
+        bw = int(gw_h) * 2
+        bh = int(gh_h) * 2
+        if not (min_dim <= bw <= max_dim and min_dim <= bh <= max_dim):
+            continue
+        aspect = bw / float(max(1, bh))
+        if not (0.60 <= aspect <= 1.68):
+            continue
+
+        x0 = max(0, int(gx) * 2)
+        y0 = max(0, int(gy) * 2)
+        x1 = min(cw, x0 + bw)
+        y1 = min(ch, y0 + bh)
+        patch = crop[y0:y1, x0:x1]
+        if patch.size == 0:
+            continue
+
+        hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+        pb = patch[:, :, 0].astype(np.int16)
+        pg = patch[:, :, 1].astype(np.int16)
+        pr = patch[:, :, 2].astype(np.int16)
+        gold_mask = (
+            (hsv[:, :, 0] >= 14)
+            & (hsv[:, :, 0] <= 32)
+            & (hsv[:, :, 1] >= 105)
+            & (hsv[:, :, 2] >= 175)
+            & ((pr - pb) >= 60)
+            & ((pg - pb) >= 30)
+        )
+        gold_fill = float(np.mean(gold_mask))
+        if gold_fill < 0.36:
+            continue
+
+        # Internal hook/exclamation contrast check (rejects uniform flat yellow panels/glare)
+        gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+        gray_std = float(gray.std())
+        non_gold_ratio = 1.0 - gold_fill
+        if gray_std < 14.0 and non_gold_ratio < 0.08:
+            continue
+
+        # Outer halo check: a floating UI badge sits over water/scenery, NOT inside a giant gold slab
+        ring = max(6, int(round(9 * scale)))
+        ox0 = max(0, x0 - ring)
+        oy0 = max(0, y0 - ring)
+        ox1 = min(cw, x1 + ring)
+        oy1 = min(ch, y1 + ring)
+        outer = crop[oy0:oy1, ox0:ox1]
+        ob = outer[:, :, 0].astype(np.int16)
+        og = outer[:, :, 1].astype(np.int16)
+        or_ = outer[:, :, 2].astype(np.int16)
+        outer_gold = (or_ >= 195) & (og >= 145) & ((or_ - ob) >= 65)
+        outer_gold_px = int(np.count_nonzero(outer_gold))
+        inner_gold_px = int(np.count_nonzero(gold_mask))
+        ring_area = max(1, (ox1 - ox0) * (oy1 - oy0) - (x1 - x0) * (y1 - y0))
+        ring_gold_ratio = max(0, outer_gold_px - inner_gold_px) / float(ring_area)
+        if ring_gold_ratio > 0.34:
+            continue
+
+        # Score favors compact ~32px high-gold badges with clean halo & crisp inner detail
+        ideal_dim = 32.0 * scale
+        size_score = max(0.0, 1.0 - abs(((bw + bh) * 0.5) - ideal_dim) / max(18.0, ideal_dim * 1.15))
+        aspect_score = max(0.0, 1.0 - abs(aspect - 1.0) * 0.85)
+        halo_score = max(0.0, 1.0 - ring_gold_ratio * 2.2)
+        conf = min(0.99, 0.42 * min(1.0, gold_fill / 0.72) + 0.24 * halo_score + 0.20 * aspect_score + 0.14 * size_score)
+        if conf < 0.62:
+            continue
+
+        rect = Rect(x=rx + x0, y=ry + y0, width=x1 - x0, height=y1 - y0)
+        cand = PixelHit(
+            found=True,
+            confidence=round(conf, 3),
+            center=rect.center,
+            rect=rect,
+            source="pixel_bite_gold",
+            detail=f"gold={gold_fill:.2f}, std={gray_std:.0f}, {bw}x{bh}",
+        )
+        if best_hit is None or cand.confidence > best_hit.confidence:
+            best_hit = cand
+
+    return best_hit if best_hit is not None else PixelHit(found=False, source="pixel_bite_gold")
+
+
+def detect_rod_action_pixel(frame_bgr: Any) -> str:
+    """Detect bottom-right white fishing-rod icon position: `'idle'`, `'active'`, or `'unknown'`.
+
+    In Petit Planet, casting or aiming shifts the bottom-right white fishing-rod silhouette
+    +70px to the right (`(1118,632)` -> `(1188,632)` at 720p) while hiding `[Tab]`.
+    """
+    if not _valid_bgr(frame_bgr):
+        return "unknown"
+    fh, fw = frame_bgr.shape[:2]
+    scale = fw / REF_W
+
+    def _white_count(roi_720: tuple[int, int, int, int]) -> int:
+        rx, ry, rw, rh = _scale_roi(roi_720, fw, fh)
+        crop = frame_bgr[ry : ry + rh, rx : rx + rw]
+        hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+        mask = (hsv[:, :, 2] >= 198) & (hsv[:, :, 1] <= 55)
+        return int(np.count_nonzero(mask))
+
+    idle_w = _white_count(ROD_IDLE_ROI_720)
+    act_w = _white_count(ROD_ACTIVE_ROI_720)
+    min_px = max(40, int(round(90 * scale * scale)))
+    max_px = max(600, int(round(1600 * scale * scale)))
+    idle_ok = min_px <= idle_w <= max_px
+    act_ok = min_px <= act_w <= max_px
+    if act_ok and not idle_ok:
+        return "active"
+    if idle_ok and not act_ok:
+        return "idle"
+    if act_ok and idle_ok:
+        return "active" if act_w > idle_w * 1.45 else ("idle" if idle_w > act_w * 1.45 else "unknown")
+    return "unknown"
+
+
+# =============================================================================
+# 2. EXPLORE ASSIST: PURE-PIXEL `[F] NHẶT / HÁI` & DIALOGUE DETECTOR
+# =============================================================================
+
+
+def detect_interact_pickup_pixel(
+    frame_bgr: Any,
+    *,
+    roi: Rect | tuple[int, int, int, int] | None = None,
+) -> PixelHit:
+    """Detect Petit Planet's `[F] Nhặt / Hái / 拾取` interact prompt in <0.5ms (ZERO templates, ZERO OCR).
+
+    Calibrated from both MaaPetit (`INTERACT_F_ROI=(830,340,50,180)`, `PICKUP_PILL=(865..1085)`)
+    and real Vietnamese `pickup_label.png` (`64x33`, dark charcoal pill `V_p50=53, S_p50=53,
+    top/bot_dark=100%` + bright crisp white text `V>=175, S<=70` ~ 14% + paired `[F]` keycap left).
+    """
+    if not _valid_bgr(frame_bgr):
+        return PixelHit(found=False, source="pixel_f_pill")
+
+    fh, fw = frame_bgr.shape[:2]
+    sx = fw / REF_W
+    sy = fh / REF_H
+    rx, ry, rw, rh = _roi_tuple(frame_bgr, roi, INTERACT_SCAN_ROI_720)
+    crop = frame_bgr[ry : ry + rh, rx : rx + rw]
+    ch, cw = crop.shape[:2]
+    if ch < 24 or cw < 60:
+        return PixelHit(found=False, source="pixel_f_pill")
+
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    b = crop[:, :, 0].astype(np.int16)
+    g = crop[:, :, 1].astype(np.int16)
+    r = crop[:, :, 2].astype(np.int16)
+    s = hsv[:, :, 1]
+    v = hsv[:, :, 2]
+
+    # 1. Dark uniform charcoal pill mask (covers both BGR~[43,46,54] and warm charcoal [53..95])
+    charcoal = (
+        (v >= 22)
+        & (v <= 108)
+        & (s <= 82)
+        & (np.abs(r - b) <= 32)
+        & (np.abs(g - b) <= 28)
+    )
+    # 2. Bright crisp white/cream text inside pill
+    white_ink = (v >= 168) & (s <= 78)
+
+    # Combine charcoal + white text so letters inside the dark pill never split the pill box
+    pill_union = (charcoal | white_ink).astype(np.uint8)
+    # Remove thin noise speckles while keeping pill body solid
+    pill_clean = cv2.morphologyEx(charcoal.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 9), dtype=np.uint8))
+    num_lbl, _, stats, _ = cv2.connectedComponentsWithStats(pill_clean)
+
+    min_w = max(34, int(round(46 * sx)))
+    max_w = max(140, int(round(270 * sx)))
+    min_h = max(16, int(round(21 * sy)))
+    max_h = max(36, int(round(52 * sy)))
+
+    core_x0 = int(round(INTERACT_CORE_X_MIN * sx))
+    core_x1 = int(round(INTERACT_CORE_X_MAX * sx))
+    core_y0 = int(round(INTERACT_CORE_Y_MIN * sy))
+    core_y1 = int(round(INTERACT_CORE_Y_MAX * sy))
+
+    best_hit: PixelHit | None = None
+    for lbl in range(1, num_lbl):
+        px, py, pw, ph, area = stats[lbl]
+        px, py, pw, ph, area = int(px), int(py), int(pw), int(ph), int(area)
+        if not (min_w <= pw <= max_w and min_h <= ph <= max_h):
+            continue
+        aspect = pw / float(max(1, ph))
+        if aspect < 1.35 or aspect > 8.5:
+            continue
+        solidity = area / float(max(1, pw * ph))
+        if solidity < 0.62:
+            continue
+
+        # Top & bottom horizontal pill margins must be predominantly dark charcoal
+        band_h = max(2, min(4, ph // 6))
+        top_dark = float(np.mean(charcoal[py : py + band_h, px : px + pw]))
+        bot_dark = float(np.mean(charcoal[py + ph - band_h : py + ph, px : px + pw]))
+        if top_dark < 0.60 or bot_dark < 0.60:
+            continue
+
+        # Middle band must contain crisp white/cream UI letters (not an empty dark shadow)
+        my0 = py + max(2, int(round(ph * 0.16)))
+        my1 = py + max(my0 - py + 2, int(round(ph * 0.84)))
+        mx0 = px + max(2, int(round(pw * 0.05)))
+        mx1 = px + max(mx0 - px + 4, int(round(pw * 0.95)))
+        mid_white = white_ink[my0:my1, mx0:mx1]
+        mid_dark = charcoal[my0:my1, mx0:mx1]
+        white_ratio = float(np.mean(mid_white))
+        dark_ratio = float(np.mean(mid_dark))
+        if not (0.032 <= white_ratio <= 0.44 and dark_ratio >= 0.40):
+            continue
+
+        # Reject colorful 3D scenery boxes (interact pill has almost zero saturated bright colors)
+        mid_s = s[my0:my1, mx0:mx1]
+        mid_v = v[my0:my1, mx0:mx1]
+        colorful_ratio = float(np.mean((mid_s >= 90) & (mid_v >= 120)))
+        if colorful_ratio > 0.14:
+            continue
+
+        # High luminance contrast between bright text and uniform dark pill background
+        mid_v_flat = mid_v.ravel()
+        contrast = float(np.percentile(mid_v_flat, 96) - np.percentile(mid_v_flat, 35))
+        if contrast < 85.0:
+            continue
+
+        # Check for paired bright `[F]` keycap badge directly to the left of the pill
+        abs_x = rx + px
+        abs_y = ry + py
+        f_w = max(18, int(round(44 * sx)))
+        f_pad_y = max(3, int(round(6 * sy)))
+        fx0 = max(0, abs_x - f_w - max(4, int(round(10 * sx))))
+        fx1 = max(fx0 + 1, min(fw, abs_x + max(2, int(round(4 * sx)))))
+        fy0 = max(0, abs_y - f_pad_y)
+        fy1 = min(fh, abs_y + ph + f_pad_y)
+        f_patch = frame_bgr[fy0:fy1, fx0:fx1]
+        has_f_badge = False
+        f_bright_ratio = 0.0
+        if f_patch.size > 0:
+            fhsv = cv2.cvtColor(f_patch, cv2.COLOR_BGR2HSV)
+            # `[F]` keycap is a bright cream/white square with dark letter 'F' inside
+            f_bright = (fhsv[:, :, 2] >= 165) & (fhsv[:, :, 1] <= 88)
+            f_bright_ratio = float(np.mean(f_bright))
+            f_dark_letter = float(np.mean(fhsv[:, :, 2] <= 125))
+            if f_bright_ratio >= 0.16 and f_dark_letter >= 0.08:
+                has_f_badge = True
+
+        in_core_col = (
+            core_x0 <= abs_x <= core_x1
+            and core_y0 <= (abs_y + ph // 2) <= core_y1
+        )
+        # Either paired `[F]` badge is confirmed OR razor-clean charcoal+text pill in exact calibrated column
+        if not has_f_badge and not (in_core_col and top_dark >= 0.80 and bot_dark >= 0.80 and contrast >= 115.0):
+            continue
+
+        conf = min(
+            0.99,
+            0.52
+            + (0.24 if has_f_badge else 0.0)
+            + (0.12 if in_core_col else 0.0)
+            + 0.12 * min(1.0, (top_dark + bot_dark) * 0.5),
+        )
+        rect = Rect(x=abs_x, y=abs_y, width=pw, height=ph)
+        cand = PixelHit(
+            found=True,
+            confidence=round(conf, 3),
+            center=rect.center,
+            rect=rect,
+            source="pixel_f_pill",
+            detail=f"F={int(has_f_badge)}, ink={white_ratio:.2f}, dark={dark_ratio:.2f}, {pw}x{ph}",
+        )
+        if best_hit is None or cand.confidence > best_hit.confidence:
+            best_hit = cand
+
+    return best_hit if best_hit is not None else PixelHit(found=False, source="pixel_f_pill")
+
+
+def detect_dialogue_state_pixel(frame_bgr: Any) -> DialoguePixelState:
+    """Pure-pixel MaaPetit DialogueDetector (ZERO templates, <0.4ms).
+
+    - Checks warm cream dialogue bubble body (`BGR ~ [212, 234, 236]` >= 60% + text ink >= 0.3%).
+    - Pauses cleanly (`action='choice'`) if right-side golden/charcoal choice pills are visible.
+    - Pauses cleanly (`action='waiting_dots'`) if the bottom 3-dot waiting wave (`○ ○ ○`) is visible.
+    - Otherwise returns `action='advance'` so ExploreAssist can advance dialogue safely.
+    """
+    if not _valid_bgr(frame_bgr):
+        return DialoguePixelState(active=False, action="none")
+
+    fh, fw = frame_bgr.shape[:2]
+    sx = fw / REF_W
+    sy = fh / REF_H
+
+    bx, by, bw, bh = _scale_roi(DIALOGUE_BUBBLE_ROI_720, fw, fh)
+    box = frame_bgr[by : by + bh, bx : bx + bw]
+    if box.size == 0:
+        return DialoguePixelState(active=False, action="none")
+
+    b = box[:, :, 0].astype(np.int16)
+    g = box[:, :, 1].astype(np.int16)
+    r = box[:, :, 2].astype(np.int16)
+    cream = (
+        (b >= 188) & (b <= 240)
+        & (g >= 212) & (g <= 253)
+        & (r >= 218) & (r <= 255)
+        & (r >= b + 8)
+    )
+    cream_ratio = float(np.mean(cream))
+    if cream_ratio < 0.60:
+        return DialoguePixelState(active=False, action="none", cream_ratio=round(cream_ratio, 3))
+
+    ink = np.maximum(np.maximum(np.abs(b - 212), np.abs(g - 234)), np.abs(r - 236)) > 35
+    if float(np.mean(ink)) < 0.003:
+        return DialoguePixelState(active=False, action="none", cream_ratio=round(cream_ratio, 3))
+
+    # 1. Choice pill guard (right column: golden quest pills or charcoal option pills)
+    cx, cy, cw, ch = _scale_roi(DIALOGUE_CHOICE_ROI_720, fw, fh)
+    croi = frame_bgr[cy : cy + ch, cx : cx + cw]
+    cb = croi[:, :, 0].astype(np.int16)
+    cg = croi[:, :, 1].astype(np.int16)
+    cr = croi[:, :, 2].astype(np.int16)
+    min_cw = max(55, int(round(85 * sx)))
+    min_ch = max(20, int(round(30 * sy)))
+    max_ch = max(65, int(round(96 * sy)))
+
+    choice_count = 0
+    gold_pill = (np.abs(cb - 106) <= 10) & (np.abs(cg - 211) <= 10) & (np.abs(cr - 244) <= 10)
+    cnt_g, _, st_g, _ = cv2.connectedComponentsWithStats(gold_pill.astype(np.uint8))
+    for i in range(1, cnt_g):
+        x, y, w, h, area = st_g[i]
+        if w >= min_cw and min_ch <= h <= max_ch and (area / float(max(1, w * h))) >= 0.48:
+            patch = croi[y : y + h, x : x + w]
+            if float(np.mean((patch[:, :, 0] < 120) & (patch[:, :, 1] < 120) & (patch[:, :, 2] < 130))) >= 0.015:
+                choice_count += 1
+
+    char_pill = (np.abs(cb - 42) <= 16) & (np.abs(cg - 46) <= 16) & (np.abs(cr - 53) <= 16)
+    cnt_c, _, st_c, _ = cv2.connectedComponentsWithStats(char_pill.astype(np.uint8))
+    for i in range(1, cnt_c):
+        x, y, w, h, area = st_c[i]
+        if w >= min_cw and min_ch <= h <= max_ch and (area / float(max(1, w * h))) >= 0.48:
+            patch = croi[y : y + h, x : x + w]
+            if float(np.mean((patch[:, :, 0] > 185) & (patch[:, :, 1] > 185) & (patch[:, :, 2] > 185))) >= 0.015:
+                choice_count += 1
+
+    if choice_count > 0:
+        return DialoguePixelState(
+            active=True,
+            action="choice",
+            choice_count=choice_count,
+            cream_ratio=round(cream_ratio, 3),
+            detail=f"tạm dừng ({choice_count} lựa chọn NPC)",
+        )
+
+    # 2. 3-dot waiting wave guard (`○ ○ ○` at bottom-center of bubble)
+    dx, dy, dw, dh = _scale_roi(DIALOGUE_DOTS_ROI_720, fw, fh)
+    dcrop = frame_bgr[dy : dy + dh, dx : dx + dw]
+    if dcrop.size > 0:
+        db = dcrop[:, :, 0].astype(np.int16)
+        dg = dcrop[:, :, 1].astype(np.int16)
+        dr = dcrop[:, :, 2].astype(np.int16)
+        ddiff = np.maximum(np.maximum(np.abs(db - 212), np.abs(dg - 234)), np.abs(dr - 236))
+        cnt_d, _, st_d, _ = cv2.connectedComponentsWithStats((ddiff > 25).astype(np.uint8))
+        dmin = max(5, int(round(7 * sx)))
+        dmax = max(14, int(round(20 * sx)))
+        darea = max(25, int(round(45 * sx * sy)))
+        dots = [
+            int(st_d[i][1])
+            for i in range(1, cnt_d)
+            if dmin <= st_d[i][2] <= dmax and dmin <= st_d[i][3] <= dmax and st_d[i][4] >= darea
+        ]
+        if len(dots) >= 3 and (max(dots) - min(dots)) <= max(4, int(round(5 * sy))):
+            return DialoguePixelState(
+                active=True,
+                action="waiting_dots",
+                cream_ratio=round(cream_ratio, 3),
+                detail="đang chờ dấu 3 chấm",
+            )
+
+    return DialoguePixelState(
+        active=True,
+        action="advance",
+        cream_ratio=round(cream_ratio, 3),
+        detail=f"hộp thoại kem ({cream_ratio:.2f})",
+    )
+
+
+# =============================================================================
+# 3. COOKING: PURE-PIXEL BUTTON, ESC SKIP PROMPT & REWARD SCREEN
+# =============================================================================
+
+
+def detect_cook_button_pixel(
+    frame_bgr: Any,
+    *,
+    roi: Rect | tuple[int, int, int, int] | None = None,
+) -> PixelHit:
+    """Detect Petit Planet's golden-amber `"Nấu Ăn" / "Cook"` pill button in <0.4ms (ZERO templates).
+
+    Calibrated on real `cook_button.png` (`168x41`, H_p50=21, S_p50=178, V_p50=237, R-B_p50=164,
+    88.1% solid warm gold-amber pill). Automatically returns `found=False` when ingredients run out
+    because the game grays out the button.
+    """
+    if not _valid_bgr(frame_bgr):
+        return PixelHit(found=False, source="pixel_cook_btn")
+
+    fh, fw = frame_bgr.shape[:2]
+    sx = fw / REF_W
+    sy = fh / REF_H
+    rx, ry, rw, rh = _roi_tuple(frame_bgr, roi, COOK_BUTTON_ROI_720)
+    crop = frame_bgr[ry : ry + rh, rx : rx + rw]
+    if crop.size == 0:
+        return PixelHit(found=False, source="pixel_cook_btn")
+
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    b = crop[:, :, 0].astype(np.int16)
+    g = crop[:, :, 1].astype(np.int16)
+    r = crop[:, :, 2].astype(np.int16)
+
+    gold = (
+        (hsv[:, :, 0] >= 14)
+        & (hsv[:, :, 0] <= 28)
+        & (hsv[:, :, 1] >= 105)
+        & (hsv[:, :, 1] <= 238)
+        & (hsv[:, :, 2] >= 170)
+        & ((r - b) >= 70)
+        & ((g - b) >= 35)
+    ).astype(np.uint8)
+    # Close thin letter cutouts inside the pill button
+    closed = cv2.morphologyEx(gold, cv2.MORPH_CLOSE, np.ones((7, 13), dtype=np.uint8))
+    num_lbl, _, stats, _ = cv2.connectedComponentsWithStats(closed)
+
+    min_w = max(65, int(round(88 * sx)))
+    max_w = max(210, int(round(320 * sx)))
+    min_h = max(18, int(round(24 * sy)))
+    max_h = max(48, int(round(72 * sy)))
+
+    best_hit: PixelHit | None = None
+    for lbl in range(1, num_lbl):
+        bx, by, bw, bh, area = stats[lbl]
+        bx, by, bw, bh, area = int(bx), int(by), int(bw), int(bh), int(area)
+        if not (min_w <= bw <= max_w and min_h <= bh <= max_h):
+            continue
+        aspect = bw / float(max(1, bh))
+        if not (2.0 <= aspect <= 7.2):
+            continue
+        fill = area / float(max(1, bw * bh))
+        if fill < 0.65:
+            continue
+
+        raw_gold_ratio = float(np.mean(gold[by : by + bh, bx : bx + bw] > 0))
+        if raw_gold_ratio < 0.55:
+            continue
+
+        # Verify crisp text strokes inside button (white or dark brown text over amber fill)
+        patch = crop[by : by + bh, bx : bx + bw]
+        non_gold_ratio = 1.0 - raw_gold_ratio
+        gray_std = float(cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY).std())
+        if non_gold_ratio < 0.015 and gray_std < 10.0:
+            continue
+
+        # Prefer lower-right horizontal pill matching Petit Planet's ~4:1 aspect ratio
+        aspect_score = max(0.0, 1.0 - abs(aspect - 4.1) / 3.5)
+        conf = min(0.99, 0.50 * min(1.0, raw_gold_ratio / 0.80) + 0.30 * fill + 0.20 * aspect_score)
+        rect = Rect(x=rx + bx, y=ry + by, width=bw, height=bh)
+        cand = PixelHit(
+            found=True,
+            confidence=round(conf, 3),
+            center=rect.center,
+            rect=rect,
+            source="pixel_cook_btn",
+            detail=f"gold={raw_gold_ratio:.2f}, {bw}x{bh}",
+        )
+        if best_hit is None or cand.confidence > best_hit.confidence:
+            best_hit = cand
+
+    return best_hit if best_hit is not None else PixelHit(found=False, source="pixel_cook_btn")
+
+
+def snapshot_cook_esc_baseline(frame_bgr: Any) -> Any:
+    """Capture top-right baseline grayscale patch before cooking starts."""
+    if not _valid_bgr(frame_bgr):
+        return None
+    fh, fw = frame_bgr.shape[:2]
+    rx, ry, rw, rh = _scale_roi(COOK_ESC_ROI_720, fw, fh)
+    crop = frame_bgr[ry : ry + rh, rx : rx + rw]
+    if crop.size == 0:
+        return None
+    return cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+
+
+def detect_cook_esc_pixel(
+    frame_bgr: Any,
+    *,
+    baseline_gray: Any = None,
+) -> PixelHit:
+    """Detect the top-right `[Esc] Bỏ qua / 跳过 ⏭` cooking cutscene skip prompt via pure pixels."""
+    if not _valid_bgr(frame_bgr):
+        return PixelHit(found=False, source="pixel_cook_esc")
+
+    fh, fw = frame_bgr.shape[:2]
+    sx = fw / REF_W
+    sy = fh / REF_H
+    rx, ry, rw, rh = _scale_roi(COOK_ESC_ROI_720, fw, fh)
+    crop = frame_bgr[ry : ry + rh, rx : rx + rw]
+    if crop.size == 0:
+        return PixelHit(found=False, source="pixel_cook_esc")
+
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    if baseline_gray is not None and getattr(baseline_gray, "shape", None) == gray.shape:
+        if float(np.mean(cv2.absdiff(gray, baseline_gray))) < 5.0:
+            return PixelHit(found=False, source="pixel_cook_esc")
+
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    dark = (hsv[:, :, 2] <= 122) & (hsv[:, :, 1] <= 105)
+    bright = (hsv[:, :, 2] >= 175) & (hsv[:, :, 1] <= 80)
+
+    # Compact dark `[Esc]` keycap badge (real `cook_esc_prompt.png` = 27x14, dark=53%, white=11%)
+    closed = cv2.morphologyEx(dark.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 5), dtype=np.uint8))
+    num_lbl, _, stats, _ = cv2.connectedComponentsWithStats(closed)
+
+    min_w = max(14, int(round(18 * sx)))
+    max_w = max(46, int(round(68 * sx)))
+    min_h = max(9, int(round(11 * sy)))
+    max_h = max(24, int(round(36 * sy)))
+
+    for lbl in range(1, num_lbl):
+        ex, ey, ew, eh, area = stats[lbl]
+        ex, ey, ew, eh, area = int(ex), int(ey), int(ew), int(eh), int(area)
+        if not (min_w <= ew <= max_w and min_h <= eh <= max_h):
+            continue
+        aspect = ew / float(max(1, eh))
+        if not (1.15 <= aspect <= 3.6):
+            continue
+        if (area / float(max(1, ew * eh))) < 0.55:
+            continue
+
+        # White "Esc" text inside the dark keycap
+        esc_white = float(np.mean(bright[ey : ey + eh, ex : ex + ew]))
+        if not (0.04 <= esc_white <= 0.45):
+            continue
+
+        # Paired bright cream/white `Bỏ qua / 跳过 / ⏭` text + skip icon aligned to the right of `[Esc]`
+        sx0 = min(crop.shape[1] - 1, ex + ew + max(2, int(round(4 * sx))))
+        sx1 = min(crop.shape[1], ex + ew + max(45, int(round(150 * sx))))
+        sy0 = max(0, ey - max(4, int(round(8 * sy))))
+        sy1 = min(crop.shape[0], ey + eh + max(4, int(round(8 * sy))))
+        if sx1 - sx0 < 12 or sy1 - sy0 < 8:
+            continue
+        right_bright = int(np.count_nonzero(bright[sy0:sy1, sx0:sx1]))
+        min_right_px = max(16, int(round(24 * sx * sy)))
+        if right_bright >= min_right_px:
+            rect = Rect(x=rx + ex, y=ry + ey, width=sx1 - ex, height=eh)
+            return PixelHit(
+                found=True,
+                confidence=0.90,
+                center=rect.center,
+                rect=rect,
+                source="pixel_cook_esc",
+                detail=f"esc={ew}x{eh}, right_px={right_bright}",
+            )
+
+    return PixelHit(found=False, source="pixel_cook_esc")
+
+
+def detect_cook_reward_pixel(frame_bgr: Any) -> PixelHit:
+    """Detect Petit Planet's `"Nhận vật phẩm / 获得物品" + "Ấn bất kỳ để tiếp tục"` overlay (<0.4ms)."""
+    if not _valid_bgr(frame_bgr):
+        return PixelHit(found=False, source="pixel_cook_reward")
+
+    fh, fw = frame_bgr.shape[:2]
+    tx, ty, tw, th = _scale_roi(COOK_REWARD_TITLE_ROI_720, fw, fh)
+    cx, cy, cw, ch = _scale_roi(COOK_REWARD_CONT_ROI_720, fw, fh)
+    title_bgr = frame_bgr[ty : ty + th, tx : tx + tw]
+    cont_bgr = frame_bgr[cy : cy + ch, cx : cx + cw]
+    if title_bgr.size == 0 or cont_bgr.size == 0:
+        return PixelHit(found=False, source="pixel_cook_reward")
+
+    # 1. Top-center golden title ink over dimmed translucent backdrop
+    thsv = cv2.cvtColor(title_bgr, cv2.COLOR_BGR2HSV)
+    gold_title = (
+        (thsv[:, :, 0] >= 14)
+        & (thsv[:, :, 0] <= 38)
+        & (thsv[:, :, 1] >= 60)
+        & (thsv[:, :, 2] >= 150)
+    )
+    title_gold_ratio = float(np.mean(gold_title))
+    title_dark_ratio = float(np.mean(thsv[:, :, 2] <= 135))
+    if title_gold_ratio < 0.032 or title_dark_ratio < 0.35:
+        return PixelHit(found=False, source="pixel_cook_reward")
+
+    # 2. Bottom-center dimmed strip with centered bright cream/white continue prompt (real `cook_confirm.png`)
+    chsv = cv2.cvtColor(cont_bgr, cv2.COLOR_BGR2HSV)
+    cont_dark_ratio = float(np.mean(chsv[:, :, 2] <= 130))
+    cont_bright = (chsv[:, :, 2] >= 165) & (chsv[:, :, 1] <= 85)
+    cont_bright_ratio = float(np.mean(cont_bright))
+    v_flat = chsv[:, :, 2].ravel()
+    cont_contrast = float(np.percentile(v_flat, 99) - np.percentile(v_flat, 25))
+    if cont_dark_ratio < 0.45 or not (0.012 <= cont_bright_ratio <= 0.32) or cont_contrast < 55.0:
+        return PixelHit(found=False, source="pixel_cook_reward")
+
+    click_pt = (cx + cw // 2, cy + ch // 2)
+    return PixelHit(
+        found=True,
+        confidence=round(min(0.98, 0.65 + title_gold_ratio * 2.0 + cont_dark_ratio * 0.2), 3),
+        center=click_pt,
+        rect=Rect(x=cx, y=cy, width=cw, height=ch),
+        source="pixel_cook_reward",
+        detail=f"gold_title={title_gold_ratio:.2f}, dark={cont_dark_ratio:.2f}",
+    )
+
+
+# =============================================================================
+# 4. AUTO-EAT: PURE-PIXEL HUNGER "0", LOW-STAMINA TOAST & EMPTY FOOD SLOT
+# =============================================================================
+
+
+def detect_hunger_zero_pixel(
+    frame_bgr: Any,
+    *,
+    roi: Rect | tuple[int, int, int, int] | None = None,
+) -> PixelHit:
+    """Detect bottom-right bright orange hollow `"0"` hunger digit in <0.05ms (MaaPetit geometry)."""
+    if not _valid_bgr(frame_bgr):
+        return PixelHit(found=False, source="pixel_hunger_zero")
+
+    fh, fw = frame_bgr.shape[:2]
+    scale = fw / REF_W
+    rx, ry, rw, rh = _roi_tuple(frame_bgr, roi, HUNGER_ZERO_ROI_720)
+    sub = frame_bgr[ry : ry + rh, rx : rx + rw]
+    if sub.size == 0 or sub.shape[0] < 14 or sub.shape[1] < 14:
+        return PixelHit(found=False, source="pixel_hunger_zero")
+
+    hsv = cv2.cvtColor(sub, cv2.COLOR_BGR2HSV)
+    orange = (
+        (hsv[:, :, 0] >= 4)
+        & (hsv[:, :, 0] <= 22)
+        & (hsv[:, :, 1] >= 135)
+        & (hsv[:, :, 2] >= 135)
+    )
+    px_count = int(np.count_nonzero(orange))
+    min_px = max(24, int(round(42 * scale * scale)))
+    max_px = max(145, int(round(165 * scale * scale)))
+    if not (min_px <= px_count <= max_px):
+        return PixelHit(found=False, source="pixel_hunger_zero")
+
+    ys, xs = np.nonzero(orange)
+    x0, x1 = int(xs.min()), int(xs.max())
+    y0, y1 = int(ys.min()), int(ys.max())
+    bw, bh = x1 - x0 + 1, y1 - y0 + 1
+    min_w, max_w = max(5, int(round(7 * scale))), max(17, int(round(17 * scale)))
+    min_h, max_h = max(9, int(round(11 * scale))), max(22, int(round(22 * scale)))
+    if not (min_w <= bw <= max_w and min_h <= bh <= max_h):
+        return PixelHit(found=False, source="pixel_hunger_zero")
+
+    # Confirm hollow interior of the digit "0"
+    cx0 = x0 + max(1, bw // 3)
+    cx1 = x1 - max(1, bw // 3) + 1
+    cy0 = y0 + max(2, bh // 3)
+    cy1 = y1 - max(2, bh // 3) + 1
+    if cx1 > cx0 and cy1 > cy0 and float(np.mean(orange[cy0:cy1, cx0:cx1])) > 0.36:
+        return PixelHit(found=False, source="pixel_hunger_zero")
+
+    rect = Rect(x=rx + x0, y=ry + y0, width=bw, height=bh)
+    return PixelHit(
+        found=True,
+        confidence=0.94,
+        center=rect.center,
+        rect=rect,
+        source="pixel_hunger_zero",
+        detail=f"số 0 cam đói ({bw}x{bh}px)",
+    )
+
+
+def detect_low_stamina_toast_pixel(frame_bgr: Any) -> PixelHit:
+    """Detect top-center dark charcoal low-stamina toast pill in <0.2ms (matches real `hunger_zero.png`).
+
+    Calibrated from MaaPetit `LOW_STAMINA_TOAST_ROI` + real `hunger_zero.png` (`431x37`,
+    top/bot_dark=100%, V_p50=64, S_p50=53, colorful=0.1%, crisp white text=7.2%).
+    """
+    if not _valid_bgr(frame_bgr):
+        return PixelHit(found=False, source="pixel_stamina_toast")
+
+    fh, fw = frame_bgr.shape[:2]
+    sx = fw / REF_W
+    sy = fh / REF_H
+    rx, ry, rw, rh = _scale_roi(LOW_STAMINA_TOAST_ROI_720, fw, fh)
+    crop = frame_bgr[ry : ry + rh, rx : rx + rw]
+    if crop.size == 0:
+        return PixelHit(found=False, source="pixel_stamina_toast")
+
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    b = crop[:, :, 0].astype(np.int16)
+    r = crop[:, :, 2].astype(np.int16)
+    s = hsv[:, :, 1]
+    v = hsv[:, :, 2]
+
+    dark = (v >= 20) & (v <= 118) & (s <= 78) & (np.abs(r - b) <= 34)
+    closed = cv2.morphologyEx(dark.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 13), dtype=np.uint8))
+    num_lbl, _, stats, _ = cv2.connectedComponentsWithStats(closed)
+
+    min_w = max(140, int(round(200 * sx)))
+    min_h = max(16, int(round(22 * sy)))
+    max_h = max(42, int(round(60 * sy)))
+
+    for lbl in range(1, num_lbl):
+        bx, by, bw, bh, area = stats[lbl]
+        bx, by, bw, bh, area = int(bx), int(by), int(bw), int(bh), int(area)
+        if bw < min_w or not (min_h <= bh <= max_h):
+            continue
+        if (area / float(max(1, bw * bh))) < 0.68:
+            continue
+
+        # Must be horizontally near screen center
+        pill_cx = rx + bx + bw * 0.5
+        if abs(pill_cx - fw * 0.5) > fw * 0.14:
+            continue
+
+        band_h = max(2, min(4, bh // 6))
+        top_dark = float(np.mean(dark[by : by + band_h, bx : bx + bw]))
+        bot_dark = float(np.mean(dark[by + bh - band_h : by + bh, bx : bx + bw]))
+        if top_dark < 0.72 or bot_dark < 0.72:
+            continue
+
+        patch_v = v[by : by + bh, bx : bx + bw]
+        patch_s = s[by : by + bh, bx : bx + bw]
+        white_text = float(np.mean((patch_v >= 165) & (patch_s <= 68)))
+        colorful = float(np.mean((patch_v >= 120) & (patch_s >= 85)))
+        contrast = float(np.percentile(patch_v.ravel(), 98) - np.percentile(patch_v.ravel(), 20))
+        if 0.025 <= white_text <= 0.28 and colorful <= 0.06 and contrast >= 65.0:
+            rect = Rect(x=rx + bx, y=ry + by, width=bw, height=bh)
+            return PixelHit(
+                found=True,
+                confidence=0.92,
+                center=rect.center,
+                rect=rect,
+                source="pixel_stamina_toast",
+                detail=f"thanh báo hết thể lực ({bw}x{bh}px)",
+            )
+
+    return PixelHit(found=False, source="pixel_stamina_toast")
+
+
+def detect_food_slot_empty_pixel(
+    frame_bgr: Any,
+    *,
+    roi: Rect | tuple[int, int, int, int] | None = None,
+) -> PixelHit:
+    """Detect whether the `[Z]` quick-food slot shows the monochrome empty spoon-and-fork placeholder.
+
+    Verified on real `food_empty.png` (37x44):
+      - `bright_color(V >= 125 & S >= 75) == 0.00%` (equipped food dishes always have colorful art!)
+      - `bright_white(V >= 170 & S <= 55) == 19.23%` (white crossed spoon & fork)
+      - `dark(V <= 115) == 78.01%` (dark circular slot backing)
+    """
+    if not _valid_bgr(frame_bgr):
+        return PixelHit(found=False, source="pixel_food_empty")
+
+    rx, ry, rw, rh = _roi_tuple(frame_bgr, roi, FOOD_SLOT_ROI_720)
+    sub = frame_bgr[ry : ry + rh, rx : rx + rw]
+    if sub.size == 0 or sub.shape[0] < 16 or sub.shape[1] < 16:
+        return PixelHit(found=False, source="pixel_food_empty")
+
+    hsv = cv2.cvtColor(sub, cv2.COLOR_BGR2HSV)
+    s = hsv[:, :, 1]
+    v = hsv[:, :, 2]
+
+    bright_color = float(np.mean((v >= 125) & (s >= 75)))
+    bright_white = float(np.mean((v >= 170) & (s <= 55)))
+    dark = float(np.mean(v <= 115))
+
+    if bright_color <= 0.025 and 0.045 <= bright_white <= 0.45 and dark >= 0.45:
+        rect = Rect(x=rx, y=ry, width=rw, height=rh)
+        return PixelHit(
+            found=True,
+            confidence=0.90,
+            center=rect.center,
+            rect=rect,
+            source="pixel_food_empty",
+            detail=f"ô đồ ăn trống (color={bright_color:.2%}, white={bright_white:.1%})",
+        )
+    return PixelHit(found=False, source="pixel_food_empty")
+
+
+# =============================================================================
+# 5. LIVE PIXEL DIAGNOSTIC BENCHMARK (FOR UI "KIỂM TRA QUÉT PIXEL")
+# =============================================================================
+
+
+def run_pixel_diagnostics(frame_bgr: Any) -> dict[str, Any]:
+    """Run all pure-pixel detectors on a single frame and return results + millisecond timings."""
+    if not _valid_bgr(frame_bgr):
+        return {"ok": False, "error": "Chưa có khung hình game OpenCV hợp lệ.", "checks": []}
+
+    checks: list[dict[str, Any]] = []
+    total_ms = 0.0
+
+    def _bench(key: str, label: str, fn: Any) -> None:
+        nonlocal total_ms
+        t0 = time.perf_counter()
+        res = fn()
+        dt_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        total_ms += dt_ms
+        if isinstance(res, PixelHit):
+            checks.append(
+                {
+                    "key": key,
+                    "label": label,
+                    "found": res.found,
+                    "confidence": res.confidence,
+                    "ms": dt_ms,
+                    "detail": res.detail or ("Phát hiện" if res.found else "Không thấy"),
+                }
+            )
+        elif isinstance(res, DialoguePixelState):
+            checks.append(
+                {
+                    "key": key,
+                    "label": label,
+                    "found": res.active,
+                    "confidence": res.cream_ratio,
+                    "ms": dt_ms,
+                    "detail": f"{res.action} ({res.detail})" if res.active else "Không thấy hộp thoại",
+                }
+            )
+        else:
+            checks.append(
+                {
+                    "key": key,
+                    "label": label,
+                    "found": bool(res and res != "unknown"),
+                    "confidence": 1.0 if res and res != "unknown" else 0.0,
+                    "ms": dt_ms,
+                    "detail": str(res),
+                }
+            )
+
+    _bench("bite", "🎣 Móc cá cắn (pixel vàng)", lambda: detect_bite_badge_pixel(frame_bgr))
+    _bench("rod_hud", "🎣 Trạng thái cần câu (góc dưới phải)", lambda: detect_rod_action_pixel(frame_bgr))
+    _bench("pickup", "🧭 Nhặt đồ [F] (pill than + chữ sáng)", lambda: detect_interact_pickup_pixel(frame_bgr))
+    _bench("dialogue", "💬 Hộp thoại NPC (nền kem + nút chọn)", lambda: detect_dialogue_state_pixel(frame_bgr))
+    _bench("cook_btn", "🍳 Nút Nấu Ăn (pill vàng cam)", lambda: detect_cook_button_pixel(frame_bgr))
+    _bench("cook_esc", "🍳 Nút bỏ qua Esc (góc trên phải)", lambda: detect_cook_esc_pixel(frame_bgr))
+    _bench("cook_reward", "🍳 Bảng nhận món ăn", lambda: detect_cook_reward_pixel(frame_bgr))
+    _bench("hunger_zero", "🍱 Số 0 cam đói", lambda: detect_hunger_zero_pixel(frame_bgr))
+    _bench("stamina_toast", "🍱 Thanh báo hết thể lực", lambda: detect_low_stamina_toast_pixel(frame_bgr))
+    _bench("food_empty", "🍱 Ô thức ăn [Z] trống", lambda: detect_food_slot_empty_pixel(frame_bgr))
+
+    return {
+        "ok": True,
+        "width": int(frame_bgr.shape[1]),
+        "height": int(frame_bgr.shape[0]),
+        "total_ms": round(total_ms, 2),
+        "checks": checks,
+    }

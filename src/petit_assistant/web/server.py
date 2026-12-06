@@ -137,6 +137,9 @@ class AssistantWebApp:
             )
         if path == "/api/update/status":
             return self._json_resp(self.updater.get_status())
+        if path == "/api/pixel/diagnostics":
+            switch_flag = (q.get("switch", ["0"])[0] or "0") in ("1", "true", "yes")
+            return self._json_resp(self.orchestrator.run_pixel_diagnostics_now(switch_to_game=switch_flag))
         if path == "/api/snapshots":
             return self._json_resp({"snapshots": self.orchestrator.list_snapshots()})
         if path.startswith("/api/templates/"):

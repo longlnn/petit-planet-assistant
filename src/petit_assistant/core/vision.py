@@ -20,6 +20,23 @@ from .fishing_cv import (
     segment_open_water as _cv_segment_open_water,
 )
 from .models import Frame, MatchResult, Rect
+from .pixel_cv import (
+    DialoguePixelState,
+    PixelHit,
+    build_static_gold_mask as _px_build_static_gold_mask,
+    detect_bite_badge_pixel as _px_detect_bite_badge,
+    detect_cook_button_pixel as _px_detect_cook_button,
+    detect_cook_esc_pixel as _px_detect_cook_esc,
+    detect_cook_reward_pixel as _px_detect_cook_reward,
+    detect_dialogue_state_pixel as _px_detect_dialogue_state,
+    detect_food_slot_empty_pixel as _px_detect_food_slot_empty,
+    detect_hunger_zero_pixel as _px_detect_hunger_zero,
+    detect_interact_pickup_pixel as _px_detect_interact_pickup,
+    detect_low_stamina_toast_pixel as _px_detect_low_stamina_toast,
+    detect_rod_action_pixel as _px_detect_rod_action,
+    run_pixel_diagnostics as _px_run_diagnostics,
+    snapshot_cook_esc_baseline as _px_snapshot_cook_esc_baseline,
+)
 
 try:
     import cv2  # type: ignore
@@ -1440,6 +1457,192 @@ class VisionEngine:
             return None
         return float(np.count_nonzero(col_active)) / float(col_active.size)
 
+    @staticmethod
+    def _pixel_hit_to_match(hit: PixelHit, name: str) -> MatchResult:
+        return MatchResult(
+            found=hit.found,
+            confidence=hit.confidence,
+            rect=hit.rect,
+            template_name=hit.detail or name,
+            source=hit.source,
+        )
+
+    def build_static_gold_mask(self, frame: Frame, roi: Rect | None = None) -> Any:
+        if not self.has_opencv or frame.image is None:
+            return None
+        return _px_build_static_gold_mask(frame.image, roi=roi)
+
+    def detect_bite_pixel(
+        self,
+        frame: Frame,
+        roi: Rect | None = None,
+        static_gold_mask: Any = None,
+    ) -> MatchResult:
+        """Pure-pixel (<0.6ms, ZERO templates) golden fish-bite hook icon detector."""
+        if "pixel_bite" in frame.mock_signals:
+            val = frame.mock_signals["pixel_bite"]
+            if not val:
+                return MatchResult(found=False, confidence=0.0, template_name="pixel_bite", source="mock")
+            conf = float(val.get("confidence", 0.92)) if isinstance(val, dict) else 0.92
+            rect_raw = val.get("rect", [620, 320, 32, 32]) if isinstance(val, dict) else [620, 320, 32, 32]
+            return MatchResult(found=True, confidence=conf, rect=Rect(*rect_raw), template_name="pixel_bite", source="mock")
+        if "fishing_bite.png" in frame.mock_signals.get("templates", {}):
+            return self.match_template_multiscale(
+                frame, "fishing_bite.png", roi=roi, cc_threshold=0.72, sq_threshold=0.58
+            )
+        if not self.has_opencv or frame.image is None:
+            return MatchResult(found=False, confidence=0.0, template_name="pixel_bite", source="unavailable")
+        hit = _px_detect_bite_badge(frame.image, roi=roi, static_gold_mask=static_gold_mask)
+        return self._pixel_hit_to_match(hit, "pixel_bite")
+
+    def detect_rod_action_pixel(self, frame: Frame) -> str:
+        """Pure-pixel bottom-right fishing-rod action state: `'idle'`, `'active'`, or `'unknown'`."""
+        if "rod_action" in frame.mock_signals:
+            return str(frame.mock_signals["rod_action"])
+        if not self.has_opencv or frame.image is None:
+            return "unknown"
+        return _px_detect_rod_action(frame.image)
+
+    def detect_interact_pickup_pixel(self, frame: Frame, roi: Rect | None = None) -> MatchResult:
+        """Pure-pixel (<0.5ms, ZERO templates) `[F] Nhặt / Hái / 拾取` charcoal pill + `[F]` detector."""
+        if "pixel_pickup" in frame.mock_signals:
+            val = frame.mock_signals["pixel_pickup"]
+            if not val:
+                return MatchResult(found=False, confidence=0.0, template_name="pixel_pickup", source="mock")
+            conf = float(val.get("confidence", 0.92)) if isinstance(val, dict) else 0.92
+            rect_raw = val.get("rect", [865, 420, 96, 34]) if isinstance(val, dict) else [865, 420, 96, 34]
+            return MatchResult(found=True, confidence=conf, rect=Rect(*rect_raw), template_name="pixel_pickup", source="mock")
+        mock_tmpls = frame.mock_signals.get("templates", {})
+        for t in ("pickup_label.png", "harvest_label.png", "interact_prompt.png"):
+            if t in mock_tmpls:
+                return self.match_template(frame, t, roi=roi, threshold=0.60)
+        if not self.has_opencv or frame.image is None:
+            return MatchResult(found=False, confidence=0.0, template_name="pixel_pickup", source="unavailable")
+        hit = _px_detect_interact_pickup(frame.image, roi=roi)
+        return self._pixel_hit_to_match(hit, "pixel_pickup")
+
+    def detect_dialogue_state_pixel(self, frame: Frame) -> DialoguePixelState:
+        """Pure-pixel (<0.4ms, ZERO templates) dialogue bubble + choice-pill & 3-dot guard."""
+        if "dialogue_state" in frame.mock_signals:
+            raw = frame.mock_signals["dialogue_state"]
+            if isinstance(raw, str):
+                return DialoguePixelState(active=(raw != "none"), action=raw, cream_ratio=0.8 if raw != "none" else 0.0, detail=raw)
+            if isinstance(raw, dict):
+                return DialoguePixelState(
+                    active=bool(raw.get("active", True)),
+                    action=str(raw.get("action", "advance")),
+                    choice_count=int(raw.get("choice_count", 0)),
+                    cream_ratio=float(raw.get("cream_ratio", 0.8)),
+                    detail=str(raw.get("detail", "mock")),
+                )
+        if "dialogue_next.png" in frame.mock_signals.get("templates", {}):
+            res = self.match_template(frame, "dialogue_next.png", threshold=0.60)
+            if res.found:
+                return DialoguePixelState(active=True, action="advance", cream_ratio=0.85, detail="mock_dialogue")
+        if not self.has_opencv or frame.image is None:
+            return DialoguePixelState(active=False, action="none")
+        return _px_detect_dialogue_state(frame.image)
+
+    def detect_cook_button_pixel(self, frame: Frame, roi: Rect | None = None) -> MatchResult:
+        """Pure-pixel (<0.4ms, ZERO templates) golden-amber `'Nấu Ăn' / 'Cook'` button detector."""
+        if "pixel_cook_btn" in frame.mock_signals:
+            val = frame.mock_signals["pixel_cook_btn"]
+            if not val:
+                return MatchResult(found=False, confidence=0.0, template_name="pixel_cook_btn", source="mock")
+            conf = float(val.get("confidence", 0.94)) if isinstance(val, dict) else 0.94
+            rect_raw = val.get("rect", [960, 610, 168, 41]) if isinstance(val, dict) else [960, 610, 168, 41]
+            return MatchResult(found=True, confidence=conf, rect=Rect(*rect_raw), template_name="pixel_cook_btn", source="mock")
+        if "cook_button.png" in frame.mock_signals.get("templates", {}):
+            return self.match_template(frame, "cook_button.png", roi=roi, threshold=0.65)
+        if not self.has_opencv or frame.image is None:
+            return MatchResult(found=False, confidence=0.0, template_name="pixel_cook_btn", source="unavailable")
+        hit = _px_detect_cook_button(frame.image, roi=roi)
+        return self._pixel_hit_to_match(hit, "pixel_cook_btn")
+
+    def snapshot_cook_esc_baseline(self, frame: Frame) -> Any:
+        if not self.has_opencv or frame.image is None:
+            return None
+        return _px_snapshot_cook_esc_baseline(frame.image)
+
+    def detect_cook_esc_pixel(self, frame: Frame, baseline_gray: Any = None) -> MatchResult:
+        """Pure-pixel (<0.3ms, ZERO templates) top-right `[Esc] Bỏ qua ⏭` cooking skip detector."""
+        if "pixel_cook_esc" in frame.mock_signals:
+            val = bool(frame.mock_signals["pixel_cook_esc"])
+            return MatchResult(
+                found=val,
+                confidence=0.92 if val else 0.0,
+                rect=Rect(1100, 16, 140, 36) if val else None,
+                template_name="pixel_cook_esc",
+                source="mock",
+            )
+        if "cook_esc_prompt.png" in frame.mock_signals.get("templates", {}):
+            return self.match_template(frame, "cook_esc_prompt.png", threshold=0.65)
+        if not self.has_opencv or frame.image is None:
+            return MatchResult(found=False, confidence=0.0, template_name="pixel_cook_esc", source="unavailable")
+        hit = _px_detect_cook_esc(frame.image, baseline_gray=baseline_gray)
+        return self._pixel_hit_to_match(hit, "pixel_cook_esc")
+
+    def detect_cook_reward_pixel(self, frame: Frame) -> MatchResult:
+        """Pure-pixel (<0.4ms, ZERO templates) `'Nhận vật phẩm / Ấn bất kỳ để tiếp tục'` detector."""
+        if "pixel_cook_reward" in frame.mock_signals:
+            val = bool(frame.mock_signals["pixel_cook_reward"])
+            return MatchResult(
+                found=val,
+                confidence=0.92 if val else 0.0,
+                rect=Rect(480, 620, 320, 60) if val else None,
+                template_name="pixel_cook_reward",
+                source="mock",
+            )
+        if "cook_confirm.png" in frame.mock_signals.get("templates", {}):
+            return self.match_template(frame, "cook_confirm.png", threshold=0.65)
+        if not self.has_opencv or frame.image is None:
+            return MatchResult(found=False, confidence=0.0, template_name="pixel_cook_reward", source="unavailable")
+        hit = _px_detect_cook_reward(frame.image)
+        return self._pixel_hit_to_match(hit, "pixel_cook_reward")
+
+    def detect_low_stamina_toast_pixel(self, frame: Frame) -> MatchResult:
+        """Pure-pixel (<0.2ms, ZERO templates) top-center dark low-stamina toast pill detector."""
+        if "low_stamina_toast" in frame.mock_signals:
+            val = bool(frame.mock_signals["low_stamina_toast"])
+            return MatchResult(
+                found=val,
+                confidence=0.92 if val else 0.0,
+                rect=Rect(420, 160, 440, 42) if val else None,
+                template_name="pixel_stamina_toast",
+                source="mock",
+            )
+        if not self.has_opencv or frame.image is None:
+            return MatchResult(found=False, confidence=0.0, template_name="pixel_stamina_toast", source="unavailable")
+        hit = _px_detect_low_stamina_toast(frame.image)
+        return self._pixel_hit_to_match(hit, "pixel_stamina_toast")
+
+    def detect_food_slot_empty_pixel(self, frame: Frame, roi: Rect | None = None) -> MatchResult:
+        """Pure-pixel (<0.1ms, ZERO templates) empty `[Z]` food slot detector (0% bright food color)."""
+        if "food_slot_empty" in frame.mock_signals:
+            val = bool(frame.mock_signals["food_slot_empty"])
+            return MatchResult(
+                found=val,
+                confidence=0.92 if val else 0.0,
+                template_name="pixel_food_empty",
+                source="mock",
+            )
+        if "food_empty.png" in frame.mock_signals.get("templates", {}):
+            return self.match_template(frame, "food_empty.png", roi=roi, threshold=0.76)
+        if not self.has_opencv or frame.image is None:
+            return MatchResult(found=False, confidence=0.0, template_name="pixel_food_empty", source="unavailable")
+        hit = _px_detect_food_slot_empty(frame.image, roi=roi)
+        return self._pixel_hit_to_match(hit, "pixel_food_empty")
+
+    def run_pixel_diagnostics(self, frame: Frame) -> dict[str, Any]:
+        """Benchmark all pure-pixel detectors on the given frame."""
+        if not self.has_opencv or frame.image is None:
+            return {
+                "ok": False,
+                "error": "Chưa có khung hình game OpenCV (đang chạy chế độ Mock hoặc chưa mở game).",
+                "checks": [],
+            }
+        return _px_run_diagnostics(frame.image)
+
     def detect_hunger_zero(
         self,
         frame: Frame,
@@ -1447,59 +1650,36 @@ class VisionEngine:
         template_threshold: float = 0.74,
         check_orange_zero: bool = True,
     ) -> tuple[bool, str]:
-        """Detect Petit Planet's zero-hunger / hungry state near the bottom-right `[Z]` quick-food slot.
+        """Pure-pixel (<0.2ms, ZERO templates) zero-hunger / low-stamina detector.
 
-        Works via:
-          1. `mock_signals["hunger_zero"]` for deterministic tests,
-          2. Optional calibrated `hunger_zero.png` template,
-          3. Built-in zero-template OpenCV detector for the bright orange hollow `"0"` digit.
+        Detects either:
+          1. Bottom-right bright orange hollow `"0"` hunger digit (`detect_hunger_zero_pixel`), OR
+          2. Top-center dark charcoal `"Không đủ thể lực / 没有力气..."` toast pill (`detect_low_stamina_toast_pixel`).
         """
         if "hunger_zero" in frame.mock_signals:
             val = bool(frame.mock_signals["hunger_zero"])
             return (val, "mock_hunger_zero" if val else "")
 
-        tmpl = self.match_template(frame, "hunger_zero.png", roi=roi, threshold=template_threshold)
-        if tmpl.found:
-            return True, f"template hunger_zero ({tmpl.confidence:.2f})"
+        if "hunger_zero.png" in frame.mock_signals.get("templates", {}):
+            tmpl = self.match_template(frame, "hunger_zero.png", roi=roi, threshold=template_threshold)
+            if tmpl.found:
+                return True, f"mock hunger_zero ({tmpl.confidence:.2f})"
 
-        if not check_orange_zero or not self.has_opencv or frame.image is None:
+        if not self.has_opencv or frame.image is None:
+            toast_mock = self.detect_low_stamina_toast_pixel(frame)
+            if toast_mock.found:
+                return True, toast_mock.template_name
             return False, ""
 
-        sub, _, _ = self._crop(frame.image, roi)
-        if sub.size == 0 or sub.shape[0] < 16 or sub.shape[1] < 16:
-            return False, ""
+        if check_orange_zero:
+            zero_hit = _px_detect_hunger_zero(frame.image, roi=roi)
+            if zero_hit.found:
+                return True, zero_hit.detail or "số 0 cam đói"
 
-        hsv = cv2.cvtColor(sub, cv2.COLOR_BGR2HSV)
-        orange = (
-            (hsv[:, :, 0] >= 4)
-            & (hsv[:, :, 0] <= 22)
-            & (hsv[:, :, 1] >= 135)
-            & (hsv[:, :, 2] >= 135)
-        )
-        px_count = int(np.count_nonzero(orange))
-        scale = frame.width / 1280.0
-        min_px = max(28, int(round(45 * scale * scale)))
-        max_px = max(140, int(round(160 * scale * scale)))
-        if not (min_px <= px_count <= max_px):
-            return False, ""
-
-        ys, xs = np.nonzero(orange)
-        x0, x1 = int(xs.min()), int(xs.max())
-        y0, y1 = int(ys.min()), int(ys.max())
-        bw, bh = x1 - x0 + 1, y1 - y0 + 1
-        min_w, max_w = max(5, int(round(7 * scale))), max(17, int(round(17 * scale)))
-        min_h, max_h = max(9, int(round(11 * scale))), max(22, int(round(22 * scale)))
-        if not (min_w <= bw <= max_w and min_h <= bh <= max_h):
-            return False, ""
-
-        # Confirm hollow center characteristic of the digit "0"
-        cx0 = x0 + max(1, bw // 3)
-        cx1 = x1 - max(1, bw // 3) + 1
-        cy0 = y0 + max(2, bh // 3)
-        cy1 = y1 - max(2, bh // 3) + 1
-        if cx1 > cx0 and cy1 > cy0 and float(np.mean(orange[cy0:cy1, cx0:cx1])) > 0.36:
-            return False, ""
-        return True, f"số 0 cam đói ({bw}x{bh}px)"
+        toast_hit = _px_detect_low_stamina_toast(frame.image)
+        if toast_hit.found:
+            return True, toast_hit.detail or "thanh báo hết thể lực"
+        return False, ""
 
     def detect_map_beacon(self, frame: Frame, roi: Rect | None = None, threshold: float = 0.68) -> MatchResult:
         """Detect a 3D map waypoint beacon icon on screen (template `map_beacon.png` OR glowing cyan/gold pin)."""

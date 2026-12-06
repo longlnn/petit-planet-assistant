@@ -17,7 +17,7 @@
         </div>
         <nav class="tabs">
           <button class="tab active" data-tab="automation">🤖 Tự động</button>
-          <button class="tab" data-tab="calibration">🎯 Hiệu chỉnh</button>
+          <button class="tab" data-tab="calibration">⚡ Quét Pixel</button>
           <button class="tab" data-tab="flowers">🌸 Lai tạo Hoa</button>
           <button class="tab" data-tab="daily">🌱 Hằng ngày</button>
         </nav>
@@ -28,7 +28,7 @@
           <input type="checkbox" id="dry-run-toggle" checked />
           <span id="dry-run-label">Dry-Run (An toàn)</span>
         </label>
-        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.11</button>
+        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.12</button>
         <button id="btn-theme-toggle" class="icon-btn" onclick="toggleTheme()" title="Chuyển giao diện Sáng / Tối">☀️</button>
         <button id="btn-shutdown" class="icon-btn icon-btn-danger" title="End Task toàn bộ ứng dụng, HUD và đóng cửa sổ app">⏻ Tắt hẳn</button>
       </div>
@@ -87,9 +87,9 @@
               <div class="card task-card selected-card" data-task="fishing">
                 <div class="card-head">
                   <h3>🎣 Câu cá tự động</h3>
-                  <span class="hint-tag">Quét 0.5ms · 8 tỷ lệ · Nhịp kéo 78% chống đứt dây</span>
+                  <span class="hint-tag">100% Quét Pixel · 0 ảnh mẫu · Nhịp kéo 78%</span>
                 </div>
-                <p class="desc">Ưu tiên bóng cá vàng → ngắm chuột 3D quăng cần → quét móc cắn siêu tốc 8 tỷ lệ → giữ chắc đóng cá <code>1.1s</code> → kéo nhịp <code>160ms giữ / 45ms xả</code> khi dây đỏ để không bao giờ đứt dây → tự nhận diện câu xong.</p>
+                <p class="desc">Quét bóng cá 4 nhánh mọi ánh sáng → ngắm vòng sáng 3D đón đầu cá bơi → quét pixel móc cắn vàng siêu tốc (&lt;0.6ms, không dùng ảnh mẫu) → giữ chắc đóng cá <code>1.1s</code> → kéo nhịp <code>160ms giữ / 45ms xả</code> khi dây đỏ → tự nhận diện câu xong.</p>
 
                 <div class="setting-list">
                   <div class="setting-row">
@@ -145,21 +145,20 @@
               <div class="card task-card" data-task="cooking">
                 <div class="card-head">
                   <h3>🍳 Tự động Nấu ăn hàng loạt</h3>
-                  <span class="hint-tag">Chọn món → Nấu Ăn → Esc → Click tiếp tục → Lặp</span>
+                  <span class="hint-tag">100% Quét Pixel · 0 ảnh mẫu · Tự dừng khi hết NL</span>
                 </div>
-                <p class="desc">Bấm <code>F</code> vào bếp → chọn món theo ảnh đã chụp → bấm nút <strong>Nấu Ăn</strong> → tự quét chữ <strong>Esc</strong> → đóng bảng nhận vật phẩm → lặp lại tới khi nguyên liệu không đủ.</p>
+                <p class="desc">Bấm <code>F</code> vào bếp → tự quét pixel nút <strong>Nấu Ăn</strong> màu vàng cam (&lt;0.4ms) → quét pixel nút <strong>Esc Bỏ qua</strong> góc trên phải → đóng bảng <strong>Nhận vật phẩm</strong> → tự dừng an toàn ngay khi nút Nấu chuyển xám (hết nguyên liệu).</p>
 
                 <div class="setting-list">
                   <div class="setting-row">
                     <div class="setting-label">
                       <span>Chế độ nấu</span>
-                      <span class="setting-sub">Khuyên dùng Chuẩn Petit Planet để bám sát luồng bếp</span>
+                      <span class="setting-sub">Quét pixel trực tiếp nút Nấu Ăn vàng cam (chọn sẵn 1 món trong bếp là chạy ngay)</span>
                     </div>
                     <div class="setting-ctrl">
                       <select id="cook-mode">
-                        <option value="petit_loop">🍳 Chuẩn Petit Planet (F → Món → Esc → Click)</option>
-                        <option value="smart_auto">🤖 Tự động thông minh (cook_button / OCR)</option>
-                        <option value="template_auto">🎯 Chỉ tìm cook_button.png</option>
+                        <option value="petit_loop">⚡ Quét Pixel chuẩn (F → Nấu Ăn → Esc → Click)</option>
+                        <option value="smart_auto">🤖 Tự động quét nút Nấu Ăn (kèm khóa chuột dự phòng)</option>
                         <option value="cursor_click">🖱️ Bấm tại vị trí con trỏ chuột</option>
                       </select>
                     </div>
@@ -213,16 +212,6 @@
                   </div>
                 </div>
 
-                <!-- VISUAL DISH PICKER GALLERY -->
-                <div class="dish-picker-box">
-                  <div class="dish-picker-head">
-                    <span>🍱 Chọn món cần nấu theo ảnh đã chụp</span>
-                    <button class="btn btn-secondary btn-sm" onclick="openNewDishCalibrator()">+ 📷 Cắt ảnh món mới</button>
-                  </div>
-                  <input type="hidden" id="cook-target-dish" value="" />
-                  <div id="cook-dish-gallery" class="dish-gallery"></div>
-                </div>
-
                 <details class="adv-box">
                   <summary>⚙️ Nhịp thời gian bếp nâng cao (chờ F / chờ Esc→Click)</summary>
                   <div class="form-grid mt-10">
@@ -252,9 +241,9 @@
               <div class="card task-card" data-task="explore_assist">
                 <div class="card-head">
                   <h3>🧭 Thám hiểm &amp; Tự nhặt mọi vật phẩm</h3>
-                  <span class="hint-tag">Quét 40 FPS · Nhấn F tức thì · Mouse4</span>
+                  <span class="hint-tag">100% Quét Pixel 40 FPS · 0 ảnh mẫu · Mouse4</span>
                 </div>
-                <p class="desc">Tự động nhấn <code>F</code> tức thì khi thấy biểu tượng hoặc chữ <strong>"Nhặt" / "Hái"</strong> trên màn hình (bất biến màu nền cỏ/cát/nước), tự qua thoại NPC và hỗ trợ chạy lộ trình <code>F8</code>.</p>
+                <p class="desc">Quét pixel siêu tốc (&lt;0.5ms) nhận diện thanh tương tác <code>[F]</code> nền than + chữ trắng để bấm <code>F</code> tức thì, tự qua hộp thoại nền kem (tự dừng khi gặp nút chọn NPC hoặc dấu <code>○ ○ ○</code>), không cần cắt bất kỳ ảnh mẫu nào.</p>
 
                 <div class="setting-list">
                   <div class="setting-row">
@@ -351,38 +340,32 @@
           </section>
 
           <!-- =========================================================
-               TAB 2: CALIBRATION
+               TAB 2: PURE-PIXEL DIAGNOSTICS & GAME SETTINGS
                ========================================================= -->
           <section id="tab-calibration" class="tab-panel">
             <div class="grid-2">
               <div class="card">
                 <div class="card-head">
-                  <h3>🖼️ Chụp &amp; cắt Template từ cửa sổ game</h3>
+                  <h3>⚡ Xem màn hình game &amp; Quét Pixel trực tiếp</h3>
+                  <span class="hint-tag">0 ảnh mẫu · &lt;1ms/khung</span>
                 </div>
                 <p class="desc">
-                  Trong game nhấn <code id="inline-cap-hotkey">F10</code> để chụp tức thì (lưu 8 ảnh gần nhất), sau đó kéo chuột khoanh biểu tượng và bấm Lưu.
+                  Toàn bộ tính năng (Câu cá, Nấu ăn, Tự nhặt <code>[F]</code>, Qua thoại, Tự ăn <code>[Z]</code>) đều dùng <strong>quét pixel màu &amp; hình học trực tiếp</strong> — không cần cắt hay cài ảnh mẫu, tự thích ứng mọi độ phân giải.
                 </p>
-                <div class="form-row">
-                  <select id="calib-template-select" style="flex:1;"></select>
-                  <button class="btn btn-primary btn-sm" onclick="saveCroppedTemplate()">💾 Lưu mẫu</button>
-                </div>
-                <div class="form-row">
-                  <input type="text" id="calib-custom-dish-name" style="flex:1;" placeholder="Tên món ăn mới (vd: sup_nam, ca_nuong) rồi khoanh ảnh..." />
-                  <button class="btn btn-secondary btn-sm" onclick="saveCroppedDishTemplate()">🍳 Lưu món</button>
-                </div>
                 <div class="form-row">
                   <select id="snapshot-select" style="flex:1;" onchange="loadSelectedSnapshot()"></select>
                   <button class="btn btn-secondary btn-sm" onclick="refreshPreview(0)">📸 Chụp ngay</button>
                   <button class="btn btn-secondary btn-sm" onclick="refreshPreview(3)">⏱ Chụp 3s</button>
+                  <button class="btn btn-primary btn-sm" onclick="runPixelDiagnostics(true)">⚡ Quét Pixel thử</button>
                 </div>
                 <div class="canvas-wrap">
                   <canvas id="calib-canvas" width="640" height="360"></canvas>
                 </div>
-                <div id="calib-coords" class="muted small">Kéo chuột trên ảnh chụp để khoanh vùng biểu tượng (khung nét đứt vàng là vùng quét hiện tại).</div>
+                <div id="pixel-diag-summary" class="muted small">Bấm <strong>⚡ Quét Pixel thử</strong> khi đang mở game để xem tốc độ (ms) và tín hiệu từng bộ quét pixel.</div>
 
-                <details class="adv-box mt-12">
-                  <summary>🪟 Chọn cửa sổ game &amp; đổi phím chụp ảnh</summary>
-                  <div class="form-row mt-10">
+                <div class="mt-12">
+                  <div class="section-label" style="margin-bottom:6px;">🪟 Chọn cửa sổ game &amp; phím chụp ảnh (<code id="inline-cap-hotkey">F10</code>)</div>
+                  <div class="form-row">
                     <select id="window-select" style="flex:1;"></select>
                     <button class="btn btn-secondary btn-sm" onclick="refreshWindowsList()">🔄 Quét</button>
                     <button class="btn btn-secondary btn-sm" onclick="selectGameWindow()">📌 Ghim</button>
@@ -398,16 +381,18 @@
                     </select>
                     <button class="btn btn-secondary btn-sm" onclick="saveCaptureHotkey()">💾 Gán phím chụp</button>
                   </div>
-                </details>
+                </div>
               </div>
 
               <div class="stack-col">
                 <div class="card">
                   <div class="card-head">
-                    <h3>✅ Danh sách Template</h3>
-                    <button class="btn btn-secondary btn-sm" onclick="restoreBuiltinTemplates()">📦 Khôi phục ảnh có sẵn</button>
+                    <h3>⚡ Bộ quét Pixel thuần (10 cảm biến)</h3>
+                    <button class="btn btn-secondary btn-sm" onclick="runPixelDiagnostics(false)">🔄 Quét lại</button>
                   </div>
-                  <div id="template-checklist" class="list-stack scroll-list"></div>
+                  <div id="pixel-diag-list" class="list-stack scroll-list">
+                    <div class="muted">Chưa chạy kiểm tra. Bấm <strong>⚡ Quét Pixel thử</strong> để đo tốc độ thực tế trên màn hình game Petit Planet.</div>
+                  </div>
                 </div>
 
                 <div class="card">
@@ -560,8 +545,8 @@
               <span class="quick-tile-sub">Công thức · Sơ đồ</span>
             </button>
             <button class="quick-tile" onclick="switchMainTab('calibration')">
-              <span>🎯 Hiệu chỉnh &amp; Mẫu</span>
-              <span class="quick-tile-sub">F10 · Cắt ảnh</span>
+              <span>⚡ Quét Pixel &amp; Cài đặt</span>
+              <span class="quick-tile-sub">0 ảnh mẫu · &lt;1ms</span>
             </button>
             <button class="quick-tile" onclick="switchMainTab('daily')">
               <span>🌱 Việc hằng ngày</span>
@@ -587,7 +572,7 @@
           <div class="resident-quick-card" style="flex-direction:column;align-items:stretch;gap:6px;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
               <span style="font-size:12px;font-weight:700;">🚀 Cập nhật GitHub</span>
-              <span id="upd-ver-badge" class="badge">v1.0.11</span>
+              <span id="upd-ver-badge" class="badge">v1.0.12</span>
             </div>
             <div id="upd-status-msg" class="resident-quick-sub">Tự kiểm tra Release mới nhất trên GitHub</div>
             <div id="upd-progress-wrap" class="progress-bar hidden"><div id="upd-progress-fill" class="progress-fill"></div></div>

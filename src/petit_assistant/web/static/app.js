@@ -767,25 +767,29 @@ async function loadConfig() {
   state.installedTemplates = data.installed_templates || [];
 
   const sel = document.getElementById("calib-template-select");
-  sel.innerHTML = state.recommendedTemplates
-    .map((t) => `<option value="${escapeHtml(t.file)}">${escapeHtml(t.file)} — ${escapeHtml(t.desc)}</option>`)
-    .join("");
+  if (sel) {
+    sel.innerHTML = state.recommendedTemplates
+      .map((t) => `<option value="${escapeHtml(t.file)}">${escapeHtml(t.file)} — ${escapeHtml(t.desc)}</option>`)
+      .join("");
+  }
 
   const checklist = document.getElementById("template-checklist");
-  checklist.innerHTML = state.recommendedTemplates
-    .map((t) => {
-      const ok = state.installedTemplates.includes(t.file);
-      return `
-        <div class="item-row">
-          <div>
-            <div class="item-title"><code>${escapeHtml(t.file)}</code></div>
-            <div class="item-sub">${escapeHtml(t.desc)} (ROI: <code>${escapeHtml(t.roi)}</code>)</div>
+  if (checklist) {
+    checklist.innerHTML = state.recommendedTemplates
+      .map((t) => {
+        const ok = state.installedTemplates.includes(t.file);
+        return `
+          <div class="item-row">
+            <div>
+              <div class="item-title"><code>${escapeHtml(t.file)}</code></div>
+              <div class="item-sub">${escapeHtml(t.desc)} (ROI: <code>${escapeHtml(t.roi)}</code>)</div>
+            </div>
+            <span class="badge ${ok ? "badge-ready" : "badge-miss"}">${ok ? "Đã có" : "Chưa cắt"}</span>
           </div>
-          <span class="badge ${ok ? "badge-ready" : "badge-miss"}">${ok ? "Đã có" : "Chưa cắt"}</span>
-        </div>
-      `;
-    })
-    .join("");
+        `;
+      })
+      .join("");
+  }
 
   const kb = state.config.keybinds || {};
   const sf = state.config.safety || {};
@@ -894,9 +898,10 @@ async function saveQuickConfig(e) {
 }
 
 const canvas = document.getElementById("calib-canvas");
-const ctx = canvas.getContext("2d");
+const ctx = canvas ? canvas.getContext("2d") : null;
 
 function drawCalibCanvas() {
+  if (!canvas || !ctx) return;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (state.calibImage) {
     ctx.drawImage(state.calibImage, 0, 0, canvas.width, canvas.height);
@@ -905,9 +910,8 @@ function drawCalibCanvas() {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = "#9aa7cc";
     ctx.font = "14px sans-serif";
-    ctx.fillText("Bấm 'Chụp màn hình game' trên Windows PC để hiển thị khung hình Petit Planet.", 24, 180);
+    ctx.fillText("Bấm '📸 Chụp ngay' hoặc '⚡ Quét Pixel thử' khi mở game Petit Planet.", 24, 180);
   }
-  // Draw current search ROI for the selected template (dashed amber box)
   const selEl = document.getElementById("calib-template-select");
   if (selEl && state.config?.rois) {
     const rec = state.recommendedTemplates.find((t) => t.file === selEl.value);
@@ -940,29 +944,65 @@ function getCanvasNormPos(evt) {
   ];
 }
 
-canvas.addEventListener("mousedown", (e) => {
-  state.dragging = true;
-  state.dragStart = getCanvasNormPos(e);
-  state.cropRect = [state.dragStart[0], state.dragStart[1], 0.01, 0.01];
-  drawCalibCanvas();
-});
+if (canvas && document.getElementById("calib-template-select")) {
+  canvas.addEventListener("mousedown", (e) => {
+    state.dragging = true;
+    state.dragStart = getCanvasNormPos(e);
+    state.cropRect = [state.dragStart[0], state.dragStart[1], 0.01, 0.01];
+    drawCalibCanvas();
+  });
+  canvas.addEventListener("mousemove", (e) => {
+    if (!state.dragging || !state.dragStart) return;
+    const [cx, cy] = getCanvasNormPos(e);
+    const [sx, sy] = state.dragStart;
+    const x = Math.min(sx, cx);
+    const y = Math.min(sy, cy);
+    const w = Math.abs(cx - sx);
+    const h = Math.abs(cy - sy);
+    state.cropRect = [x, y, w, h];
+    const coordsEl = document.getElementById("calib-coords");
+    if (coordsEl) coordsEl.textContent = `ROI chuẩn hóa: [${x.toFixed(3)}, ${y.toFixed(3)}, ${w.toFixed(3)}, ${h.toFixed(3)}]`;
+    drawCalibCanvas();
+  });
+  window.addEventListener("mouseup", () => { state.dragging = false; });
+  document.getElementById("calib-template-select").addEventListener("change", drawCalibCanvas);
+}
 
-canvas.addEventListener("mousemove", (e) => {
-  if (!state.dragging || !state.dragStart) return;
-  const [cx, cy] = getCanvasNormPos(e);
-  const [sx, sy] = state.dragStart;
-  const x = Math.min(sx, cx);
-  const y = Math.min(sy, cy);
-  const w = Math.abs(cx - sx);
-  const h = Math.abs(cy - sy);
-  state.cropRect = [x, y, w, h];
-  document.getElementById("calib-coords").textContent =
-    `ROI chuẩn hóa: [${x.toFixed(3)}, ${y.toFixed(3)}, ${w.toFixed(3)}, ${h.toFixed(3)}]`;
-  drawCalibCanvas();
-});
-
-window.addEventListener("mouseup", () => { state.dragging = false; });
-document.getElementById("calib-template-select").addEventListener("change", drawCalibCanvas);
+async function runPixelDiagnostics(switchToGame = true) {
+  const listEl = document.getElementById("pixel-diag-list");
+  const sumEl = document.getElementById("pixel-diag-summary");
+  if (sumEl) sumEl.textContent = "Đang quét 10 cảm biến pixel trực tiếp trên khung hình game...";
+  try {
+    const data = await api(`/api/pixel/diagnostics?switch=${switchToGame ? 1 : 0}`);
+    if (!data.ok) {
+      if (sumEl) sumEl.textContent = data.error || "Chưa quét được pixel.";
+      if (listEl) listEl.innerHTML = `<div class="muted">${escapeHtml(data.error || "Chưa có khung hình game.")}</div>`;
+      showToast(data.error || "Chưa có khung hình game.");
+      return;
+    }
+    const hits = (data.checks || []).filter((c) => c.found).length;
+    if (sumEl) {
+      sumEl.textContent = `⚡ Quét xong 10 bộ cảm biến pixel (${data.width}×${data.height}) trong ${data.total_ms}ms · Phát hiện ${hits} tín hiệu!`;
+    }
+    if (listEl) {
+      listEl.innerHTML = (data.checks || [])
+        .map((c) => `
+          <div class="item-row">
+            <div>
+              <div class="item-title">${escapeHtml(c.label)}</div>
+              <div class="item-sub">${escapeHtml(c.detail)} · <strong>${c.ms}ms</strong></div>
+            </div>
+            <span class="badge ${c.found ? "badge-ready" : ""}">${c.found ? `THẤY (${Math.round((c.confidence || 0) * 100)}%)` : `${c.ms}ms`}</span>
+          </div>
+        `)
+        .join("");
+    }
+    showToast(`⚡ Quét 10 cảm biến pixel xong trong ${data.total_ms}ms!`);
+  } catch (err) {
+    if (sumEl) sumEl.textContent = "Lỗi quét pixel: " + err.message;
+    showToast("Lỗi quét pixel: " + err.message);
+  }
+}
 
 async function refreshWindowsList() {
   try {

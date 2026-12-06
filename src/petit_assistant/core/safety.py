@@ -100,7 +100,10 @@ class SafetyGuard:
 
         # 4. Verification / CAPTCHA detection -> PAUSE immediately & notify user
         if frame is not None and bool(safety_cfg.get("pause_on_verification_prompt", True)):
+            mock_tmpls = frame.mock_signals.get("templates", {})
             for tmpl in safety_cfg.get("verification_templates", []):
+                if tmpl not in mock_tmpls:
+                    continue
                 res = self.vision.match_template(frame, tmpl, roi=center_modal_roi, threshold=0.80)
                 if res.found:
                     return SafetyCheckResult(

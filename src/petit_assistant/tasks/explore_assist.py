@@ -1,17 +1,15 @@
-"""Resident Exploration & Auto-Gather Assistant (`explore_assist`).
+"""Resident Exploration & Auto-Gather Assistant (`explore_assist`) — 100% Pure-Pixel Engine.
 
-Merges exploration & around-home gathering into one streamlined mode (toggleable anytime via
-Side Mouse Button `Mouse4` or `F9`):
-  - **Pick Up EVERYTHING on "Nhặt" icon / text** (`pickup_all=True` default):
-      1. Resolution-agnostic multi-scale match for `interact_prompt.png` and optional `pickup_label.png`
-         (works across 720p windowed / 768p / 1080p!).
-      2. Automatic RapidOCR text detection inside the prompt zone (`Nhặt` / `Nhat` / `Hái` / `Thu hoạch` /
-         `Pick` / `Gather` / `Collect` / `Harvest` / `拾取` / `采集` / `捡起`) with Vietnamese
-         diacritic-tolerant normalization so even unaccented OCR reads (`Nhat`, `Nhật`, `Nhăt`) still pick up!
-  - Optional Blacklist / Whitelist filtering when `pickup_all=False`.
-  - Optional recorded route replay (`mode="explore_route"`, using the saved `home_gather` F8 route)
-    so around-home / island route gathering stays available without cluttering the sidebar.
-  - Auto-Dialogue advance (`dialogue_next.png`) & optional Stamina auto-eat.
+Runs at 40 FPS (<0.5ms per scan) with ZERO template images and ZERO slow CPU OCR by default:
+  - **Instant Auto-Pickup (`[F] Nhặt / Hái / 拾取`)**:
+      Pure-pixel detection of Petit Planet's uniform dark charcoal interact pill + crisp white/cream
+      text + paired bright `[F]` keycap badge (`detect_interact_pickup_pixel`), firing zero-delay
+      `fast_tap('f', hold_ms=48)`!
+  - **Pure-Pixel Auto-Dialogue (`detect_dialogue_state_pixel`)**:
+      Detects Petit Planet's warm cream dialogue bubble, automatically PAUSING on right-side NPC
+      choice pills (golden/charcoal) and the 3-dot waiting indicator (`○ ○ ○`).
+  - **Optional Blacklist / Whitelist filtering** (only runs tiny ROI OCR if `pickup_all=False`).
+  - **Optional recorded route replay (`mode="explore_route"`, saved `home_gather` F8 route)**.
 """
 
 from __future__ import annotations
@@ -127,83 +125,31 @@ class ExploreAssistTask(BaseTask):
         self._hot_roi = Rect(x=x1, y=y1, width=max(40, x2 - x1), height=max(40, y2 - y1))
 
     def _detect_pickup_prompt(self, frame: Frame, ts: float, thresh: float) -> tuple[bool, str, str]:
-        """Ultra-fast (<5ms) pickup prompt detector using hot-zone + locked-scale glyph matching.
+        """Ultra-fast (<0.5ms, ZERO templates) pure-pixel `[F]` charcoal interact pill detector.
 
         Returns `(found, source_label, ocr_text_if_read)`.
         """
-        roi = self.roi("interact_prompt", frame)
-        installed = set(self.vision.list_templates())
-        active_tmpls = [
-            t
-            for t in ("pickup_label.png", "harvest_label.png", "interact_prompt.png")
-            if (t in frame.mock_signals.get("templates", {})) or (t in installed)
-        ]
-        best_conf = 0.0
-        best_name = ""
+        # 1. Pure-pixel `[F] Nhặt / Hái / 拾取` detector (<0.5ms, zero templates, zero OCR!)
+        if hasattr(self.vision, "detect_interact_pickup_pixel"):
+            pix = self.vision.detect_interact_pickup_pixel(frame)
+            if pix.found:
+                self._update_hot_roi(frame, pix.rect)
+                self.metrics.extra["last_scan_conf"] = round(pix.confidence, 3)
+                return True, f"pixel [F] ({pix.confidence:.2f})", ""
 
-        # 0. Instant hot-zone check (~1.5ms!) right where "Nhặt" last appeared on screen
-        if self._hot_roi is not None and active_tmpls:
-            for tmpl_name in active_tmpls:
-                res = self._match_pickup_tmpl(frame, tmpl_name, roi=self._hot_roi, thresh=thresh, fast_mode=True)
-                if res.confidence > best_conf:
-                    best_conf = res.confidence
-                    best_name = tmpl_name
-                if res.found:
-                    self._update_hot_roi(frame, res.rect)
-                    return True, f"{tmpl_name} ({res.confidence:.2f})", ""
+        # 2. Mock OCR support (for deterministic unit tests only; never stalls 40Hz loop on live frames!)
+        if bool(self.cfg.get("pickup_ocr_enabled", True)) and ("ocr_text" in frame.mock_signals):
+            roi = self.roi("interact_prompt", frame)
+            raw_txt = self.vision.read_text(frame, roi=roi).strip()
+            if raw_txt:
+                norm_txt = _normalize_vi(raw_txt)
+                raw_kws = self.cfg.get("pickup_keywords") or DEFAULT_PICKUP_KEYWORDS
+                for kw in raw_kws:
+                    nkw = _normalize_vi(str(kw))
+                    if _keyword_in_text(nkw, norm_txt):
+                        return True, f"chữ '{kw}'", raw_txt
 
-        # 1. Fast locked-scale check on interact_prompt ROI (~3-5ms); periodic full multi-scale sweep every 1.6s
-        do_full_sweep = (ts - self.last_full_scale_ts) >= 1.60
-        if do_full_sweep:
-            self.last_full_scale_ts = ts
-        for tmpl_name in active_tmpls:
-            res = self._match_pickup_tmpl(
-                frame, tmpl_name, roi=roi, thresh=thresh, fast_mode=(not do_full_sweep)
-            )
-            if res.confidence > best_conf:
-                best_conf = res.confidence
-                best_name = tmpl_name
-            if res.found:
-                self._update_hot_roi(frame, res.rect)
-                return True, f"{tmpl_name} ({res.confidence:.2f})", ""
-
-        # 1b. Wide-screen fallback every 1.8s (only if older user_config.json has a narrow interact_prompt ROI)
-        if active_tmpls and (ts - self.last_wide_scan_ts) >= 1.80 and frame.width >= 320 and frame.height >= 240:
-            self.last_wide_scan_ts = ts
-            wide_roi = Rect(
-                x=int(frame.width * 0.14),
-                y=int(frame.height * 0.16),
-                width=int(frame.width * 0.78),
-                height=int(frame.height * 0.74),
-            )
-            for tmpl_name in ("pickup_label.png", "harvest_label.png"):
-                if tmpl_name in installed:
-                    res = self._match_pickup_tmpl(frame, tmpl_name, roi=wide_roi, thresh=thresh, fast_mode=False)
-                    if res.confidence > best_conf:
-                        best_conf = res.confidence
-                        best_name = tmpl_name
-                    if res.found:
-                        self._update_hot_roi(frame, res.rect)
-                        return True, f"{tmpl_name} ({res.confidence:.2f})", ""
-
-        # 2. OCR fallback (heavily throttled to 2.2s when pickup_label.png exists so CPU OCR never lags 40Hz scanning!)
-        if bool(self.cfg.get("pickup_ocr_enabled", True)):
-            has_mock_ocr = "ocr_text" in frame.mock_signals
-            ocr_gap = 2.20 if "pickup_label.png" in installed else 0.45
-            if has_mock_ocr or (self.vision.has_ocr and (ts - self.last_ocr_scan_ts) >= ocr_gap):
-                self.last_ocr_scan_ts = ts
-                raw_txt = self.vision.read_text(frame, roi=roi).strip()
-                if raw_txt:
-                    norm_txt = _normalize_vi(raw_txt)
-                    raw_kws = self.cfg.get("pickup_keywords") or DEFAULT_PICKUP_KEYWORDS
-                    for kw in raw_kws:
-                        nkw = _normalize_vi(str(kw))
-                        if _keyword_in_text(nkw, norm_txt):
-                            return True, f"chữ '{kw}'", raw_txt
-
-        if best_name:
-            self.metrics.extra["last_scan_conf"] = round(best_conf, 3)
-            self.metrics.last_detection = f"Đang quét {best_name}: {best_conf:.2f} / ngưỡng {thresh:.2f}"
+        self.metrics.last_detection = "Đang quét pixel [F] Nhặt (40 FPS · không dùng ảnh mẫu)"
         return False, "", ""
 
     def _is_pickup_allowed(self, frame: Frame, cached_ocr_text: str = "") -> tuple[bool, str]:
@@ -293,21 +239,27 @@ class ExploreAssistTask(BaseTask):
                         self.prev_frame = frame
                         return self.state
 
-        # 3. Auto-Dialogue Advance
-        if bool(cfg.get("auto_dialogue", True)) and (ts - self.last_dialogue_ts) >= 0.85:
-            matcher = getattr(self.vision, "match_template_scaled", self.vision.match_template)
-            dlg = matcher(frame, "dialogue_next.png", roi=self.roi("dialogue_area", frame), threshold=thresh)
-            if dlg.found:
-                dkey = self.keybinds.get("dialogue_next", "space")
-                self.input_ctrl.press(dkey, hold_ms=65)
-                self.last_dialogue_ts = ts
-                self.metrics.actions_performed += 1
-                self.metrics.extra["dialogues_advanced"] = self.metrics.extra.get("dialogues_advanced", 0) + 1
-                self.metrics.last_action = f"💬 Tự qua thoại ({dkey.upper()})"
-                self.state = "advancing_dialogue"
-                self.metrics.state = self.state
-                self.prev_frame = frame
-                return self.state
+        # 3. Pure-Pixel Auto-Dialogue Advance (pauses automatically on choice pills & 3-dot waiting wave!)
+        if bool(cfg.get("auto_dialogue", True)) and (ts - self.last_dialogue_ts) >= 0.45:
+            if hasattr(self.vision, "detect_dialogue_state_pixel"):
+                dstate = self.vision.detect_dialogue_state_pixel(frame)
+                if dstate.action == "advance":
+                    dkey = self.keybinds.get("dialogue_next", "space")
+                    if hasattr(self.input_ctrl, "fast_tap"):
+                        self.input_ctrl.fast_tap(dkey, hold_ms=55, count=1)
+                    else:
+                        self.input_ctrl.press(dkey, hold_ms=55)
+                    self.last_dialogue_ts = ts
+                    self.metrics.actions_performed += 1
+                    self.metrics.extra["dialogues_advanced"] = self.metrics.extra.get("dialogues_advanced", 0) + 1
+                    self.metrics.last_detection = f"Hộp thoại ({dstate.detail})"
+                    self.metrics.last_action = f"💬 Tự qua thoại ({dkey.upper()})"
+                    self.state = "advancing_dialogue"
+                    self.metrics.state = self.state
+                    self.prev_frame = frame
+                    return self.state
+                elif dstate.action in ("choice", "waiting_dots"):
+                    self.metrics.last_detection = f"💬 Hộp thoại: {dstate.detail}"
 
         # 4. Optional recorded route replay (merged from around-home gather when user picks `explore_route`)
         if str(cfg.get("mode", "resident")) == "explore_route" and self._route_steps:

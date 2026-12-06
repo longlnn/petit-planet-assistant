@@ -1,0 +1,252 @@
+"""Unit tests for the 100% Pure-Pixel (ZERO templates) CV engine & task pipelines."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from petit_assistant.companion.db import CompanionDB
+from petit_assistant.config import ConfigManager
+from petit_assistant.core import pixel_cv
+from petit_assistant.core.capture import MockScreenCapture
+from petit_assistant.core.input_ctrl import MockInputController
+from petit_assistant.core.models import Frame
+from petit_assistant.core.vision import VisionEngine
+from petit_assistant.core.window_win import MockWindowManager
+from petit_assistant.tasks.cooking import CookingTask
+from petit_assistant.tasks.explore_assist import ExploreAssistTask
+from petit_assistant.tasks.fishing import FishingTask
+from petit_assistant.tasks.runner import TaskOrchestrator
+from petit_assistant.web.server import AssistantWebApp
+
+
+class TestPurePixelPipelines(unittest.TestCase):
+    def _make_env(self) -> tuple[ConfigManager, VisionEngine, MockInputController, list[str]]:
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        cfg = ConfigManager(user_path=Path(td.name) / "user_config.json")
+        # Intentionally point templates_dir to an EMPTY directory to prove ZERO templates are needed!
+        empty_templates = Path(td.name) / "empty_templates"
+        empty_templates.mkdir(parents=True, exist_ok=True)
+        vision = VisionEngine(templates_dir=empty_templates)
+        inp = MockInputController(dry_run=False, min_interval_ms=0, jitter_ms=0)
+        logs: list[str] = []
+        return cfg, vision, inp, logs
+
+    def test_fishing_pure_pixel_bite_and_rod_hud_return_zero_templates(self) -> None:
+        cfg, vision, inp, logs = self._make_env()
+        self.assertEqual(vision.list_templates(), [])
+
+        task = FishingTask(cfg, vision, inp, lambda lv, t, m: logs.append(m))
+        task.reset()
+        t = 100.0
+        # 1. Scanning detects shadow -> casts immediately -> waiting_bite!
+        self.assertEqual(
+            task.step(Frame(width=1280, height=720, mock_signals={"fish_shadow": {"rect": [620, 320, 40, 20]}}), now=t),
+            "waiting_bite",
+        )
+        # 2. Pure-pixel golden bite triggers hookset immediately (no fishing_bite.png!)
+        t += 0.6
+        self.assertEqual(
+            task.step(Frame(width=1280, height=720, mock_signals={"pixel_bite": True, "rod_action": "active"}), now=t),
+            "reeling",
+        )
+        # 3. Rod active during reeling, then shifts back to idle (2 consecutive frames) -> catch complete!
+        t += 0.5
+        self.assertEqual(task.step(Frame(width=1280, height=720, mock_signals={"rod_action": "active"}), now=t), "reeling")
+        t += 0.8
+        self.assertEqual(task.step(Frame(width=1280, height=720, mock_signals={"rod_action": "idle"}), now=t), "reeling")
+        t += 0.2
+        self.assertEqual(task.step(Frame(width=1280, height=720, mock_signals={"rod_action": "idle"}), now=t), "cooldown")
+        self.assertEqual(task.metrics.extra["catches"], 1)
+
+    def test_explore_assist_pure_pixel_pickup_and_dialogue_guards_zero_templates(self) -> None:
+        cfg, vision, inp, logs = self._make_env()
+        self.assertEqual(vision.list_templates(), [])
+
+        task = ExploreAssistTask(cfg, vision, inp, lambda lv, t, m: logs.append(m))
+        task.reset()
+        t = 200.0
+        # 1. Pure-pixel `[F]` charcoal pill -> instant fast_tap('f')
+        st = task.step(Frame(width=1280, height=720, mock_signals={"pixel_pickup": True}), now=t)
+        self.assertEqual(st, "picked")
+        self.assertEqual(task.metrics.extra["picked_up"], 1)
+        self.assertEqual(inp.history[-1]["target"], "f")
+
+        # 2. Dialogue with NPC Choice pills -> MUST PAUSE (do not send Space!)
+        t += 0.6
+        before_actions = len(inp.history)
+        st = task.step(Frame(width=1280, height=720, mock_signals={"dialogue_state": "choice"}), now=t)
+        self.assertEqual(st, "resident_active")
+        self.assertEqual(len(inp.history), before_actions)
+
+        # 3. Dialogue with 3-dot wait wave -> MUST PAUSE
+        t += 0.6
+        st = task.step(Frame(width=1280, height=720, mock_signals={"dialogue_state": "waiting_dots"}), now=t)
+        self.assertEqual(st, "resident_active")
+        self.assertEqual(len(inp.history), before_actions)
+
+        # 4. Normal cream dialogue bubble -> advances with Space!
+        t += 0.6
+        st = task.step(Frame(width=1280, height=720, mock_signals={"dialogue_state": "advance"}), now=t)
+        self.assertEqual(st, "advancing_dialogue")
+        self.assertEqual(inp.history[-1]["target"], "space")
+
+    def test_cooking_pure_pixel_full_loop_zero_templates(self) -> None:
+        cfg, vision, inp, logs = self._make_env()
+        cfg.save_user_overrides({"tasks": {"cooking": {"mode": "petit_loop", "target_count": 1, "open_kitchen_with_f": True}}})
+        self.assertEqual(vision.list_templates(), [])
+
+        task = CookingTask(cfg, vision, inp, lambda lv, t, m: logs.append(m))
+        task.reset()
+        t = 300.0
+        # Kitchen already open (golden Nấu Ăn pixel button visible) -> skips F straight to clicking_cook!
+        st = task.step(Frame(width=1280, height=720, mock_signals={"pixel_cook_btn": {"rect": [960, 610, 168, 41]}}), now=t)
+        self.assertEqual(st, "clicking_cook")
+        t += 0.1
+        st = task.step(Frame(width=1280, height=720, mock_signals={"pixel_cook_btn": {"rect": [960, 610, 168, 41]}}), now=t)
+        self.assertEqual(st, "waiting_anim")
+        # Pure-pixel Esc skip detected -> pressing_esc
+        t += 1.0
+        st = task.step(Frame(width=1280, height=720, mock_signals={"pixel_cook_esc": True}), now=t)
+        self.assertEqual(st, "pressing_esc")
+        t += 0.1
+        st = task.step(Frame(width=1280, height=720), now=t)
+        self.assertEqual(st, "pressing_esc")
+        self.assertEqual(inp.history[-1]["target"], "escape")
+        # Pure-pixel reward screen -> confirming -> cooldown -> completed
+        t += 0.5
+        st = task.step(Frame(width=1280, height=720, mock_signals={"pixel_cook_reward": True}), now=t)
+        self.assertEqual(st, "confirming")
+        t += 0.1
+        st = task.step(Frame(width=1280, height=720, mock_signals={"pixel_cook_reward": True}), now=t)
+        self.assertEqual(st, "cooldown")
+        t += 1.2
+        st = task.step(Frame(width=1280, height=720), now=t)
+        self.assertEqual(st, "completed")
+        self.assertEqual(task.metrics.extra["dishes_cooked"], 1)
+
+    def test_auto_eat_pure_pixel_stamina_toast_and_empty_slot_zero_templates(self) -> None:
+        cfg, vision, inp, _ = self._make_env()
+        cfg.save_user_overrides({"auto_eat": {"enabled": True, "food_key": "z", "stop_when_out_of_food": True}})
+        orch = TaskOrchestrator(
+            cfg,
+            window_manager=MockWindowManager(),
+            capture=MockScreenCapture(),
+            input_ctrl=inp,
+            vision=vision,
+            use_mock=True,
+        )
+        # 1. Top-center low-stamina toast + food configured -> eats Z!
+        res = orch._check_and_auto_eat(Frame(width=1280, height=720, mock_signals={"low_stamina_toast": True}), "fishing")
+        self.assertEqual(res, "ate")
+        self.assertEqual(inp.history[-1]["target"], "z")
+
+        # 2. Hunger zero + monochrome empty food slot -> stops safely!
+        orch._last_auto_eat_ts = 0.0
+        res2 = orch._check_and_auto_eat(
+            Frame(width=1280, height=720, mock_signals={"hunger_zero": True, "food_slot_empty": True}),
+            "fishing",
+        )
+        self.assertEqual(res2, "out_of_food_stop")
+
+    def test_pixel_diagnostics_api_endpoint(self) -> None:
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        cfg = ConfigManager(user_path=Path(td.name) / "user_config.json")
+        db = CompanionDB(Path(td.name) / "companion.db")
+        orch = TaskOrchestrator(cfg, companion_db=db, use_mock=True)
+        app = AssistantWebApp(cfg, db, orch)
+        code, ctype, raw = app.handle_request("GET", "/api/pixel/diagnostics")
+        self.assertEqual(code, 200)
+        self.assertIn("application/json", ctype)
+        payload = json.loads(raw.decode("utf-8"))
+        self.assertIn("checks", payload)
+
+    @unittest.skipUnless(pixel_cv.HAS_CV2, "OpenCV/NumPy required for synthetic BGR image pixel tests")
+    def test_synthetic_bgr_pure_pixel_detectors(self) -> None:
+        import cv2  # type: ignore
+        import numpy as np  # type: ignore
+
+        # Base teal ocean/world 1280x720 frame
+        base = np.full((720, 1280, 3), (140, 125, 85), dtype=np.uint8)
+        self.assertFalse(pixel_cv.detect_bite_badge_pixel(base).found)
+        self.assertFalse(pixel_cv.detect_interact_pickup_pixel(base).found)
+        self.assertFalse(pixel_cv.detect_dialogue_state_pixel(base).active)
+        self.assertFalse(pixel_cv.detect_cook_button_pixel(base).found)
+        self.assertFalse(pixel_cv.detect_cook_esc_pixel(base).found)
+        self.assertFalse(pixel_cv.detect_cook_reward_pixel(base).found)
+        self.assertFalse(pixel_cv.detect_hunger_zero_pixel(base).found)
+        self.assertFalse(pixel_cv.detect_low_stamina_toast_pixel(base).found)
+        self.assertFalse(pixel_cv.detect_food_slot_empty_pixel(base).found)
+
+        # 1. Golden fishing bite badge (32x32) with internal hook stroke
+        f_bite = base.copy()
+        cv2.circle(f_bite, (640, 320), 16, (86, 196, 238), -1)
+        cv2.line(f_bite, (634, 314), (646, 326), (55, 70, 95), 3)
+        hit_bite = pixel_cv.detect_bite_badge_pixel(f_bite)
+        self.assertTrue(hit_bite.found)
+        # Static scenery suppression rejects identical pre-existing gold patch
+        static_mask = pixel_cv.build_static_gold_mask(f_bite)
+        self.assertFalse(pixel_cv.detect_bite_badge_pixel(f_bite, static_gold_mask=static_mask).found)
+
+        # 2. `[F] Nhặt` charcoal pill + `[F]` keycap badge
+        f_pick = base.copy()
+        # Bright `[F]` keycap on left
+        cv2.rectangle(f_pick, (834, 412), (862, 440), (235, 240, 244), -1)
+        cv2.line(f_pick, (844, 418), (844, 434), (45, 48, 55), 3)
+        cv2.line(f_pick, (844, 418), (854, 418), (45, 48, 55), 3)
+        # Dark charcoal pill on right with crisp white text strokes
+        cv2.rectangle(f_pick, (872, 410), (968, 443), (46, 50, 56), -1)
+        cv2.putText(f_pick, "Nhat", (884, 433), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (238, 242, 245), 2)
+        hit_pick = pixel_cv.detect_interact_pickup_pixel(f_pick)
+        self.assertTrue(hit_pick.found)
+
+        # 3. Cream dialogue bubble (advance vs choice pill vs 3 dots)
+        f_dlg = base.copy()
+        cv2.rectangle(f_dlg, (350, 530), (930, 685), (214, 235, 238), -1)
+        cv2.putText(f_dlg, "Hello Petit Planet", (400, 600), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (60, 72, 88), 2)
+        self.assertEqual(pixel_cv.detect_dialogue_state_pixel(f_dlg).action, "advance")
+        # Add right-side charcoal choice pill -> pauses as "choice"
+        f_choice = f_dlg.copy()
+        cv2.rectangle(f_choice, (860, 350), (1020, 396), (43, 47, 54), -1)
+        cv2.putText(f_choice, "Option 1", (880, 380), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (240, 240, 240), 2)
+        self.assertEqual(pixel_cv.detect_dialogue_state_pixel(f_choice).action, "choice")
+
+        # 4. Golden-amber "Nấu Ăn" button
+        f_cook = base.copy()
+        cv2.rectangle(f_cook, (960, 610), (1128, 651), (82, 183, 227), -1)
+        cv2.putText(f_cook, "Nau An", (995, 638), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (55, 45, 35), 2)
+        hit_cook = pixel_cv.detect_cook_button_pixel(f_cook)
+        self.assertTrue(hit_cook.found)
+
+        # 5. Top-right `[Esc] Bỏ qua ⏭` skip prompt
+        f_esc = base.copy()
+        cv2.rectangle(f_esc, (1102, 24), (1134, 42), (55, 58, 65), -1)
+        cv2.putText(f_esc, "Esc", (1104, 38), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (238, 240, 242), 1)
+        cv2.putText(f_esc, "Skip >>", (1142, 39), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (238, 242, 245), 2)
+        self.assertTrue(pixel_cv.detect_cook_esc_pixel(f_esc).found)
+
+        # 6. Cooking reward overlay (golden title + dimmed bottom continue strip)
+        f_rw = np.full((720, 1280, 3), (62, 66, 70), dtype=np.uint8)
+        cv2.putText(f_rw, "NHAN VAT PHAM", (505, 165), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (80, 198, 242), 4)
+        cv2.putText(f_rw, "An bat ky de tiep tuc", (490, 658), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (235, 238, 240), 2)
+        self.assertTrue(pixel_cv.detect_cook_reward_pixel(f_rw).found)
+
+        # 7. Orange hollow "0" hunger digit + top-center low-stamina toast + monochrome empty food slot
+        f_eat = base.copy()
+        cv2.ellipse(f_eat, (1024, 576), (5, 8), 0, 0, 360, (25, 110, 235), 2)
+        self.assertTrue(pixel_cv.detect_hunger_zero_pixel(f_eat).found)
+        cv2.rectangle(f_eat, (425, 164), (855, 201), (62, 64, 66), -1)
+        cv2.putText(f_eat, "Khong du the luc", (500, 190), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (236, 238, 240), 2)
+        self.assertTrue(pixel_cv.detect_low_stamina_toast_pixel(f_eat).found)
+        cv2.rectangle(f_eat, (1062, 550), (1116, 602), (65, 68, 72), -1)
+        cv2.line(f_eat, (1074, 562), (1104, 592), (235, 235, 235), 3)
+        cv2.line(f_eat, (1104, 562), (1074, 592), (235, 235, 235), 3)
+        self.assertTrue(pixel_cv.detect_food_slot_empty_pixel(f_eat).found)
+
+
+if __name__ == "__main__":
+    unittest.main()
