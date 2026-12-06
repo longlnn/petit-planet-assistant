@@ -146,6 +146,28 @@ class TestPurePixelPipelines(unittest.TestCase):
         st = task.step(Frame(width=1280, height=720, mock_signals={"fish_shadow": {"rect": [620, 320, 40, 20]}}), now=t)
         self.assertEqual(st, "waiting_bite")
 
+    def test_fishing_never_skips_scanning_on_rod_action_active_and_casts_continuously(self) -> None:
+        cfg, vision, inp, logs = self._make_env()
+        task = FishingTask(cfg, vision, inp, lambda lv, t, m: logs.append(m))
+        task.reset()
+        t = 220.0
+
+        # Even if bottom-right pixel heuristic reports rod_action="active" on bright beach sand,
+        # scanning_spot MUST NOT skip into waiting_bite — it must keep scanning for fish shadows!
+        st = task.step(Frame(width=1280, height=720, mock_signals={"rod_action": "active", "fish_shadow": False}), now=t)
+        self.assertEqual(st, "scanning_spot")
+
+        # As soon as a fish shadow appears on the ocean, it MUST aim & cast (not sit waiting without casting!)
+        t += 0.3
+        before_actions = len(inp.history)
+        st2 = task.step(
+            Frame(width=1280, height=720, mock_signals={"rod_action": "active", "fish_shadow": {"rect": [610, 310, 44, 22]}}),
+            now=t,
+        )
+        self.assertEqual(st2, "waiting_bite")
+        self.assertGreater(len(inp.history), before_actions)
+        self.assertTrue(any(h["action"] in ("aim_and_cast", "press", "hold_start") for h in inp.history[before_actions:]))
+
     def test_explore_assist_pure_pixel_pickup_and_dialogue_guards_zero_templates(self) -> None:
         cfg, vision, inp, logs = self._make_env()
         self.assertEqual(vision.list_templates(), [])
@@ -341,12 +363,17 @@ class TestPurePixelPipelines(unittest.TestCase):
         # 8. Real-BGR FishingTask + fishing_cv (rod-equipped check + ocean shadows + cast reticle + red line + JSON!)
         from petit_assistant.core import fishing_cv
 
-        # Draw thin diagonal white fishing rod silhouette in bottom-right idle slot + test wheel highlight
+        # Draw thin diagonal white fishing rod silhouette in bottom-right idle slot + test bright beach sand rejection
         f_rod = base.copy()
         cv2.line(f_rod, (1134, 692), (1176, 648), (242, 242, 242), 3)
         cv2.line(f_rod, (1176, 648), (1174, 682), (242, 242, 242), 2)
         self.assertEqual(pixel_cv.detect_fishing_rod_status_pixel(f_rod), "equipped")
+        self.assertEqual(pixel_cv.detect_rod_action_pixel(f_rod), "idle")
         self.assertEqual(pixel_cv.detect_fishing_rod_status_pixel(base), "not_equipped")
+        # Bright sunlit beach sand spilling across ROD_ACTIVE_ROI_720 must NEVER cause false "active"!
+        f_sand = f_rod.copy()
+        cv2.rectangle(f_sand, (1188, 632), (1262, 712), (218, 226, 232), -1)
+        self.assertEqual(pixel_cv.detect_rod_action_pixel(f_sand), "idle")
         f_wheel = base.copy()
         cv2.circle(f_wheel, (642, 206), 34, (72, 210, 245), -1)
         self.assertTrue(pixel_cv.detect_wheel_slot_highlighted_pixel(f_wheel).found)

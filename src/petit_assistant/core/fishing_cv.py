@@ -138,15 +138,15 @@ def segment_open_water(bgr: Any, *, hsv: Any | None = None) -> Any:
     vv = hsv[:, :, 2].astype(np.float32)
     r_ratio = r / np.maximum(b, 1.0)
 
-    # Cool blue/cyan/teal ocean & pond water (day, tropical teal, moonlit night)
+    # Cool blue/cyan/teal/shallow-aqua ocean & pond water (day, tropical teal, moonlit night)
     cool_water = (
-        (hh >= 78.0)
-        & (hh <= 132.0)
-        & (ss >= 38.0)
+        (hh >= 70.0)
+        & (hh <= 134.0)
+        & (ss >= 26.0)
         & (vv >= 24.0)
-        & (vv <= 240.0)
-        & (b >= g - 16.0)
-        & (r_ratio <= 0.72)
+        & (vv <= 245.0)
+        & (b >= g - 30.0)
+        & (r_ratio <= 0.84)
     )
     # Sunset / dusk warm-reflected crimson-plum ocean (lower sky-reflection saturation)
     dusk_water = (
@@ -177,9 +177,9 @@ def segment_open_water(bgr: Any, *, hsv: Any | None = None) -> Any:
     m_small = cv2.morphologyEx(m_small, cv2.MORPH_CLOSE, k_close)
     m_small = cv2.morphologyEx(m_small, cv2.MORPH_OPEN, k_open)
 
-    # Keep only substantial water bodies (>= 1.8% of screen)
+    # Keep only substantial water bodies (>= 1.2% of screen)
     num, labels, stats, _ = cv2.connectedComponentsWithStats(m_small)
-    min_comp = max(40, int(sw * sh * 0.018))
+    min_comp = max(32, int(sw * sh * 0.012))
     cleaned = np.zeros_like(m_small)
     for lbl in range(1, num):
         if int(stats[lbl, cv2.CC_STAT_AREA]) >= min_comp:
@@ -226,7 +226,7 @@ def detect_fish_shadows_advanced(
     else:
         ocean = segment_open_water(work, hsv=hsv)
 
-    if int(np.count_nonzero(ocean)) < 3500:
+    if int(np.count_nonzero(ocean)) < 2000:
         return []
 
     hud = build_hud_mask(h, w)
@@ -248,9 +248,9 @@ def detect_fish_shadows_advanced(
     dist_from_shore = cv2.distanceTransform(ocean, cv2.DIST_L2, 5)
     dist_from_sand = cv2.distanceTransform(cv2.bitwise_not(sand_like), cv2.DIST_L2, 5)
 
-    max_y = min(h, 585)
-    search = (dist_from_shore >= 8.0) & (dist_from_sand >= 40.0) & (hud == 0)
-    search[:100, :] = False
+    max_y = min(h, 625)
+    search = (dist_from_shore >= 6.0) & (dist_from_sand >= 24.0) & (hud == 0)
+    search[:95, :] = False
     search[max_y:, :] = False
 
     r_ratio = r / np.maximum(b, 1.0)

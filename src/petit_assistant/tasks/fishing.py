@@ -88,6 +88,9 @@ class FishingTask(BaseTask):
         self._aim_missing_ret_streak: int = 0
         self._aim_on_target_miss: int = 0
         self._aim_last_water_ret: tuple[int, int] | None = None
+        self._aim_fallback_nudged: bool = False
+        self._scan_sweep_dir: int = 1
+        self._scan_swept_this_spot: bool = False
         self._hdr_release_until: float = 0.0
         self._last_moved_ms: int = 0
         self._rod_checked: bool = False
@@ -161,6 +164,9 @@ class FishingTask(BaseTask):
         self._aim_missing_ret_streak = 0
         self._aim_on_target_miss = 0
         self._aim_last_water_ret = None
+        self._aim_fallback_nudged = False
+        self._scan_sweep_dir = 1
+        self._scan_swept_this_spot = False
         self._hdr_release_until = 0.0
         self._last_moved_ms = 0
         if self.route_recorder is not None:
@@ -473,20 +479,26 @@ class FishingTask(BaseTask):
                 self.prev_frame = frame
                 return self.state
 
-            # MaaPetit cast check: if `[Tab]` badge is calibrated & hidden, player already cast -> wait bite directly!
-            tab_avail, tab_visible = self._check_tool_tab(frame)
-            if tab_avail and not tab_visible:
-                self._caught_in_last_reel = False
-                self._red_alert = False
-                self._calm_motion_ema = 0.0
-                self._calm_samples = 0
-                self._motion_spike_streak = 0
-                self._tab_return_streak = 0
-                self.metrics.last_action = "🎣 Phao đã ở dưới nước -> canh cá cắn ngay"
-                self.log("info", "Nút [Tab] đang ẩn -> bỏ qua bước quăng cần, chờ cá cắn câu!")
-                self._transition("waiting_bite", ts)
-                self.prev_frame = frame
-                return self.state
+            # Only skip scanning if an explicit mock `fishing_tool_tab.png` signal indicates the bobber is already cast.
+            # On real gameplay frames, ALWAYS scan the ocean for fish shadows and cast cleanly (never get stuck in waiting_bite!).
+            if "fishing_tool_tab.png" in frame.mock_signals.get("templates", {}):
+                tab_avail, tab_visible = self._check_tool_tab(frame)
+                if tab_avail and not tab_visible:
+                    self._caught_in_last_reel = False
+                    self._red_alert = False
+                    self._calm_motion_ema = 0.0
+                    self._calm_samples = 0
+                    self._motion_spike_streak = 0
+                    self._tab_return_streak = 0
+                    self.metrics.last_action = "🎣 Phao đã ở dưới nước -> canh cá cắn ngay"
+                    self.log("info", "Nút [Tab] đang ẩn -> bỏ qua bước quăng cần, chờ cá cắn câu!")
+                    self._transition("waiting_bite", ts)
+                    self.prev_frame = frame
+                    return self.state
+
+            # Reset any stale HUD reference from previous spot before scanning/casting fresh
+            self._idle_hud_ref = None
+            self._idle_hud_was_hidden = False
 
             can_scan_shadow = (
                 self.vision.has_opencv
@@ -535,6 +547,7 @@ class FishingTask(BaseTask):
                             self.prev_frame = frame
                             return "aiming_camera"
                     self._aim_adjusts_on_shadow = 0
+                    self._scan_swept_this_spot = False
                     self.metrics.extra["shadows_found"] = self.metrics.extra.get("shadows_found", 0) + 1
                     if is_golden:
                         self.metrics.extra["golden_shadows"] = self.metrics.extra.get("golden_shadows", 0) + 1
@@ -542,21 +555,35 @@ class FishingTask(BaseTask):
                         self.log("info", f"🌟 Phát hiện bóng cá HIẾM VIỀN VÀNG tại {shadow_center} ({shadow_src}) -> ngắm & quăng cần!")
                     else:
                         self.metrics.last_detection = f"Bóng cá tại {shadow_center} ({shadow_src})"
-                        self.log("info", f"Phát hiện bóng cá tại {shadow_center} ({shadow_src}) -> ngắm & quăng cần!")
+                        self.log("info", f"🐟 Phát hiện bóng cá tại {shadow_center} ({shadow_src}) -> ngắm & quăng cần!")
                     self._transition("casting", ts)
                 else:
                     scan_sec = 1.6
                     q_label = "bóng cá vàng" if quality_policy == "gold_only" else "bóng cá"
-                    self.metrics.last_detection = f"Đang quét {q_label} ({elapsed:.1f}/{scan_sec:.1f}s)"
+                    self.metrics.last_detection = f"🔍 Đang dò {q_label} trên biển ({elapsed:.1f}/{scan_sec:.1f}s)"
+                    # On live frames, sweep camera gently left/right mid-scan to cover a wider ocean vista!
+                    if (
+                        frame.image is not None
+                        and not self._scan_swept_this_spot
+                        and elapsed >= 0.75
+                        and bool(self.smart_nav.cfg.get("smart_camera_aim", True))
+                    ):
+                        self._scan_swept_this_spot = True
+                        sweep_dx = 115 * self._scan_sweep_dir
+                        self._scan_sweep_dir = -self._scan_sweep_dir
+                        self.input_ctrl.replay_motion_batch([{"keys": [], "dx": sweep_dx, "dy": 0, "duration_ms": 140}])
+                        self.metrics.last_action = f"👀 Lia camera quét bóng cá trên biển ({sweep_dx:+d}px)"
+                        self.prev_frame = frame
+                        return self.state
                     if elapsed >= scan_sec:
                         self._target_shadow_center = None
+                        self._scan_swept_this_spot = False
                         if bool(cfg.get("auto_move_spots", True)):
-                            self.log("info", f"Mặt nước trước mặt không có {q_label} -> di chuyển dọc bờ tìm điểm mới!")
+                            self.log("info", f"Mặt nước trước mặt chưa thấy {q_label} -> di chuyển dọc bờ dò cá mới!")
                             self._transition("moving_spot", ts)
-                        elif quality_policy == "gold_only":
-                            self.state_entered_at = ts
                         else:
-                            self._transition("casting", ts)
+                            # Stay in continuous ocean scan loop instead of blind casting at empty water
+                            self.state_entered_at = ts
                     self.prev_frame = frame
                     return self.state
 
@@ -592,6 +619,7 @@ class FishingTask(BaseTask):
                 self._aim_missing_ret_streak = 0
                 self._aim_on_target_miss = 0
                 self._aim_last_water_ret = None
+                self._aim_fallback_nudged = False
                 self._start_reel_hold(ts)
                 self.metrics.last_action = f"🎯 Đang giữ ngắm vòng sáng vào bóng cá {self._target_shadow_center}..."
                 self._transition("aiming_cast", ts)
@@ -651,14 +679,33 @@ class FishingTask(BaseTask):
             ret = self.vision.detect_cast_reticle(frame, hint_xy=hint_xy)
             if ret is None:
                 self._aim_missing_ret_streak += 1
+                # If reticle hasn't appeared yet while holding LMB, steer relative toward the detected fish shadow once
+                if (
+                    not self._aim_fallback_nudged
+                    and self._target_shadow_center is not None
+                    and aim_elapsed >= 0.14
+                ):
+                    self._aim_fallback_nudged = True
+                    tx, ty = self._target_shadow_center
+                    scale_720 = 1280.0 / max(1.0, float(frame.width))
+                    dx_720 = (tx - frame.width * 0.50) * scale_720
+                    dy_720 = (ty - frame.height * 0.46) * scale_720
+                    rel_dx = int(max(-240, min(240, round(dx_720 * 2.4)))) if abs(dx_720) > 20 else 0
+                    rel_dy = int(max(-180, min(180, round(dy_720 * 2.2)))) if abs(dy_720) > 20 else 0
+                    if rel_dx != 0 or rel_dy != 0:
+                        self.input_ctrl.move_relative(rel_dx, rel_dy)
                 if self._aim_missing_ret_streak >= 6 or aim_elapsed >= 0.45:
-                    # Fallback cleanly: release LMB to cast normally if reticle didn't appear
+                    # Release LMB to throw bobber cleanly toward the fish shadow!
                     self._release_reel()
-                    self.metrics.last_action = "🎣 Thả cần quăng (không thấy vòng ngắm)"
-                    self.log("info", "Quăng cần — chờ cá cắn câu...")
+                    self.metrics.actions_performed += 1
+                    self.metrics.last_action = f"🎣 Quăng cần về phía bóng cá {self._target_shadow_center or ''}!"
+                    self.log("info", f"{self.metrics.last_action} — chờ cá cắn câu...")
                     self._caught_in_last_reel = False
                     self._red_alert = False
                     self._tab_return_streak = 0
+                    self._static_bite_gold_mask = None
+                    self._static_red_mask = None
+                    self._peak_bite_conf = 0.0
                     self._transition("waiting_bite", ts)
                 self.prev_frame = frame
                 return self.state

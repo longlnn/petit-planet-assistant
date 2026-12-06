@@ -297,30 +297,54 @@ def detect_rod_action_pixel(frame_bgr: Any) -> str:
 
     In Petit Planet, casting or aiming shifts the bottom-right white fishing-rod silhouette
     +70px to the right (`(1118,632)` -> `(1188,632)` at 720p) while hiding `[Tab]`.
+    Strictly validates centered compact icon geometry (low outer-border white & thin stroke fill)
+    so bright sunlit beach sand or ocean foam NEVER causes false `'active'` detections!
     """
     if not _valid_bgr(frame_bgr):
         return "unknown"
     fh, fw = frame_bgr.shape[:2]
     scale = fw / REF_W
+    min_px = max(40, int(round(85 * scale * scale)))
+    max_px = max(420, int(round(950 * scale * scale)))
 
-    def _white_count(roi_720: tuple[int, int, int, int]) -> int:
+    def _icon_white_score(roi_720: tuple[int, int, int, int]) -> int:
         rx, ry, rw, rh = _scale_roi(roi_720, fw, fh)
         crop = frame_bgr[ry : ry + rh, rx : rx + rw]
+        if crop.size == 0 or crop.shape[0] < 16 or crop.shape[1] < 16:
+            return 0
         hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
         mask = (hsv[:, :, 2] >= 198) & (hsv[:, :, 1] <= 55)
-        return int(np.count_nonzero(mask))
+        cnt = int(np.count_nonzero(mask))
+        if not (min_px <= cnt <= max_px):
+            return 0
+        # Reject bright sunlit sand / ocean foam spilling across the ROI edges
+        b = max(2, int(round(4 * scale)))
+        border = (
+            int(np.count_nonzero(mask[:b, :]))
+            + int(np.count_nonzero(mask[-b:, :]))
+            + int(np.count_nonzero(mask[:, :b]))
+            + int(np.count_nonzero(mask[:, -b:]))
+        )
+        border_area = max(1, 2 * b * crop.shape[1] + 2 * b * crop.shape[0])
+        if (border / float(border_area)) > 0.18:
+            return 0
+        # Real tool action icons are thin linework inside a compact central box
+        ys, xs = np.nonzero(mask)
+        bw = int(xs.max()) - int(xs.min()) + 1
+        bh = int(ys.max()) - int(ys.min()) + 1
+        if bw < max(12, int(round(18 * scale))) or bh < max(12, int(round(18 * scale))):
+            return 0
+        if (cnt / float(max(1, bw * bh))) > 0.48:
+            return 0
+        return cnt
 
-    idle_w = _white_count(ROD_IDLE_ROI_720)
-    act_w = _white_count(ROD_ACTIVE_ROI_720)
-    min_px = max(40, int(round(90 * scale * scale)))
-    max_px = max(600, int(round(1600 * scale * scale)))
-    idle_ok = min_px <= idle_w <= max_px
-    act_ok = min_px <= act_w <= max_px
-    if act_ok and not idle_ok:
+    idle_w = _icon_white_score(ROD_IDLE_ROI_720)
+    act_w = _icon_white_score(ROD_ACTIVE_ROI_720)
+    if act_w > 0 and idle_w == 0:
         return "active"
-    if idle_ok and not act_ok:
+    if idle_w > 0 and act_w == 0:
         return "idle"
-    if act_ok and idle_ok:
+    if act_w > 0 and idle_w > 0:
         return "active" if act_w > idle_w * 1.45 else ("idle" if idle_w > act_w * 1.45 else "unknown")
     return "unknown"
 
