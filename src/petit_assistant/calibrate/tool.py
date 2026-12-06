@@ -20,14 +20,12 @@ except ImportError:
 
 
 RECOMMENDED_TEMPLATES = [
-    {"file": "fishing_reel_icon.png", "roi": "fishing_reel_area", "desc": "Biểu tượng quay cần / giữ kéo khi đang câu cá"},
-    {"file": "fishing_tap_icon.png", "roi": "fishing_reel_area", "desc": "Biểu tượng NHẤP CHUỘT LIÊN TỤC (cho loài cá cần click liên tục)"},
-    {"file": "fishing_bite.png", "roi": "fishing_bite_icon", "desc": "Icon móc câu vàng / dấu (!) khi cá cắn câu (quét đa tỷ lệ 8 mức zoom)"},
-    {"file": "fishing_tool_tab.png", "roi": "fishing_tool_tab_area", "desc": "Nút [Tab] dụng cụ góc dưới phải (tự biết phao đã quăng & cá lên bờ tức thì!)"},
-    {"file": "fishing_tension_high.png", "roi": "fishing_tension_bar", "desc": "Cảnh báo căng dây câu (tùy chọn — giúp nhả dây ngay)"},
-    {"file": "fishing_fish_tired.png", "roi": "fishing_reel_area", "desc": "Biểu tượng/trạng thái lúc cá mệt an toàn kéo (tùy chọn)"},
+    {"file": "fishing_bite.png", "roi": "fishing_bite_icon", "desc": "Icon móc câu vàng / dấu (!) khi cá cắn câu (quan trọng nhất — quét đa tỷ lệ)"},
+    {"file": "fishing_tool_tab.png", "roi": "fishing_tool_tab_area", "desc": "Nút [Tab] dụng cụ góc dưới phải (tự nhận biết phao đã quăng & cá lên bờ tức thì)"},
+    {"file": "fishing_catch_ok.png", "roi": "center_modal", "desc": "Nút xác nhận sau khi câu được cá (tùy chọn)"},
     {"file": "fishing_fail.png", "roi": "center_modal", "desc": "Thông báo câu hụt/tuột cá (tùy chọn — giúp quăng lại ngay)"},
-    {"file": "fishing_catch_ok.png", "roi": "center_modal", "desc": "Nút xác nhận sau khi câu được cá"},
+    {"file": "fishing_reel_icon.png", "roi": "fishing_reel_area", "desc": "Biểu tượng quay cần khi đang kéo cá (tùy chọn)"},
+    {"file": "fishing_tap_icon.png", "roi": "fishing_reel_area", "desc": "Biểu tượng nhấp chuột liên tục cho loài cá đặc biệt (tùy chọn)"},
     {"file": "interact_prompt.png", "roi": "interact_prompt", "desc": "Nút tương tác [F] / biểu tượng nhặt đồ (Bãi biển & Thám hiểm)"},
     {"file": "pickup_label.png", "roi": "interact_prompt", "desc": "Chữ 'Nhặt' hiện lên khi lại gần đồ (tùy chọn — Thám hiểm đã tự nhận diện chữ Nhặt bằng OCR)"},
     {"file": "harvest_label.png", "roi": "interact_prompt", "desc": "Chữ 'Hái' hiện lên khi lại gần hoa/trái cây (tùy chọn — Thám hiểm đã tự nhận diện chữ Hái bằng OCR)"},

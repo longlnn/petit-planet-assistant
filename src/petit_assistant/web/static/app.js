@@ -446,40 +446,17 @@ async function startTask(taskName) {
 
 async function saveAndStartFishing() {
   try {
-    const fKey = document.getElementById("fish-key").value;
-    const redPct = Number(document.getElementById("fish-red-pct").value) || 0.22;
-    const redRatio = Math.max(0.0005, redPct / 100.0);
     await api("/api/config", {
       method: "POST",
       body: JSON.stringify({
         keybinds: {
-          cast_rod: fKey,
-          reel: fKey,
+          cast_rod: "mouse_left",
+          reel: "mouse_left",
         },
         tasks: {
           fishing: {
-            fishing_mode: document.getElementById("fish-op-mode").value,
-            reel_mode: document.getElementById("fish-reel-mode").value,
-            tired_pull_style: document.getElementById("fish-pull-style").value,
-            bite_detect_mode: document.getElementById("fish-bite-mode").value,
-            cast_settle_sec: Number(document.getElementById("fish-settle-sec").value) || 2.0,
-            initial_lift_sec: Number.isFinite(parseFloat(document.getElementById("fish-lift-sec").value)) ? parseFloat(document.getElementById("fish-lift-sec").value) : 1.10,
-            use_geometric_red_line: document.getElementById("fish-geo-red").checked,
-            mash_burst_clicks: Number(document.getElementById("fish-burst-clicks").value) || 3,
-            use_splash_analysis: document.getElementById("fish-splash-ai").checked,
-            red_line_threshold: redRatio,
-            red_line_safe_ratio: Math.max(0.0002, redRatio * 0.45),
-            detect_fish_shadow: document.getElementById("fish-detect-shadow").checked,
-            aim_at_fish_shadow: document.getElementById("fish-detect-shadow").checked,
-            max_retries_per_spot: Number(document.getElementById("fish-max-retries").value) || 4,
-            empty_spot_timeouts: Number(document.getElementById("fish-empty-timeouts").value) || 2,
+            auto_cast: document.getElementById("fish-auto-cast").checked,
             auto_move_spots: document.getElementById("fish-auto-move").checked,
-            use_recorded_route: document.getElementById("fish-use-route").checked,
-            golden_shadow_priority: document.getElementById("fish-golden-priority").checked,
-            auto_eat_stamina: document.getElementById("fish-auto-eat").checked,
-            food_hotkey: document.getElementById("fish-food-key").value.trim() || "1",
-            spot_move_axis: document.getElementById("fish-spot-axis").value,
-            spot_face_water_key: document.getElementById("fish-face-key").value,
           },
         },
       }),
@@ -913,29 +890,11 @@ async function loadConfig() {
   document.getElementById("cfg-foreground").checked = Boolean(wn.require_foreground);
   document.getElementById("cfg-autofocus").checked = wn.auto_focus_on_start !== false;
 
-  // Sync inline Fishing controls
-  if (document.getElementById("fish-key")) {
-    document.getElementById("fish-op-mode").value = fi.fishing_mode || "full_auto";
-    document.getElementById("fish-key").value = kb.cast_rod || "mouse_left";
-    document.getElementById("fish-reel-mode").value = fi.reel_mode || "maapetit_smart";
-    document.getElementById("fish-pull-style").value = fi.tired_pull_style || "hold_pull";
-    document.getElementById("fish-bite-mode").value = fi.bite_detect_mode || "auto";
-    document.getElementById("fish-settle-sec").value = fi.cast_settle_sec ?? 2.0;
-    document.getElementById("fish-lift-sec").value = fi.initial_lift_sec ?? 1.10;
-    document.getElementById("fish-geo-red").checked = fi.use_geometric_red_line !== false;
-    document.getElementById("fish-burst-clicks").value = fi.mash_burst_clicks ?? 3;
-    document.getElementById("fish-splash-ai").checked = fi.use_splash_analysis !== false;
-    document.getElementById("fish-red-pct").value = Number(((fi.red_line_threshold || 0.0022) * 100).toFixed(2));
-    document.getElementById("fish-max-retries").value = fi.max_retries_per_spot || 4;
-    document.getElementById("fish-empty-timeouts").value = fi.empty_spot_timeouts || 2;
-    document.getElementById("fish-detect-shadow").checked = fi.detect_fish_shadow !== false;
+  // Sync streamlined Fishing controls (1 single best MaaPetit engine)
+  if (document.getElementById("fish-auto-cast")) {
+    const autoCast = fi.auto_cast !== undefined ? Boolean(fi.auto_cast) : fi.fishing_mode !== "assist_reel_only";
+    document.getElementById("fish-auto-cast").checked = autoCast;
     document.getElementById("fish-auto-move").checked = fi.auto_move_spots !== false;
-    document.getElementById("fish-use-route").checked = Boolean(fi.use_recorded_route);
-    document.getElementById("fish-golden-priority").checked = fi.golden_shadow_priority !== false;
-    document.getElementById("fish-auto-eat").checked = Boolean(fi.auto_eat_stamina);
-    document.getElementById("fish-food-key").value = fi.food_hotkey || "1";
-    document.getElementById("fish-spot-axis").value = fi.spot_move_axis || "horizontal";
-    document.getElementById("fish-face-key").value = fi.spot_face_water_key || "";
   }
   // Sync inline Explore Assist controls
   const ex = state.config.tasks?.explore_assist || {};

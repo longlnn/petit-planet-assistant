@@ -171,101 +171,15 @@
               <!-- 1. FISHING -->
               <div class="card task-card selected-card" data-task="fishing">
                 <div class="card-head">
-                  <h3>🎣 Câu cá tự động (Cơ chế MaaPetit + AI Kéo cá)</h3>
-                  <span class="hint-tag">Hough Dây Đỏ · Đa tỷ lệ · 10–12 click/s</span>
+                  <h3>🎣 Câu cá tự động (Chuẩn MaaPetit)</h3>
+                  <span class="hint-tag">1 cơ chế tối ưu duy nhất</span>
                 </div>
-                <p class="desc">Bắt cắn câu đa tỷ lệ (8 mức zoom, kiểm tra hình + màu), giữ chắc đóng cá <code>1.1s</code>, nhận diện dây đỏ hình học <code>HoughLinesP</code> + khóa vùng dây và nhấp xả lực thông minh.</p>
-
-                <div class="form-grid">
-                  <label>Chế độ vận hành
-                    <select id="fish-op-mode">
-                      <option value="assist_reel_only">🤝 Chỉ AI kéo cá khi hiện icon (bạn tự quăng)</option>
-                      <option value="full_auto">🤖 Tự động câu toàn phần (tìm bóng → quăng → kéo)</option>
-                    </select>
-                  </label>
-                  <label>Cơ chế kéo cá &amp; chống đứt dây
-                    <select id="fish-reel-mode">
-                      <option value="maapetit_smart">🎯 Chuẩn MaaPetit (Giữ kéo 1.1s + Hough dây đỏ nhấp 45ms)</option>
-                      <option value="ai_tired_reel">🧠 AI Sóng: Cá giẫy nhả · Cá mệt kéo</option>
-                      <option value="red_line_tap">🔴 Trắng giữ · Đỏ nhấp nhanh (Đo % màu đỏ)</option>
-                      <option value="smart_pulse">⚡ Nhấp-nhả chủ động + canh dây đỏ</option>
-                    </select>
-                  </label>
-                  <label>Phát hiện cá cắn (Chống tự giật)
-                    <select id="fish-bite-mode">
-                      <option value="auto">🎯 Thông minh (Có icon → bỏ qua sóng nước)</option>
-                      <option value="template_only">🖼️ Chỉ giật khi hiện icon (Không giật bậy)</option>
-                      <option value="motion_splash">🌊 Nhận diện bọt phao (chờ phao yên + đo sóng)</option>
-                    </select>
-                  </label>
-                  <label>Kiểu kéo khi dây an toàn
-                    <select id="fish-pull-style">
-                      <option value="hold_pull">✊ Chuẩn MaaPetit: GIỮ CHUỘT kéo liên tục (Khuyên dùng)</option>
-                      <option value="auto_detect">✨ Tự đổi sang nhấp nhanh nếu thấy fishing_tap_icon.png</option>
-                      <option value="rapid_tap_pull">⚡ Luôn NHẤP CHUỘT LIÊN TỤC (nhả khi dây đỏ)</option>
-                    </select>
-                  </label>
-                </div>
+                <p class="desc">Ưu tiên bóng cá vàng → quét móc cắn đa tỷ lệ (chống giật bậy) → giữ chắc đóng cá <code>1.1s</code> → bắt dây đỏ hình học <code>HoughLinesP</code> + khóa vùng dây &amp; nhấp xả lực chống đứt → tự thu cá.</p>
 
                 <div class="toggle-row">
-                  <label class="checkbox-inline"><input type="checkbox" id="fish-golden-priority" checked /> 🌟 Ưu tiên bóng cá viền vàng</label>
-                  <label class="checkbox-inline"><input type="checkbox" id="fish-detect-shadow" checked /> 🐟 Quét &amp; ngắm bóng cá</label>
-                  <label class="checkbox-inline"><input type="checkbox" id="fish-auto-move" checked /> 🚶 Tự đổi điểm khi hết cá</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="fish-auto-cast" checked /> 🐟 Tự tìm bóng cá &amp; quăng cần (bỏ tick nếu muốn tự quăng, bot chỉ kéo)</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="fish-auto-move" checked /> 🚶 Tự bước dọc bờ đổi chỗ khi hết cá</label>
                 </div>
-
-                <details class="adv-box">
-                  <summary>⚙️ Cài đặt nâng cao (Đóng cá 1.1s, Dây đỏ, Tốc độ nhấp, Lộ trình F8)</summary>
-                  <div class="form-grid mt-10">
-                    <label>Giữ chắc đóng cá đầu (giây)
-                      <input type="number" id="fish-lift-sec" value="1.10" min="0.0" max="3.0" step="0.05" title="Giữ chuột chắc lúc cá mới cắn theo chuẩn MaaPetit (mặc định 1.10s)" />
-                    </label>
-                    <label>Tốc độ nhấp kéo (khi dùng chế độ nhấp)
-                      <input type="number" id="fish-burst-clicks" value="3" min="1" max="6" step="1" title="Số click/nhịp cho cá cần nhấp liên tục (mặc định 3 ≈ 10-12 click/giây)" />
-                    </label>
-                    <label>Phím quăng &amp; kéo cần
-                      <select id="fish-key">
-                        <option value="mouse_left">Chuột trái (Mặc định)</option>
-                        <option value="f">Phím F</option>
-                        <option value="e">Phím E</option>
-                        <option value="space">Phím Space</option>
-                      </select>
-                    </label>
-                    <label>Ngưỡng nhạy dây đỏ (%)
-                      <input type="number" id="fish-red-pct" value="0.22" min="0.05" max="15" step="0.05" />
-                    </label>
-                    <label>Chờ phao yên sau khi quăng (giây)
-                      <input type="number" id="fish-settle-sec" value="2.0" min="0.5" max="6.0" step="0.5" />
-                    </label>
-                    <label>Thử lại khi hụt / Đổi chỗ sau (lần)
-                      <div class="split-2">
-                        <input type="number" id="fish-max-retries" value="4" min="1" max="10" title="Số lần thử lại tại 1 bóng cá" />
-                        <input type="number" id="fish-empty-timeouts" value="2" min="1" max="10" title="Số lần không cắn trước khi đổi chỗ" />
-                      </div>
-                    </label>
-                    <label>Hướng đi dọc bờ / Xoay ra nước
-                      <div class="split-2">
-                        <select id="fish-spot-axis">
-                          <option value="horizontal">Ngang (D↔A)</option>
-                          <option value="vertical">Dọc (W↔S)</option>
-                        </select>
-                        <select id="fish-face-key">
-                          <option value="">Không xoay</option>
-                          <option value="w">Quay W</option>
-                          <option value="s">Quay S</option>
-                          <option value="a">Quay A</option>
-                          <option value="d">Quay D</option>
-                        </select>
-                      </div>
-                    </label>
-                    <label class="checkbox-inline"><input type="checkbox" id="fish-geo-red" checked /> 📐 Bắt dây đỏ hình học Hough + Khóa vùng dây</label>
-                    <label class="checkbox-inline"><input type="checkbox" id="fish-splash-ai" checked /> 🌊 Phân tích sóng quẫy</label>
-                    <label class="checkbox-inline"><input type="checkbox" id="fish-use-route" /> 🗺️ Đổi điểm theo lộ trình F8</label>
-                    <label class="checkbox-inline full-span">
-                      <input type="checkbox" id="fish-auto-eat" /> 🍱 Tự ăn hồi thể lực riêng cho câu cá — phím
-                      <input type="text" id="fish-food-key" value="z" style="width:48px;padding:3px 6px;" />
-                    </label>
-                  </div>
-                </details>
 
                 <div class="metrics-row mt-10" id="metrics-fishing"></div>
                 <div class="card-actions">

@@ -42,7 +42,6 @@ class TestTasksAndOrchestrator(unittest.TestCase):
         self.logs.append((level, task, msg))
 
     def test_fishing_full_cycle_with_tension_control(self) -> None:
-        self.cfg.data["tasks"]["fishing"]["reel_mode"] = "red_line_tap"
         task = FishingTask(self.cfg, self.vision, self.inp, self._log, self.db)
         task.reset()
         t = 100.0
@@ -52,27 +51,31 @@ class TestTasksAndOrchestrator(unittest.TestCase):
         self.assertEqual(task.step(shadow_frame, now=t), "waiting_bite")
         self.assertEqual(self.inp.history[-1]["action"], "aim_and_cast")
 
-        # 2. Bite detected ("You've got a bite!" / icon) -> hooks & starts holding LMB!
+        # 2. Bite detected -> hooks & holds LMB unconditionally for 1.10s initial lift!
         t += 2.0
         bite_frame = Frame(1366, 768, mock_signals={"templates": {"fishing_bite.png": 0.91}})
         self.assertEqual(task.step(bite_frame, now=t), "reeling")
         self.assertIn("mouse_left", self.inp.held_inputs)
 
-        # 3. Line stays white -> keeps holding LMB
-        t += 0.3
-        self.assertEqual(task.step(Frame(1366, 768, mock_signals={"red_line_ratio": 0.0002}), now=t), "reeling")
+        # 3. Past 1.10s, line stays clean -> keeps holding LMB
+        t += 1.2
+        self.assertEqual(task.step(Frame(1366, 768, mock_signals={"taut_red_line": False}), now=t), "reeling")
         self.assertIn("mouse_left", self.inp.held_inputs)
 
-        # 4. Line turns RED -> releases hold & rapid-taps LMB!
-        t += 0.3
-        self.assertEqual(task.step(Frame(1366, 768, mock_signals={"red_line_ratio": 0.012}), now=t), "reeling")
+        # 4. Line turns RED -> releases hold immediately, then anti-snap pulses after 60ms!
+        t += 0.1
+        self.assertEqual(task.step(Frame(1366, 768, mock_signals={"taut_red_line": [450, 260, 640, 340]}), now=t), "reeling")
         self.assertNotIn("mouse_left", self.inp.held_inputs)
         self.assertEqual(task.metrics.extra["tension_releases"], 1)
+        t += 0.08
+        self.assertEqual(task.step(Frame(1366, 768, mock_signals={"taut_red_line": [452, 262, 642, 342]}), now=t), "reeling")
         self.assertGreaterEqual(task.metrics.extra["rapid_taps"], 1)
 
-        # 5. Line cools back to white -> resumes holding LMB!
-        t += 0.3
-        self.assertEqual(task.step(Frame(1366, 768, mock_signals={"red_line_ratio": 0.0003}), now=t), "reeling")
+        # 5. Line cools back clean for 2 frames -> resumes holding LMB!
+        t += 0.1
+        self.assertEqual(task.step(Frame(1366, 768, mock_signals={"taut_red_line": False}), now=t), "reeling")
+        t += 0.1
+        self.assertEqual(task.step(Frame(1366, 768, mock_signals={"taut_red_line": False}), now=t), "reeling")
         self.assertIn("mouse_left", self.inp.held_inputs)
 
         # 6. Catch popup appears -> collects & finishes cycle!
@@ -88,14 +91,9 @@ class TestTasksAndOrchestrator(unittest.TestCase):
     def test_fishing_empty_water_moves_spot_and_fail_retries_same_shadow(self) -> None:
         self.cfg.data["tasks"]["fishing"].update(
             {
-                "detect_fish_shadow": True,
-                "shadow_scan_sec": 1.0,
-                "bite_timeout_sec": 5.0,
-                "empty_spot_timeouts": 2,
-                "max_retries_per_spot": 3,
+                "auto_cast": True,
                 "auto_move_spots": True,
-                "spot_move_axis": "horizontal",
-                "spot_face_water_key": "w",
+                "bite_timeout_sec": 5.0,
                 "cooldown_sec": 0.5,
             }
         )
@@ -103,14 +101,14 @@ class TestTasksAndOrchestrator(unittest.TestCase):
         task.reset()
         t = 100.0
 
-        # Empty water (fish_shadow=False) -> moves to next spot after shadow_scan_sec without wasting 18s!
+        # Empty water (fish_shadow=False) -> moves to next spot after 1.6s scan!
         self.assertEqual(task.step(Frame(1366, 768, mock_signals={"fish_shadow": False}), now=t), "scanning_spot")
-        t += 1.2
+        t += 1.7
         self.assertEqual(task.step(Frame(1366, 768, mock_signals={"fish_shadow": False}), now=t), "moving_spot")
         t += 0.2
         self.assertEqual(task.step(Frame(1366, 768), now=t), "cooldown")
         self.assertEqual(task.metrics.extra["spots_moved"], 1)
-        self.assertEqual([e["target"] for e in self.inp.history[-2:]], ["d", "w"])
+        self.assertEqual(self.inp.history[-1]["target"], "d")
 
         # At new spot, shadow found -> bite -> fail popup -> retries casting at SAME shadow!
         t += 1.0
@@ -134,116 +132,82 @@ class TestTasksAndOrchestrator(unittest.TestCase):
         t += 0.8
         self.assertEqual(task.step(Frame(1366, 768), now=t), "casting")
 
-    def test_fishing_assist_reel_icon_ai_struggle_vs_tired(self) -> None:
-        self.cfg.data["tasks"]["fishing"].update(
-            {
-                "fishing_mode": "assist_reel_only",
-                "reel_mode": "ai_tired_reel",
-                "use_splash_analysis": True,
-                "struggle_motion_thresh": 11.0,
-                "tired_motion_thresh": 6.0,
-                "tired_confirm_sec": 0.2,
-                "red_line_threshold": 0.0022,
-                "red_line_safe_ratio": 0.0010,
-            }
-        )
+    def test_fishing_manual_cast_assist_uses_maapetit_engine(self) -> None:
+        self.cfg.data["tasks"]["fishing"].update({"auto_cast": False, "initial_lift_sec": 1.10})
         task = FishingTask(self.cfg, self.vision, self.inp, self._log, self.db)
         task.reset()
         t = 100.0
 
-        # 1. Silently watches without touching mouse while no reel icon is present
-        self.assertEqual(task.step(Frame(1366, 768), now=t), "watching_reel_icon")
+        # 1. Silently watches without touching mouse while user casts manually
+        self.assertEqual(task.step(Frame(1366, 768), now=t), "watching_bite")
         self.assertEqual(len(self.inp.history), 0)
 
-        # 2. Reel-crank icon appears -> AI immediately takes over reeling!
+        # 2. Reel icon appears -> takes over with 1.10s hookset hold
         t += 0.5
         reel_frame = Frame(1366, 768, mock_signals={"templates": {"fishing_reel_icon.png": 0.86}})
         self.assertEqual(task.step(reel_frame, now=t), "reeling")
         self.assertIn("mouse_left", self.inp.held_inputs)
 
-        # 3. Fish struggles (high water splash motion = 15.0) -> AI IMMEDIATELY RELEASES hold!
-        t += 0.2
-        struggle_frame = Frame(
-            1366,
-            768,
-            mock_signals={"templates": {"fishing_reel_icon.png": 0.86}, "red_line_ratio": 0.0005, "water_motion": 15.0},
+        # 3. Past 1.10s, red line appears -> releases hold immediately
+        t += 1.2
+        red_frame = Frame(
+            1366, 768, mock_signals={"templates": {"fishing_reel_icon.png": 0.86}, "taut_red_line": [450, 260, 640, 340]}
         )
-        self.assertEqual(task.step(struggle_frame, now=t), "reeling")
+        self.assertEqual(task.step(red_frame, now=t), "reeling")
         self.assertNotIn("mouse_left", self.inp.held_inputs)
-        self.assertEqual(task.metrics.extra["fish_state"], "struggling")
         self.assertEqual(task.metrics.extra["tension_releases"], 1)
 
-        # 4. Fish gets tired (white line + calm water = 3.0) for >= 0.2s -> AI STARTS PULLING!
+        # 4. Clean for 2 frames -> resumes continuous hold
         t += 0.1
-        tired_frame = Frame(
-            1366,
-            768,
-            mock_signals={"templates": {"fishing_reel_icon.png": 0.86}, "red_line_ratio": 0.0002, "water_motion": 3.0},
-        )
-        self.assertEqual(task.step(tired_frame, now=t), "reeling")
-        self.assertNotIn("mouse_left", self.inp.held_inputs)  # confirming calm stability first
-        t += 0.25
-        self.assertEqual(task.step(tired_frame, now=t), "reeling")
+        clean_frame = Frame(1366, 768, mock_signals={"templates": {"fishing_reel_icon.png": 0.86}, "taut_red_line": False})
+        self.assertEqual(task.step(clean_frame, now=t), "reeling")
+        t += 0.1
+        self.assertEqual(task.step(clean_frame, now=t), "reeling")
         self.assertIn("mouse_left", self.inp.held_inputs)
-        self.assertEqual(task.metrics.extra["fish_state"], "tired")
-        self.assertEqual(task.metrics.extra["tired_pulls"], 1)
 
-        # 5. Reel icon vanishes for >= 1.6s -> AI releases mouse and returns to watching!
+        # 5. Reel icon vanishes for >= 1.6s -> releases mouse and returns to watching_bite!
         t += 1.7
-        self.assertEqual(task.step(Frame(1366, 768), now=t), "watching_reel_icon")
+        self.assertEqual(task.step(Frame(1366, 768), now=t), "watching_bite")
         self.assertNotIn("mouse_left", self.inp.held_inputs)
         self.assertEqual(task.metrics.cycles_completed, 1)
 
     def test_fishing_rapid_click_tap_icon_with_red_line_guard(self) -> None:
-        self.cfg.data["tasks"]["fishing"].update(
-            {
-                "fishing_mode": "assist_reel_only",
-                "reel_mode": "ai_tired_reel",
-                "tired_pull_style": "auto_detect",
-                "mash_tap_gap_sec": 0.045,
-                "mash_burst_clicks": 3,
-                "red_line_threshold": 0.0022,
-                "red_line_safe_ratio": 0.0010,
-            }
-        )
+        self.cfg.data["tasks"]["fishing"].update({"auto_cast": False})
         task = FishingTask(self.cfg, self.vision, self.inp, self._log, self.db)
         task.reset()
         t = 100.0
 
-        # 1. Rapid-click icon appears -> AI enters reeling in high-speed MASH mode and fires 3-click burst!
+        # 1. Rapid-click icon appears -> enters reeling in high-speed mash mode and fires 3-click burst!
         tap_frame = Frame(
             1366,
             768,
-            mock_signals={"templates": {"fishing_tap_icon.png": 0.88}, "red_line_ratio": 0.0002, "water_motion": 5.0},
+            mock_signals={"templates": {"fishing_tap_icon.png": 0.88}, "taut_red_line": False},
         )
         self.assertEqual(task.step(tap_frame, now=t), "reeling")
         self.assertNotIn("mouse_left", self.inp.held_inputs)
         self.assertEqual(task.metrics.extra["rapid_taps"], 3)
         self.assertEqual(self.inp.history[-1]["action"], "fast_tap")
 
-        # 2. Continues firing rapid burst while safe (even with water splash ripples!)
+        # 2. Continues firing rapid burst while safe
         t += 0.06
-        ripple_frame = Frame(
-            1366,
-            768,
-            mock_signals={"templates": {"fishing_tap_icon.png": 0.88}, "red_line_ratio": 0.0003, "water_motion": 14.0},
-        )
-        self.assertEqual(task.step(ripple_frame, now=t), "reeling")
+        self.assertEqual(task.step(tap_frame, now=t), "reeling")
         self.assertEqual(task.metrics.extra["rapid_taps"], 6)
 
-        # 3. Line turns RED -> stops clicking immediately so line never snaps!
+        # 3. Line turns RED -> stops bursting immediately (enters 60ms relief first!)
         t += 0.06
         red_frame = Frame(
             1366,
             768,
-            mock_signals={"templates": {"fishing_tap_icon.png": 0.88}, "red_line_ratio": 0.009, "water_motion": 12.0},
+            mock_signals={"templates": {"fishing_tap_icon.png": 0.88}, "taut_red_line": [450, 260, 640, 340]},
         )
         self.assertEqual(task.step(red_frame, now=t), "reeling")
-        self.assertEqual(task.metrics.extra["rapid_taps"], 6)  # did NOT click while red!
+        self.assertEqual(task.metrics.extra["rapid_taps"], 6)
         self.assertEqual(task.metrics.extra["fish_state"], "struggling")
 
-        # 4. Line cools back to white -> resumes rapid-clicking burst!
-        t += 0.08
+        # 4. Line cools clean for 2 frames -> resumes rapid-clicking burst!
+        t += 0.06
+        self.assertEqual(task.step(tap_frame, now=t), "reeling")
+        t += 0.06
         self.assertEqual(task.step(tap_frame, now=t), "reeling")
         self.assertEqual(task.metrics.extra["rapid_taps"], 9)
 
@@ -828,32 +792,15 @@ class TestTasksAndOrchestrator(unittest.TestCase):
         self.assertEqual(task.step(f3, now=13.5), "completed")
         self.assertEqual(self.inp.history[-1]["target"], "f")
 
-    def test_fishing_golden_shadow_priority_and_auto_eat(self) -> None:
-        self.cfg.data["tasks"]["fishing"].update(
-            {
-                "fishing_mode": "full_auto",
-                "detect_fish_shadow": True,
-                "golden_shadow_priority": True,
-                "auto_eat_stamina": True,
-                "stamina_low_threshold": 0.20,
-                "food_hotkey": "2",
-            }
-        )
+    def test_fishing_golden_shadow_priority(self) -> None:
         task = FishingTask(self.cfg, self.vision, self.inp, self._log, self.db)
         task.reset()
 
-        # Low stamina -> eats first before casting
-        f_eat = Frame(1366, 768, mock_signals={"stamina_ratio": 0.10, "fish_shadow": True})
-        self.assertEqual(task.step(f_eat, now=10.0), "eating_stamina")
-        self.assertEqual(task.metrics.extra["foods_eaten"], 1)
-        self.assertEqual(self.inp.history[-1]["target"], "2")
-
-        # Both golden and normal shadow present -> prioritizes golden!
+        # Both golden and normal shadow present -> always prioritizes golden!
         f_gold = Frame(
             1366,
             768,
             mock_signals={
-                "stamina_ratio": 0.85,
                 "golden_fish_shadow": {"rect": [650, 320, 70, 34], "confidence": 0.95},
                 "fish_shadow": {"rect": [200, 320, 60, 28], "confidence": 0.85},
             },
