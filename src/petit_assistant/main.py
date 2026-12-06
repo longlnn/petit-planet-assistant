@@ -7,12 +7,11 @@ import os
 from pathlib import Path
 import sys
 import threading
-import time
-import webbrowser
 
 from .calibrate.tool import RECOMMENDED_TEMPLATES, run_interactive_cli_calibrator
 from .companion.db import CompanionDB
 from .config import IS_FROZEN, PROJECT_ROOT, SEED_DATA_PATH, ConfigManager, seed_builtin_templates
+from .core.desktop_app import APP_PROFILE_DIRNAME, DesktopAppLauncher, focus_existing_app_window
 from .core.feedback import HudOverlay
 from .core.window_win import IS_WINDOWS, WindowManager
 from .tasks.runner import TaskOrchestrator
@@ -75,7 +74,14 @@ def _configure_hidden_streams(cfg_mgr: ConfigManager) -> None:
         sys.stderr = log_file
 
 
-def cmd_serve(cfg_mgr: ConfigManager, host: str, port: int, open_browser: bool, force_mock: bool) -> int:
+def cmd_serve(
+    cfg_mgr: ConfigManager,
+    host: str,
+    port: int,
+    open_browser: bool,
+    force_mock: bool,
+    prefer_browser_tab: bool = False,
+) -> int:
     _configure_hidden_streams(cfg_mgr)
     # Ensure writable runtime folders exist next to the EXE / project root and seed pre-bundled templates
     for rel_key in ("templates_dir", "logs_dir"):
@@ -83,6 +89,8 @@ def cmd_serve(cfg_mgr: ConfigManager, host: str, port: int, open_browser: bool, 
     seed_builtin_templates(cfg_mgr.resolve_path("templates_dir"), overwrite=False)
     db_path = cfg_mgr.resolve_path("db_path")
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    logs_dir = cfg_mgr.resolve_path("logs_dir")
+    app_profile_dir = db_path.parent / APP_PROFILE_DIRNAME
     seed_path = SEED_DATA_PATH
     db = CompanionDB(db_path=db_path, seed_path=seed_path)
     orchestrator = TaskOrchestrator(cfg_mgr, companion_db=db, use_mock=True if force_mock else None)
@@ -97,6 +105,8 @@ def cmd_serve(cfg_mgr: ConfigManager, host: str, port: int, open_browser: bool, 
     url = f"http://{host}:{port}"
     server_holder: dict[str, object] = {}
     shutdown_requested = threading.Event()
+    shutdown_lock = threading.Lock()
+    desktop_app_holder: dict[str, DesktopAppLauncher] = {}
 
     def _cleanup_all() -> None:
         try:
@@ -109,7 +119,11 @@ def cmd_serve(cfg_mgr: ConfigManager, host: str, port: int, open_browser: bool, 
         except Exception:
             pass
         try:
-            orchestrator.stop_task()
+            orchestrator.stop_task(emergency=True)
+        except Exception:
+            pass
+        try:
+            orchestrator.input_ctrl.release_all()
         except Exception:
             pass
         try:
@@ -122,16 +136,27 @@ def cmd_serve(cfg_mgr: ConfigManager, host: str, port: int, open_browser: bool, 
         except Exception:
             pass
         try:
-            pid_file = cfg_mgr.resolve_path("logs_dir") / "assistant.pid"
+            launcher = desktop_app_holder.get("launcher")
+            if launcher is not None:
+                launcher.close_all()
+        except Exception:
+            pass
+        try:
+            pid_file = logs_dir / "assistant.pid"
             if pid_file.exists():
                 pid_file.unlink()
         except Exception:
             pass
 
     def _request_shutdown() -> None:
-        shutdown_requested.set()
-        # Hard watchdog guarantees process + HUD exit within 1.0s even if any thread/driver stalls
-        threading.Timer(1.0, lambda: os._exit(0)).start()
+        with shutdown_lock:
+            if shutdown_requested.is_set():
+                return
+            shutdown_requested.set()
+        # Hard watchdog guarantees process + HUD + desktop window exit even if any thread/driver stalls
+        watchdog = threading.Timer(3.0, lambda: os._exit(0))
+        watchdog.daemon = True
+        watchdog.start()
         _cleanup_all()
         srv = server_holder.get("server")
         if srv is not None:
@@ -149,19 +174,34 @@ def cmd_serve(cfg_mgr: ConfigManager, host: str, port: int, open_browser: bool, 
             pass
         os._exit(0)
 
+    desktop_app = DesktopAppLauncher(
+        url=url,
+        profile_dir=app_profile_dir,
+        logs_dir=logs_dir,
+        on_window_closed=_request_shutdown,
+        prefer_browser_tab=prefer_browser_tab,
+    )
+    desktop_app_holder["launcher"] = desktop_app
+
     web_app = AssistantWebApp(cfg_mgr, db, orchestrator, on_shutdown=_request_shutdown, hud=hud)
     try:
         server = web_app.build_server(host=host, port=port)
     except OSError:
-        # Already running on this port — just open the Dashboard in browser
-        print(f"Petit Planet Assistant đã chạy sẵn tại {url}. Đang mở trình duyệt...")
+        # Already running on this port — bring the existing desktop app window to front (or open one)
+        print(f"Petit Planet Assistant đã chạy sẵn tại {url}. Đang mở cửa sổ ứng dụng...")
         if open_browser:
-            webbrowser.open(url)
+            if not focus_existing_app_window():
+                DesktopAppLauncher(
+                    url=url,
+                    profile_dir=app_profile_dir,
+                    logs_dir=logs_dir,
+                    on_window_closed=None,
+                    prefer_browser_tab=prefer_browser_tab,
+                ).launch()
         return 0
     server_holder["server"] = server
 
     try:
-        logs_dir = cfg_mgr.resolve_path("logs_dir")
         logs_dir.mkdir(parents=True, exist_ok=True)
         (logs_dir / "assistant.pid").write_text(str(os.getpid()), encoding="utf-8")
     except Exception:
@@ -171,12 +211,12 @@ def cmd_serve(cfg_mgr: ConfigManager, host: str, port: int, open_browser: bool, 
     print(f"  Petit Planet Assistant đang chạy tại: {url}")
     print(f"  Chế độ Dry-Run : {'BẬT (an toàn)' if orchestrator.input_ctrl.dry_run else 'TẮT (Live)'}")
     print(f"  Chế độ Backend : {'Mock / Preview' if orchestrator.is_mock_mode else 'Windows Live'}")
-    print("  Nhấn F12 (hoặc nút Đỏ trên Dashboard) để dừng khẩn cấp.")
-    print("  Bấm nút 'Tắt trợ lý' trên Dashboard (hoặc Ctrl+C) để thoát.")
+    print("  Nhấn F12 (hoặc nút Đỏ trên ứng dụng) để dừng khẩn cấp.")
+    print("  Đóng cửa sổ app (X) hoặc bấm '⏻ Tắt hẳn' để End Task toàn bộ.")
     print("============================================================")
 
     if open_browser:
-        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.4, desktop_app.launch).start()
 
     orchestrator.start_hotkey_listener()
     hud.start()
@@ -198,10 +238,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Petit Planet Assistant (CV Automation & Cozy Companion)")
     sub = parser.add_subparsers(dest="command")
 
-    p_serve = sub.add_parser("serve", help="Khởi chạy Dashboard Web & động cơ tự động hóa")
+    p_serve = sub.add_parser("serve", help="Khởi chạy ứng dụng & động cơ tự động hóa")
     p_serve.add_argument("--host", default=None, help="Host lắng nghe (mặc định 127.0.0.1)")
     p_serve.add_argument("--port", type=int, default=None, help="Cổng lắng nghe (mặc định 8765)")
-    p_serve.add_argument("--open", action="store_true", help="Tự mở trình duyệt sau khi khởi chạy")
+    p_serve.add_argument("--open", action="store_true", help="Tự mở cửa sổ Desktop App sau khi khởi chạy")
+    p_serve.add_argument("--browser", action="store_true", help="Mở bằng tab trình duyệt thay vì cửa sổ Desktop App riêng")
     p_serve.add_argument("--mock", action="store_true", help="Ép chạy chế độ Mock/Preview không cần cửa sổ game")
 
     sub.add_parser("calibrate", help="Mở công cụ chụp & cắt template ROI từ cửa sổ game Windows")
@@ -219,11 +260,19 @@ def main(argv: list[str] | None = None) -> int:
 
     host = getattr(args, "host", None) or cfg_mgr.data["app"].get("host", "127.0.0.1")
     port = getattr(args, "port", None) or int(cfg_mgr.data["app"].get("port", 8765))
-    # Auto-open browser when double-clicking the frozen Windows .exe with no CLI flags
+    # Auto-open standalone Desktop App window when double-clicking the frozen Windows .exe with no CLI flags
     default_open = IS_FROZEN and args.command is None
     open_browser = bool(getattr(args, "open", False)) or default_open
+    prefer_browser_tab = bool(getattr(args, "browser", False))
     force_mock = bool(getattr(args, "mock", False))
-    return cmd_serve(cfg_mgr, host=host, port=port, open_browser=open_browser, force_mock=force_mock)
+    return cmd_serve(
+        cfg_mgr,
+        host=host,
+        port=port,
+        open_browser=open_browser,
+        force_mock=force_mock,
+        prefer_browser_tab=prefer_browser_tab,
+    )
 
 
 if __name__ == "__main__":

@@ -7,10 +7,6 @@ on:
         description: "Tùy chọn: nhập tag để xuất bản luôn GitHub Release mới (vd: v1.0.3). Để trống nếu chỉ muốn build Artifact."
         required: false
         default: ""
-  push:
-    branches: [main, master]
-    tags:
-      - "v*"
 
 permissions:
   contents: write

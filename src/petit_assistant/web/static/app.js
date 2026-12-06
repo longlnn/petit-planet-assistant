@@ -101,14 +101,25 @@ document.getElementById("btn-emergency-stop").addEventListener("click", async ()
 });
 
 document.getElementById("btn-shutdown").addEventListener("click", async () => {
-  if (!confirm("Bạn muốn tắt hẳn tiến trình nền của Petit Planet Assistant?")) return;
+  if (!confirm("Tắt hoàn toàn Petit Planet Assistant (đóng cửa sổ app, tắt HUD và End Task mọi tiến trình nền)?")) return;
   try {
+    if (window.__pollTimer) clearInterval(window.__pollTimer);
+    if (window.__countdownTimer) clearInterval(window.__countdownTimer);
     await api("/api/system/shutdown", { method: "POST", body: "{}" });
-    document.getElementById("status-pill").textContent = "Đã tắt trợ lý";
+    document.getElementById("status-pill").textContent = "Đã tắt hoàn toàn";
     document.getElementById("status-pill").className = "pill pill-muted";
-    document.getElementById("status-message").textContent =
-      "Tiến trình nền đã dừng hoàn toàn. Bạn có thể đóng tab trình duyệt này.";
-    showToast("Đã tắt trợ lý thành công. Bạn có thể đóng tab này.");
+    const statusMsg = document.getElementById("status-message");
+    if (statusMsg) {
+      statusMsg.textContent = "Đã tắt toàn bộ ứng dụng, HUD và tiến trình nền. Cửa sổ sẽ tự đóng ngay...";
+    }
+    showToast("Đã tắt hoàn toàn ứng dụng!");
+    setTimeout(() => {
+      try {
+        window.close();
+        window.open("", "_self");
+        window.close();
+      } catch (_) {}
+    }, 120);
   } catch (err) {
     showToast("Lỗi khi tắt trợ lý: " + err.message);
   }
@@ -1713,8 +1724,8 @@ async function init() {
   drawCalibCanvas();
   renderLiveCountdowns();
   await Promise.all([pollStatus(), loadConfig(), loadCompanion(), loadFlowerWorkbench(), refreshWindowsList()]);
-  setInterval(pollStatus, 1500);
-  setInterval(() => {
+  window.__pollTimer = setInterval(pollStatus, 1500);
+  window.__countdownTimer = setInterval(() => {
     renderCropsOnly();
     renderLiveCountdowns();
   }, 1000);
