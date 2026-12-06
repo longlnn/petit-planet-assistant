@@ -117,7 +117,6 @@
     "stamina_bar_area": [0.02, 0.04, 0.24, 0.08],
     "hunger_zero_area": [0.775, 0.765, 0.055, 0.065],
     "food_slot_area": [0.825, 0.760, 0.060, 0.085],
-    "beacon_scan_area": [0.06, 0.05, 0.88, 0.55],
     "center_modal": [0.25, 0.20, 0.50, 0.60]
   },
   "tasks": {
@@ -225,15 +224,6 @@
       "template_threshold": 0.68,
       "pickup_cooldown_sec": 0.22,
       "route_loop": false
-    },
-    "beacon_nav": {
-      "enabled": true,
-      "sprint_enabled": true,
-      "auto_jump_obstacles": true,
-      "step_ms": 520,
-      "camera_gain": 175,
-      "arrival_miss_sec": 3.0,
-      "auto_interact_on_arrive": false
     }
   }
 }

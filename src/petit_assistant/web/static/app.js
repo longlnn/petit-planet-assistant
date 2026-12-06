@@ -192,7 +192,6 @@ async function startSelectedTask() {
   if (selectedQuickTask === "farming") return saveAndStartFarming();
   if (selectedQuickTask === "cooking") return saveAndStartCooking();
   if (selectedQuickTask === "explore_assist") return saveAndStartExplore();
-  if (selectedQuickTask === "beacon_nav") return saveAndStartBeacon();
   return startTask(selectedQuickTask || "daily_neighbors");
 }
 
@@ -249,28 +248,6 @@ async function saveAndStartExplore() {
   }
 }
 
-async function saveAndStartBeacon() {
-  try {
-    await api("/api/config", {
-      method: "POST",
-      body: JSON.stringify({
-        tasks: {
-          beacon_nav: {
-            step_ms: Number(document.getElementById("bcn-step-ms").value) || 520,
-            arrival_miss_sec: Number(document.getElementById("bcn-arrival-sec").value) || 3.0,
-            sprint_enabled: document.getElementById("bcn-sprint").checked,
-            auto_jump_obstacles: document.getElementById("bcn-jump").checked,
-            auto_interact_on_arrive: document.getElementById("bcn-interact").checked,
-          },
-        },
-      }),
-    });
-    await startTask("beacon_nav");
-  } catch (err) {
-    showToast("Không thể chạy Pin bản đồ 3D: " + err.message);
-  }
-}
-
 async function saveAndStartCooking() {
   try {
     const mode = document.getElementById("cook-mode").value;
@@ -304,8 +281,7 @@ async function saveAndStartCooking() {
 }
 
 function formatDishLabel(filename) {
-  if (!filename) return "Món đầu tiên";
-  if (filename === "cook_first_recipe.png") return "Món đầu (mẫu)";
+  if (!filename) return "Mặc định";
   const stem = filename.replace(/^dish_/i, "").replace(/\.png$/i, "");
   return stem.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) || filename;
 }
@@ -315,13 +291,11 @@ function renderDishGallery() {
   const hiddenInput = document.getElementById("cook-target-dish");
   if (!wrap || !hiddenInput) return;
   const selected = (hiddenInput.value || "").trim();
-  const dishFiles = (state.installedTemplates || []).filter(
-    (name) => name.startsWith("dish_") || name === "cook_first_recipe.png"
-  );
+  const dishFiles = (state.installedTemplates || []).filter((name) => name.startsWith("dish_"));
   const tiles = [
     `<div class="dish-tile ${selected === "" ? "selected" : ""}" onclick="selectDishTemplate('')">
        <div class="dish-thumb">⭐</div>
-       <div class="dish-label" title="Món đầu tiên mặc định">Món đầu tiên</div>
+       <div class="dish-label" title="Dùng vị trí chuột hoặc nút Nấu Ăn">Mặc định</div>
      </div>`,
   ];
   const bust = Date.now();
@@ -910,15 +884,6 @@ async function loadConfig() {
     document.getElementById("exp-auto-dialogue").checked = ex.auto_dialogue !== false;
     document.getElementById("exp-auto-eat").checked = Boolean(ex.auto_eat_stamina);
     document.getElementById("exp-route-loop").checked = Boolean(ex.route_loop);
-  }
-  // Sync inline Beacon Nav controls
-  const bn = state.config.tasks?.beacon_nav || {};
-  if (document.getElementById("bcn-step-ms")) {
-    document.getElementById("bcn-step-ms").value = bn.step_ms || 520;
-    document.getElementById("bcn-arrival-sec").value = bn.arrival_miss_sec || 3.0;
-    document.getElementById("bcn-sprint").checked = bn.sprint_enabled !== false;
-    document.getElementById("bcn-jump").checked = bn.auto_jump_obstacles !== false;
-    document.getElementById("bcn-interact").checked = Boolean(bn.auto_interact_on_arrive);
   }
   // Sync inline Beachcombing controls
   if (document.getElementById("beach-mode")) {

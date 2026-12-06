@@ -146,15 +146,36 @@ class BeachcombingTask(BaseTask):
         thresh = float(cfg.get("template_threshold", 0.72))
         pickup_gap = max(0.20, float(cfg.get("pickup_interval_sec", 0.45)))
         key = self.keybinds.get("interact", "f")
+        matcher = getattr(self.vision, "match_template_scaled", self.vision.match_template)
 
-        prompt = self.vision.match_template(frame, "interact_prompt.png", roi=interact_roi, threshold=thresh)
+        # Shared pickup detection: uses unified `pickup_label.png` (chữ "Nhặt") first,
+        # falling back gracefully to legacy `interact_prompt.png` or OCR "Nhặt"/"Nhat"/"Pick".
+        prompt = matcher(frame, "pickup_label.png", roi=interact_roi, threshold=thresh)
+        if not prompt.found and prompt.source == "missing_template":
+            prompt = matcher(frame, "interact_prompt.png", roi=interact_roi, threshold=thresh)
+        elif not prompt.found and (
+            "interact_prompt.png" in frame.mock_signals.get("templates", {})
+            or "interact_prompt.png" in self.vision.list_templates()
+        ):
+            alt = matcher(frame, "interact_prompt.png", roi=interact_roi, threshold=thresh)
+            if alt.found or alt.confidence > prompt.confidence:
+                prompt = alt
+
+        ocr_found = False
+        if not prompt.found and (self.vision.has_ocr or "ocr_text" in frame.mock_signals):
+            txt = self.vision.read_text(frame, roi=interact_roi).strip().lower()
+            if txt and any(kw in txt for kw in ("nhặt", "nhat", "nhật", "pick", "gather", "拾取", "捡")):
+                ocr_found = True
+
         self.metrics.extra["last_match_score"] = round(prompt.confidence, 3)
-        if prompt.source == "missing_template":
+        if ocr_found:
+            self.metrics.last_detection = "OCR chữ 'Nhặt'"
+        elif prompt.source == "missing_template":
             self.metrics.last_detection = "Không dùng mẫu (bấm nhặt tự động)"
         else:
-            self.metrics.last_detection = f"interact_prompt: {prompt.confidence:.2f} / {thresh:.2f}"
+            self.metrics.last_detection = f"{prompt.template_name}: {prompt.confidence:.2f} / {thresh:.2f}"
 
-        if prompt.found and (ts - self.last_interact_ts) >= 0.25:
+        if (prompt.found or ocr_found) and (ts - self.last_interact_ts) >= 0.25:
             self.input_ctrl.press(key, hold_ms=75)
             self.metrics.actions_performed += 1
             self.metrics.cycles_completed += 1

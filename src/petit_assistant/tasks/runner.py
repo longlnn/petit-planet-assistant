@@ -17,7 +17,6 @@ from ..core.vision import VisionEngine
 from ..core.window_win import IS_WINDOWS, MockWindowManager, WindowManager, is_user_admin
 from .base import BaseTask
 from .beachcombing import BeachcombingTask
-from .beacon_nav import BeaconNavTask
 from .cooking import CookingTask
 from .daily_neighbors import DailyNeighborsTask
 from .explore_assist import ExploreAssistTask
@@ -31,11 +30,11 @@ TASK_ORDER = (
     "explore_assist",
     "beachcombing",
     "farming",
-    "beacon_nav",
     "daily_neighbors",
 )
 LEGACY_TASK_ALIASES = {
     "home_gather": "explore_assist",
+    "beacon_nav": "explore_assist",
 }
 HUNGRY_OCR_KEYWORDS = (
     "没有力气",
@@ -170,9 +169,6 @@ class TaskOrchestrator:
                 self.add_log,
                 companion_db,
                 route_recorder=self.route_recorder,
-            ),
-            "beacon_nav": BeaconNavTask(
-                config_manager, self.vision, self.input_ctrl, self.add_log, companion_db
             ),
             "daily_neighbors": DailyNeighborsTask(
                 config_manager, self.vision, self.input_ctrl, self.add_log, companion_db
@@ -681,7 +677,6 @@ class TaskOrchestrator:
             "explore_assist": "THÁM HIỂM",
             "beachcombing": "BÃI BIỂN",
             "farming": "TRỒNG TRỌT",
-            "beacon_nav": "PIN BẢN ĐỒ",
             "daily_neighbors": "HẰNG NGÀY",
         }
         # Never block the HUD Win32 UI thread if a worker thread temporarily holds self._lock

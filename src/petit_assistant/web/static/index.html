@@ -63,7 +63,7 @@
           <!-- LEFT SIDEBAR: MODE SELECTOR + ONE-CLICK ROUTINE + GAME STATUS -->
           <aside class="sidebar-col">
             <div class="card sidebar-card">
-              <div class="section-label">Chế độ tự động <span class="kbd-hint" id="f7-count-badge">F7: 4/7 mục</span></div>
+              <div class="section-label">Chế độ tự động <span class="kbd-hint" id="f7-count-badge">F7: 4/6 mục</span></div>
               <div class="f7-subhint">Tick ô bên trái để chọn mục hiện lên HUD &amp; xoay nhanh bằng phím <code>F7</code>.</div>
               <div class="mode-list">
                 <div class="mode-row">
@@ -99,13 +99,6 @@
                   <button class="mode-pill" data-mode-pick="farming" onclick="selectQuickTask('farming')">
                     <span class="mode-name">🌾 Trồng trọt &amp; Tưới</span>
                     <span class="badge badge-mini" id="state-farming">idle</span>
-                  </button>
-                </div>
-                <div class="mode-row">
-                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="beacon_nav" onchange="saveHudTasks()" /></label>
-                  <button class="mode-pill" data-mode-pick="beacon_nav" onclick="selectQuickTask('beacon_nav')">
-                    <span class="mode-name">🗺️ Pin bản đồ 3D</span>
-                    <span class="badge badge-mini" id="state-beacon_nav">idle</span>
                   </button>
                 </div>
                 <div class="mode-row">
@@ -453,37 +446,7 @@
                 </div>
               </div>
 
-              <!-- 7. BEACON AUTO-WALK -->
-              <div class="card task-card" data-task="beacon_nav">
-                <div class="card-head">
-                  <h3>🗺️ Tự chạy theo Pin bản đồ 3D</h3>
-                  <span class="hint-tag">Tự xoay camera · Tự nhảy vượt đá</span>
-                </div>
-                <p class="desc">Đặt điểm ghim (Pin/Waypoint) trên bản đồ → bấm Chạy. Trợ lý tự hướng camera về Pin 3D, chạy nhanh, nhảy <code>Space</code> vượt rào và tự dừng khi tới đích.</p>
-
-                <div class="form-grid">
-                  <label>Nhịp mỗi bước chạy (ms)
-                    <input type="number" id="bcn-step-ms" value="520" min="200" max="1500" step="20" />
-                  </label>
-                  <label>Tự dừng khi Pin biến mất (giây)
-                    <input type="number" id="bcn-arrival-sec" value="3.0" min="1.0" max="10.0" step="0.5" />
-                  </label>
-                </div>
-
-                <div class="toggle-row">
-                  <label class="checkbox-inline"><input type="checkbox" id="bcn-sprint" checked /> 🏃 Giữ Shift chạy nhanh</label>
-                  <label class="checkbox-inline"><input type="checkbox" id="bcn-jump" checked /> 🦘 Tự nhảy Space vượt vật cản</label>
-                  <label class="checkbox-inline"><input type="checkbox" id="bcn-interact" /> ✨ Tới nơi tự nhấn F</label>
-                </div>
-
-                <div class="metrics-row mt-10" id="metrics-beacon_nav"></div>
-                <div class="card-actions">
-                  <button class="btn btn-primary" onclick="saveAndStartBeacon()">▶ Lưu &amp; Chạy theo Pin 3D</button>
-                  <button class="btn btn-secondary" onclick="stopTask()">⏹ Dừng</button>
-                </div>
-              </div>
-
-              <!-- 8. DAILY & NEIGHBORS -->
+              <!-- 7. DAILY & NEIGHBORS -->
               <div class="card task-card" data-task="daily_neighbors">
                 <div class="card-head">
                   <h3>💌 Nhiệm vụ hằng ngày &amp; Neighbors</h3>

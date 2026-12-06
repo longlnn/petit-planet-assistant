@@ -8,6 +8,7 @@
 - Nếu người dùng tự cắt ảnh riêng trong tab **Hiệu chỉnh**, ảnh tự cắt của người dùng luôn được giữ ưu tiên (không bị ghi đè).
 
 ### Các ảnh khuyên nên đưa vào sẵn
-- **Câu cá**: `fishing_bite.png`, `fishing_tool_tab.png`, `fishing_catch_ok.png`, `fishing_fail.png`, `fishing_reel_icon.png`
-- **Thám hiểm & Bãi biển**: `interact_prompt.png`, `pickup_label.png`, `harvest_label.png`, `dialogue_next.png`
-- **Nấu ăn**: `cook_button.png`, `cook_esc_prompt.png`, `cook_confirm.png`, `cook_first_recipe.png`, và các món ăn `dish_*.png`
+- **Câu cá**: `fishing_bite.png`
+- **Nhặt / Hái dùng chung (Bãi biển & Thám hiểm)**: `pickup_label.png` (chữ Nhặt), `harvest_label.png` (chữ Hái), `dialogue_next.png`
+- **Nấu ăn**: `cook_button.png`, `cook_esc_prompt.png`, `cook_confirm.png`, và các ảnh món ăn `dish_*.png`
+- **Trồng trọt / Hằng ngày / Tự ăn**: `farm_water.png`, `farm_plant.png`, `claim_reward.png`, `hunger_zero.png`, `food_empty.png`

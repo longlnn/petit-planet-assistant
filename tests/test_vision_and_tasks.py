@@ -217,8 +217,8 @@ class TestTasksAndOrchestrator(unittest.TestCase):
         task = BeachcombingTask(self.cfg, self.vision, self.inp, self._log, self.db)
         task.reset()
 
-        # Pickup prompt
-        f1 = Frame(1920, 1080, mock_signals={"templates": {"interact_prompt.png": 0.88}})
+        # Shared pickup prompt (`pickup_label.png` chữ "Nhặt" + OCR fallback)
+        f1 = Frame(1920, 1080, mock_signals={"templates": {"pickup_label.png": 0.88}})
         self.assertEqual(task.step(f1, now=10.0), "picked")
         self.assertEqual(task.metrics.extra["items_picked"], 1)
 
@@ -226,6 +226,11 @@ class TestTasksAndOrchestrator(unittest.TestCase):
         f2 = Frame(1920, 1080, mock_signals={})
         self.assertEqual(task.step(f2, now=12.0), "patrolling")
         self.assertEqual(task.metrics.extra["patrol_steps"], 1)
+
+        # OCR 'Nhặt' also triggers pickup on beach!
+        f3 = Frame(1280, 720, mock_signals={"ocr_text": "[F] Nhặt Vỏ sò"})
+        self.assertEqual(task.step(f3, now=12.5), "picked")
+        self.assertEqual(task.metrics.extra["items_picked"], 2)
 
     def test_beachcombing_recorded_route_replay_and_pickup(self) -> None:
         from petit_assistant.core.route_recorder import RouteRecorder
@@ -767,30 +772,6 @@ class TestTasksAndOrchestrator(unittest.TestCase):
         self.assertEqual(task.step(f_low, now=20.0), "ate_food")
         self.assertEqual(task.metrics.extra["foods_eaten"], 1)
         self.assertEqual(self.inp.history[-1]["target"], "1")
-
-    def test_beacon_nav_tracks_jumps_and_completes_on_arrival(self) -> None:
-        from petit_assistant.tasks.beacon_nav import BeaconNavTask
-
-        self.cfg.data["tasks"]["beacon_nav"].update(
-            {"sprint_enabled": True, "auto_jump_obstacles": True, "arrival_miss_sec": 2.0, "auto_interact_on_arrive": True}
-        )
-        task = BeaconNavTask(self.cfg, self.vision, self.inp, self._log, self.db)
-        task.reset()
-
-        # Beacon seen off to right -> runs with w+shift and steers camera
-        f1 = Frame(1366, 768, mock_signals={"map_beacon": {"rect": [1050, 180, 32, 40], "confidence": 0.9}})
-        self.assertEqual(task.step(f1, now=10.0), "running_to_beacon")
-        self.assertEqual(task.metrics.extra["steps_taken"], 1)
-
-        # Next frame has stuck low motion -> jumps Space
-        f2 = Frame(1366, 768, mock_signals={"scene_motion": 0.5, "map_beacon": {"rect": [680, 180, 32, 40]}})
-        self.assertEqual(task.step(f2, now=10.8), "jumping")
-        self.assertEqual(task.metrics.extra["jumps"], 1)
-
-        # Beacon vanishes past arrival_miss_sec -> completes and presses interact
-        f3 = Frame(1366, 768, mock_signals={"map_beacon": False})
-        self.assertEqual(task.step(f3, now=13.5), "completed")
-        self.assertEqual(self.inp.history[-1]["target"], "f")
 
     def test_fishing_golden_shadow_priority(self) -> None:
         task = FishingTask(self.cfg, self.vision, self.inp, self._log, self.db)
