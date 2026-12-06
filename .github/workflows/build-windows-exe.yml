@@ -58,6 +58,9 @@ jobs:
           }
           $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } elseif ($env:INPUT_TAG) { $env:INPUT_TAG.Trim() } else { "" }
           $ver = if ($tag) { $tag } else { "dev" }
+          if ($tag) {
+            Set-Content -Path "dist/PetitPlanetAssistant/VERSION.txt" -Value $tag -Encoding utf8 -NoNewline
+          }
           $zipName = "PetitPlanetAssistant-$ver-win-x64.zip"
           Compress-Archive -Path dist/PetitPlanetAssistant/* -DestinationPath "dist/$zipName" -Force
           "ZIP_NAME=$zipName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append

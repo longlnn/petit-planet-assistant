@@ -20,6 +20,7 @@ from ..companion.flowers import (
     generate_optimal_layout,
 )
 from ..config import BUNDLE_ROOT, IS_FROZEN, ConfigManager, seed_builtin_templates
+from ..core.updater import AppUpdater
 from ..tasks.runner import TaskOrchestrator
 
 STATIC_DIR = (BUNDLE_ROOT / "web" / "static") if IS_FROZEN else (Path(__file__).resolve().parent / "static")
@@ -35,12 +36,14 @@ class AssistantWebApp:
         orchestrator: TaskOrchestrator,
         on_shutdown: Callable[[], None] | None = None,
         hud: Any = None,
+        updater: AppUpdater | None = None,
     ) -> None:
         self.config_manager = config_manager
         self.db = db
         self.orchestrator = orchestrator
         self.on_shutdown = on_shutdown
         self.hud = hud
+        self.updater = updater if updater is not None else AppUpdater(on_request_shutdown=on_shutdown)
 
     @staticmethod
     def _json_resp(payload: Any, status: int = HTTPStatus.OK) -> tuple[int, str, bytes]:
@@ -132,6 +135,8 @@ class AssistantWebApp:
                     "timers": compute_live_timers(),
                 }
             )
+        if path == "/api/update/status":
+            return self._json_resp(self.updater.get_status())
         if path == "/api/snapshots":
             return self._json_resp({"snapshots": self.orchestrator.list_snapshots()})
         if path.startswith("/api/templates/"):
@@ -165,6 +170,11 @@ class AssistantWebApp:
 
     def _handle_post(self, path: str, body: dict[str, Any]) -> tuple[int, str, bytes]:
         # --- Bot control ---
+        if path == "/api/update/check":
+            return self._json_resp(self.updater.check(force=True))
+        if path == "/api/update/apply":
+            self.orchestrator.stop_task()
+            return self._json_resp(self.updater.start_update(force_reinstall=bool(body.get("force", False))))
         if path == "/api/system/shutdown":
             self.orchestrator.stop_task()
             if self.on_shutdown is not None:

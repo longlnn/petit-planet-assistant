@@ -1459,6 +1459,117 @@ async function toggleFlowerCollected(flowerId) {
   }
 }
 
+// ---------- GitHub Auto-Updater ----------
+let updatePollTimer = null;
+
+function renderUpdateStatus(st) {
+  if (!st) return;
+  const pill = document.getElementById("btn-update-pill");
+  const badge = document.getElementById("upd-ver-badge");
+  const msgEl = document.getElementById("upd-status-msg");
+  const progWrap = document.getElementById("upd-progress-wrap");
+  const progFill = document.getElementById("upd-progress-fill");
+  const applyBtn = document.getElementById("btn-apply-update");
+  const checkBtn = document.getElementById("btn-check-update");
+
+  const cur = st.current_version || "v1.0.11";
+  const latest = st.latest_version || "";
+  if (badge) {
+    badge.textContent = st.update_available && latest ? `${cur} → ${latest}` : cur;
+    badge.className = st.update_available ? "badge badge-ready" : "badge";
+  }
+  if (pill) {
+    if (st.state === "downloading" || st.state === "extracting" || st.state === "applying") {
+      pill.textContent = `⬇️ ${st.progress_pct || 0}%`;
+      pill.style.borderColor = "var(--accent)";
+      pill.style.color = "var(--accent)";
+    } else if (st.update_available && latest) {
+      pill.textContent = `⬆ Bản mới ${latest}`;
+      pill.style.borderColor = "var(--accent)";
+      pill.style.color = "var(--accent)";
+    } else {
+      pill.textContent = `🔄 ${cur}`;
+      pill.style.borderColor = "";
+      pill.style.color = "";
+    }
+  }
+  if (msgEl) msgEl.textContent = st.message || "";
+
+  const busy = st.state === "downloading" || st.state === "extracting" || st.state === "applying";
+  if (progWrap && progFill) {
+    progWrap.classList.toggle("hidden", !busy);
+    progFill.style.width = `${Math.max(0, Math.min(100, Number(st.progress_pct || 0)))}%`;
+  }
+  if (checkBtn) checkBtn.disabled = busy || st.state === "checking";
+  if (applyBtn) {
+    applyBtn.disabled = busy;
+    applyBtn.textContent = busy
+      ? `⏳ ${st.progress_pct || 0}%...`
+      : st.update_available
+        ? `⬇️ Tải ${latest}`
+        : "⬇️ Tải đè bản mới";
+  }
+
+  if (busy && !updatePollTimer) {
+    updatePollTimer = setInterval(pollUpdateStatus, 600);
+  } else if (!busy && updatePollTimer) {
+    clearInterval(updatePollTimer);
+    updatePollTimer = null;
+  }
+}
+
+async function pollUpdateStatus() {
+  try {
+    const st = await api("/api/update/status");
+    renderUpdateStatus(st);
+  } catch (_) {}
+}
+
+async function checkForUpdates(showNotify = false) {
+  try {
+    const st = await api("/api/update/check", { method: "POST", body: "{}" });
+    renderUpdateStatus(st);
+    if (showNotify && st.message) showToast(st.message);
+  } catch (err) {
+    if (showNotify) showToast("Lỗi kiểm tra cập nhật: " + err.message);
+  }
+}
+
+async function applyAutoUpdate() {
+  try {
+    const curSt = await api("/api/update/status");
+    const targetVer = curSt.latest_version || "mới nhất";
+    if (
+      !confirm(
+        `Tự động tải phiên bản ${targetVer} từ GitHub, ghi đè ứng dụng cũ và tự khởi động lại?\n(Cài đặt, lịch sử và ảnh mẫu của bạn được giữ nguyên 100%)`
+      )
+    ) {
+      return;
+    }
+    const st = await api("/api/update/apply", {
+      method: "POST",
+      body: JSON.stringify({ force: !curSt.update_available }),
+    });
+    renderUpdateStatus(st);
+    showToast(st.message || "Đang tải bản cập nhật...");
+  } catch (err) {
+    showToast("Lỗi khi cập nhật: " + err.message);
+  }
+}
+
+async function handleTopUpdateClick() {
+  try {
+    const st = await api("/api/update/status");
+    if (st.update_available) {
+      await applyAutoUpdate();
+    } else {
+      await checkForUpdates(true);
+    }
+  } catch (_) {
+    await checkForUpdates(true);
+  }
+}
+
 // ---------- Polling & Init ----------
 async function pollStatus() {
   try {
@@ -1470,7 +1581,9 @@ async function pollStatus() {
 async function init() {
   drawCalibCanvas();
   renderLiveCountdowns();
-  await Promise.all([pollStatus(), loadConfig(), loadCompanion(), loadFlowerWorkbench(), refreshWindowsList()]);
+  await Promise.all([pollStatus(), loadConfig(), loadCompanion(), loadFlowerWorkbench(), refreshWindowsList(), pollUpdateStatus()]);
+  // Silently check GitHub Releases for a newer version 2.5s after app opens
+  setTimeout(() => checkForUpdates(false), 2500);
   window.__pollTimer = setInterval(pollStatus, 1500);
   window.__countdownTimer = setInterval(() => {
     renderCropsOnly();
