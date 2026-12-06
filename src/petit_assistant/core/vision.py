@@ -925,8 +925,8 @@ class VisionEngine:
 
         best_seg: tuple[int, int, int, int] | None = None
         best_len = 0.0
-        for item in lines:
-            lx1, ly1, lx2, ly2 = (int(v) for v in item[0])
+        for seg_arr in np.asarray(lines).reshape(-1, 4):
+            lx1, ly1, lx2, ly2 = int(seg_arr[0]), int(seg_arr[1]), int(seg_arr[2]), int(seg_arr[3])
             seg_len = math.hypot(lx2 - lx1, ly2 - ly1)
             if seg_len > best_len:
                 best_len = seg_len
