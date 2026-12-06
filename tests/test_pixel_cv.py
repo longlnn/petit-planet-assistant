@@ -305,6 +305,43 @@ class TestPurePixelPipelines(unittest.TestCase):
         cv2.line(f_eat, (1104, 562), (1074, 592), (235, 235, 235), 3)
         self.assertTrue(pixel_cv.detect_food_slot_empty_pixel(f_eat).found)
 
+        # 8. Real-BGR FishingTask + fishing_cv (ocean shadows + cast reticle + red line + JSON status serialization!)
+        from petit_assistant.core import fishing_cv
+
+        # 1920x1080 ocean frame with dark navy fish shadow & solid white aiming ring
+        ocean_1080 = np.full((1080, 1920, 3), (185, 130, 35), dtype=np.uint8)
+        cv2.ellipse(ocean_1080, (960, 480), (42, 18), 0, 0, 360, (95, 55, 18), -1)
+        cands = fishing_cv.detect_fish_shadows_advanced(ocean_1080, target_quality="gold_priority")
+        for c in cands:
+            self.assertIs(type(c.cx), float)
+            self.assertIs(type(c.cy), float)
+            self.assertTrue(all(type(v) is int for v in c.box))
+        # Reticle white ring + red invalid ring + full FishingTask.step() on real BGR frames
+        ret_frame = ocean_1080.copy()
+        cv2.ellipse(ret_frame, (960, 480), (88, 54), 0, 0, 360, (245, 245, 245), 4)
+        cv2.circle(ret_frame, (960, 480), 8, (245, 245, 245), -1)
+        ret = fishing_cv.detect_cast_reticle(ret_frame)
+        if ret is not None:
+            self.assertIs(type(ret.cx), int)
+            self.assertIs(type(ret.cy), int)
+
+        cfg, vision, inp, logs = self._make_env()
+        ftask = FishingTask(cfg, vision, inp, lambda lv, t, m: logs.append(m))
+        ftask.reset()
+        t = 500.0
+        ftask.step(Frame(width=1920, height=1080, image=ocean_1080), now=t)
+        ftask.step(Frame(width=1920, height=1080, image=ret_frame), now=t + 0.1)
+        # Ensure taut red line + diagnostics + JSON serialization never raise numpy.int32 TypeError
+        f_taut = ocean_1080.copy()
+        cv2.line(f_taut, (520, 320), (1120, 490), (42, 42, 250), 3)
+        seg = vision.detect_taut_red_line(Frame(width=1920, height=1080, image=f_taut))
+        if seg is not None:
+            self.assertTrue(all(type(v) is int for v in seg))
+        diag = pixel_cv.run_pixel_diagnostics(f_bite)
+        code, _, raw = AssistantWebApp._json_resp({"diag": diag, "np_int32": np.int32(42)})
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(raw.decode("utf-8"))["np_int32"], 42)
+
 
 if __name__ == "__main__":
     unittest.main()

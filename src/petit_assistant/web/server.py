@@ -46,8 +46,18 @@ class AssistantWebApp:
         self.updater = updater if updater is not None else AppUpdater(on_request_shutdown=on_shutdown)
 
     @staticmethod
+    def _json_default(obj: Any) -> Any:
+        if hasattr(obj, "item") and callable(obj.item):
+            return obj.item()
+        raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+    @staticmethod
     def _json_resp(payload: Any, status: int = HTTPStatus.OK) -> tuple[int, str, bytes]:
-        return int(status), "application/json; charset=utf-8", json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        return (
+            int(status),
+            "application/json; charset=utf-8",
+            json.dumps(payload, ensure_ascii=False, default=AssistantWebApp._json_default).encode("utf-8"),
+        )
 
     def _serve_static(self, rel_path: str) -> tuple[int, str, bytes]:
         target = (STATIC_DIR / rel_path.lstrip("/")).resolve()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import threading
 import time
 from typing import Any
@@ -680,11 +681,16 @@ class TaskOrchestrator:
             try:
                 self.step_once()
             except Exception as exc:
+                import traceback
+
+                tb = traceback.extract_tb(exc.__traceback__)
+                loc = f" ({Path(tb[-1].filename).name}:{tb[-1].lineno})" if tb else ""
+                err_txt = f"{type(exc).__name__}: {exc}{loc}"
                 self.input_ctrl.release_all()
                 with self._lock:
                     self.status = BotStatus.ERROR
-                    self.status_message = f"Lỗi runtime: {exc}"
-                    self.add_log("error", self.active_task_name or "system", str(exc))
+                    self.status_message = f"Lỗi runtime: {err_txt}"
+                    self.add_log("error", self.active_task_name or "system", err_txt)
                     self._stop_event.set()
                 break
             # High-speed tick: 45 FPS during fishing reeling (instant red-pixel release/resume!) & 40 FPS explore pickup!

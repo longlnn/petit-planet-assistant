@@ -15,6 +15,12 @@ class Rect:
     width: int
     height: int
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "x", int(self.x))
+        object.__setattr__(self, "y", int(self.y))
+        object.__setattr__(self, "width", int(self.width))
+        object.__setattr__(self, "height", int(self.height))
+
     @property
     def left(self) -> int:
         return self.x
@@ -59,6 +65,12 @@ class Frame:
     origin_y: int = 0
     mock_signals: dict[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        self.width = int(self.width)
+        self.height = int(self.height)
+        self.origin_x = int(self.origin_x)
+        self.origin_y = int(self.origin_y)
+
 
 @dataclass
 class MatchResult:
@@ -67,6 +79,10 @@ class MatchResult:
     rect: Rect | None = None
     template_name: str = ""
     source: str = "template"
+
+    def __post_init__(self) -> None:
+        self.found = bool(self.found)
+        self.confidence = float(self.confidence)
 
     @property
     def center(self) -> tuple[int, int] | None:

@@ -201,11 +201,12 @@ class InputController(ABC):
             self._raw_up(binding)
 
     def click_at(self, screen_x: int, screen_y: int, button: str = "mouse_left") -> None:
+        ix, iy = int(screen_x), int(screen_y)
         self._pace()
-        self._record("click_at", button, x=screen_x, y=screen_y)
+        self._record("click_at", button, x=ix, y=iy)
         if self.dry_run:
             return
-        self._raw_move(screen_x, screen_y)
+        self._raw_move(ix, iy)
         time.sleep(0.08)
         self._raw_down(button)
         time.sleep(0.09)
@@ -221,28 +222,30 @@ class InputController(ABC):
         rel_dy: int = 0,
     ) -> None:
         """Hold cast button, steer 3D cast reticle via relative mouse delta, then release to cast."""
+        ix, iy, ih = int(screen_x), int(screen_y), int(hold_ms)
+        rdx, rdy = int(rel_dx), int(rel_dy)
         self._pace()
         self._record(
             "aim_and_cast",
             button,
-            x=screen_x,
-            y=screen_y,
-            hold_ms=hold_ms,
-            rel_dx=int(rel_dx),
-            rel_dy=int(rel_dy),
+            x=ix,
+            y=iy,
+            hold_ms=ih,
+            rel_dx=rdx,
+            rel_dy=rdy,
         )
         if self.dry_run:
             return
         self._raw_down(button)
         self.held_inputs.add(button)
         try:
-            total_s = max(0.18, hold_ms / 1000.0)
-            if rel_dx != 0 or rel_dy != 0:
+            total_s = max(0.18, ih / 1000.0)
+            if rdx != 0 or rdy != 0:
                 pre_s = min(0.18, total_s * 0.45)
                 time.sleep(pre_s)
                 steps = 3
-                step_dx = int(round(rel_dx / steps))
-                step_dy = int(round(rel_dy / steps))
+                step_dx = int(round(rdx / steps))
+                step_dy = int(round(rdy / steps))
                 for _ in range(steps):
                     self._raw_move_relative(step_dx, step_dy)
                     time.sleep(0.035)

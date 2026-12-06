@@ -683,13 +683,13 @@ class VisionEngine:
         pad = max_dim + 12
         boxes: list[tuple[int, int, int, int]] = []
         for lbl in range(1, num_g):
-            gx, gy, gw, gh, _ = stats_g[lbl]
+            gx, gy, gw, gh = int(stats_g[lbl, 0]), int(stats_g[lbl, 1]), int(stats_g[lbl, 2]), int(stats_g[lbl, 3])
             if int(cv2.countNonZero(gold_half[gy : gy + gh, gx : gx + gw])) < 8:
                 continue
-            x0 = max(0, int(gx) * 2 - pad)
-            y0 = max(0, int(gy) * 2 - pad)
-            x1 = min(cw, int(gx + gw) * 2 + pad)
-            y1 = min(ch, int(gy + gh) * 2 + pad)
+            x0 = max(0, gx * 2 - pad)
+            y0 = max(0, gy * 2 - pad)
+            x1 = min(cw, (gx + gw) * 2 + pad)
+            y1 = min(ch, (gy + gh) * 2 + pad)
             boxes.append((x0, y0, x1, y1))
 
         if not boxes:
@@ -933,7 +933,7 @@ class VisionEngine:
         near_proj = proj[near]
         if near_proj.size < 25:
             return None
-        bin_idx = np.clip((near_proj / best_len * 9).astype(np.int32), 0, 8)
+        bin_idx = np.clip((near_proj / best_len * 9).astype(np.intp), 0, 8)
         counts = np.bincount(bin_idx, minlength=9)
         short_seg = best_len < (130.0 * scale)
         min_bin_px = 4 if short_seg else 5
@@ -941,7 +941,7 @@ class VisionEngine:
         if int(np.sum(counts >= min_bin_px)) < min_active_bins:
             return None
 
-        return (ox + x1, oy + y1, ox + x2, oy + y2)
+        return (int(ox + x1), int(oy + y1), int(ox + x2), int(oy + y2))
 
     def hsv_color_ratio(
         self,

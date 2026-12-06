@@ -329,16 +329,16 @@ def detect_fish_shadows_advanced(
         grouped = cv2.dilate(fish_px, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (23, 23)))
         num, labels, stats, _ = cv2.connectedComponentsWithStats(grouped)
         for lbl in range(1, num):
-            x, y, bw, bh, _ = stats[lbl]
+            x, y, bw, bh = int(stats[lbl, 0]), int(stats[lbl, 1]), int(stats[lbl, 2]), int(stats[lbl, 3])
             if max(bw, bh) > 200:
                 continue
             sub_raw = (fish_px[y : y + bh, x : x + bw] > 0) & (labels[y : y + bh, x : x + bw] == lbl)
             raw_px = int(np.sum(sub_raw))
-            if raw_px < 75 or raw_px > 4500 or _is_shore_attached(int(x), int(y), int(bw), int(bh), sub_raw):
+            if raw_px < 75 or raw_px > 4500 or _is_shore_attached(x, y, bw, bh, sub_raw):
                 continue
             ys, xs = np.nonzero(sub_raw)
-            cx = x + float(np.mean(xs))
-            cy = y + float(np.mean(ys))
+            cx = float(x) + float(np.mean(xs))
+            cy = float(y) + float(np.mean(ys))
             peak_dg = float(np.percentile(g_drop[y + ys, x + xs], 90))
             peak_rel = float(np.percentile(g_rel_drop[y + ys, x + xs], 90))
             med_dh = float(np.median(h_shift[y + ys, x + xs]))
@@ -349,8 +349,8 @@ def detect_fish_shadows_advanced(
             if body_v_med > ocean_v_med + 25.0:
                 continue
             pad_r = max(28, int(max(bw, bh) * 0.55) + 14)
-            rxs = np.clip(np.round(cx + pad_r * _RING24_COS).astype(int), 0, w - 1)
-            rys = np.clip(np.round(cy + pad_r * _RING24_SIN).astype(int), 0, h - 1)
+            rxs = np.clip(np.round(cx + pad_r * _RING24_COS).astype(np.intp), 0, w - 1)
+            rys = np.clip(np.round(cy + pad_r * _RING24_SIN).astype(np.intp), 0, h - 1)
             oc_ring = ocean[rys, rxs] > 0
             if float(np.mean(oc_ring)) < 0.50:
                 continue
@@ -389,19 +389,19 @@ def detect_fish_shadows_advanced(
         d_grouped = cv2.dilate(day_px, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19)))
         d_num, d_labels, d_stats, _ = cv2.connectedComponentsWithStats(d_grouped)
         for lbl in range(1, d_num):
-            x, y, bw, bh, _ = d_stats[lbl]
+            x, y, bw, bh = int(d_stats[lbl, 0]), int(d_stats[lbl, 1]), int(d_stats[lbl, 2]), int(d_stats[lbl, 3])
             if max(bw, bh) > 220:
                 continue
             sub_raw = (day_px[y : y + bh, x : x + bw] > 0) & (d_labels[y : y + bh, x : x + bw] == lbl)
             raw_px = int(np.sum(sub_raw))
-            if raw_px < 95 or raw_px > 5000 or _is_shore_attached(int(x), int(y), int(bw), int(bh), sub_raw):
+            if raw_px < 95 or raw_px > 5000 or _is_shore_attached(x, y, bw, bh, sub_raw):
                 continue
             ys, xs = np.nonzero(sub_raw)
-            cx = x + float(np.mean(xs))
-            cy = y + float(np.mean(ys))
+            cx = float(x) + float(np.mean(xs))
+            cy = float(y) + float(np.mean(ys))
             pad_r = max(28, int(max(bw, bh) * 0.55) + 14)
-            rxs = np.clip(np.round(cx + pad_r * _RING24_COS).astype(int), 0, w - 1)
-            rys = np.clip(np.round(cy + pad_r * _RING24_SIN).astype(int), 0, h - 1)
+            rxs = np.clip(np.round(cx + pad_r * _RING24_COS).astype(np.intp), 0, w - 1)
+            rys = np.clip(np.round(cy + pad_r * _RING24_SIN).astype(np.intp), 0, h - 1)
             if float(np.mean(ocean[rys, rxs] > 0)) < 0.65:
                 continue
             ring_v_p25 = float(np.percentile(vv[rys, rxs], 25))
@@ -440,7 +440,7 @@ def detect_fish_shadows_advanced(
         g_grouped = cv2.dilate(gold_px, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19)))
         g_num, g_labels, g_stats, _ = cv2.connectedComponentsWithStats(g_grouped)
         for lbl in range(1, g_num):
-            x, y, bw, bh, _ = g_stats[lbl]
+            x, y, bw, bh = int(g_stats[lbl, 0]), int(g_stats[lbl, 1]), int(g_stats[lbl, 2]), int(g_stats[lbl, 3])
             if max(bw, bh) > 210:
                 continue
             sub_raw = (gold_px[y : y + bh, x : x + bw] > 0) & (g_labels[y : y + bh, x : x + bw] == lbl)
@@ -448,9 +448,11 @@ def detect_fish_shadows_advanced(
             if raw_px < 12 or raw_px > 4500:
                 continue
             ys, xs = np.nonzero(sub_raw)
-            cx = x + float(np.mean(xs))
-            cy = y + float(np.mean(ys))
-            if float(dist_from_shore[int(round(cy)), int(round(cx))]) < 34.0:
+            cx = float(x) + float(np.mean(xs))
+            cy = float(y) + float(np.mean(ys))
+            iy_c = max(0, min(h - 1, int(round(cy))))
+            ix_c = max(0, min(w - 1, int(round(cx))))
+            if float(dist_from_shore[iy_c, ix_c]) < 34.0:
                 continue
             med_s = float(np.median(ss[y + ys, x + xs]))
             p90_s = float(np.percentile(ss[y + ys, x + xs], 90))
@@ -462,8 +464,8 @@ def detect_fish_shadows_advanced(
             if not ((peak_gold >= 6.0 and peak_gb >= 40.0) or (peak_v >= 210.0 and peak_gold >= 2.5 and peak_gb >= 32.0)):
                 continue
             pad_r = max(30, int(max(bw, bh) * 0.58) + 14)
-            rxs = np.clip(np.round(cx + pad_r * _RING24_COS).astype(int), 0, w - 1)
-            rys = np.clip(np.round(cy + pad_r * _RING24_SIN).astype(int), 0, h - 1)
+            rxs = np.clip(np.round(cx + pad_r * _RING24_COS).astype(np.intp), 0, w - 1)
+            rys = np.clip(np.round(cy + pad_r * _RING24_SIN).astype(np.intp), 0, h - 1)
             if float(np.mean(ocean[rys, rxs] > 0)) < 0.82 or float(np.median(rb_diff[rys, rxs])) > -16.0:
                 continue
             merged = False
@@ -511,7 +513,7 @@ def detect_fish_shadows_advanced(
             dk_grouped = cv2.dilate(dusk_px, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19)))
             dk_num, dk_labels, dk_stats, _ = cv2.connectedComponentsWithStats(dk_grouped)
             for lbl in range(1, dk_num):
-                x, y, bw, bh, _ = dk_stats[lbl]
+                x, y, bw, bh = int(dk_stats[lbl, 0]), int(dk_stats[lbl, 1]), int(dk_stats[lbl, 2]), int(dk_stats[lbl, 3])
                 if max(bw, bh) > 200:
                     continue
                 sub_raw = (dusk_px[y : y + bh, x : x + bw] > 0) & (dk_labels[y : y + bh, x : x + bw] == lbl)
@@ -519,13 +521,13 @@ def detect_fish_shadows_advanced(
                 if raw_px < 75 or raw_px > 4500:
                     continue
                 ys, xs = np.nonzero(sub_raw)
-                cx = x + float(np.mean(xs))
-                cy = y + float(np.mean(ys))
+                cx = float(x) + float(np.mean(xs))
+                cy = float(y) + float(np.mean(ys))
                 if any(math.hypot(c.cx - cx, c.cy - cy) <= 45.0 for c in candidates):
                     continue
                 pad_r = max(28, int(max(bw, bh) * 0.55) + 14)
-                rxs = np.clip(np.round(cx + pad_r * _RING24_COS).astype(int), 0, w - 1)
-                rys = np.clip(np.round(cy + pad_r * _RING24_SIN).astype(int), 0, h - 1)
+                rxs = np.clip(np.round(cx + pad_r * _RING24_COS).astype(np.intp), 0, w - 1)
+                rys = np.clip(np.round(cy + pad_r * _RING24_SIN).astype(np.intp), 0, h - 1)
                 if float(np.mean(ocean[rys, rxs] > 0)) < 0.70:
                     continue
                 candidates.append(
@@ -567,7 +569,7 @@ def detect_fish_shadows_advanced(
             rm_grouped = cv2.dilate(rim_px, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17)))
             rm_num, rm_labels, rm_stats, _ = cv2.connectedComponentsWithStats(rm_grouped)
             for lbl in range(1, rm_num):
-                x, y, bw, bh, _ = rm_stats[lbl]
+                x, y, bw, bh = int(rm_stats[lbl, 0]), int(rm_stats[lbl, 1]), int(rm_stats[lbl, 2]), int(rm_stats[lbl, 3])
                 if max(bw, bh) > 190:
                     continue
                 sub_raw = (rim_px[y : y + bh, x : x + bw] > 0) & (rm_labels[y : y + bh, x : x + bw] == lbl)
@@ -575,15 +577,15 @@ def detect_fish_shadows_advanced(
                 if raw_px < 45 or raw_px > 3800:
                     continue
                 ys, xs = np.nonzero(sub_raw)
-                cx = x + float(np.mean(xs))
-                cy = y + float(np.mean(ys))
+                cx = float(x) + float(np.mean(xs))
+                cy = float(y) + float(np.mean(ys))
                 if float(np.percentile(v_grad[y + ys, x + xs], 90)) < 26.0:
                     continue
                 if any(math.hypot(c.cx - cx, c.cy - cy) <= 45.0 for c in candidates):
                     continue
                 pad_r = max(28, int(max(bw, bh) * 0.55) + 14)
-                rxs = np.clip(np.round(cx + pad_r * _RING24_COS).astype(int), 0, w - 1)
-                rys = np.clip(np.round(cy + pad_r * _RING24_SIN).astype(int), 0, h - 1)
+                rxs = np.clip(np.round(cx + pad_r * _RING24_COS).astype(np.intp), 0, w - 1)
+                rys = np.clip(np.round(cy + pad_r * _RING24_SIN).astype(np.intp), 0, h - 1)
                 if float(np.mean(ocean[rys, rxs] > 0)) < 0.78:
                     continue
                 candidates.append(
@@ -709,13 +711,13 @@ def detect_cast_reticle(bgr: Any, *, hint_xy: tuple[int, int] | None = None) -> 
         num_w, _, stats_w, _ = cv2.connectedComponentsWithStats(dil_w)
         best_white: CastReticle | None = None
         for lbl in range(1, num_w):
-            x, y, bw, bh, _ = stats_w[lbl]
+            x, y, bw, bh = int(stats_w[lbl, 0]), int(stats_w[lbl, 1]), int(stats_w[lbl, 2]), int(stats_w[lbl, 3])
             if not (65 <= bw <= 210 and 38 <= bh <= 165):
                 continue
-            aspect = bw / max(1, bh)
+            aspect = bw / float(max(1, bh))
             if not (1.05 <= aspect <= 2.40):
                 continue
-            cx, cy = int(x + bw // 2), int(y + bh // 2)
+            cx, cy = x + bw // 2, y + bh // 2
             rx0, ry0 = max(0, cx - 105), max(0, cy - 105)
             rx1, ry1 = min(w, cx + 105), min(h, cy + 105)
             cand = _classify_white_ring(hsv[ry0:ry1, rx0:rx1], rx0, ry0, cx, cy)
@@ -745,15 +747,15 @@ def detect_cast_reticle(bgr: Any, *, hint_xy: tuple[int, int] | None = None) -> 
     dil_r = cv2.dilate(red, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
     num_r, _, stats_r, _ = cv2.connectedComponentsWithStats(dil_r)
     for lbl in range(1, num_r):
-        x, y, bw, bh, _ = stats_r[lbl]
+        x, y, bw, bh = int(stats_r[lbl, 0]), int(stats_r[lbl, 1]), int(stats_r[lbl, 2]), int(stats_r[lbl, 3])
         if not (42 <= bw <= 130 and 32 <= bh <= 115):
             continue
-        aspect = bw / max(1, bh)
+        aspect = bw / float(max(1, bh))
         if not (0.85 <= aspect <= 1.55):
             continue
         sub = red[y : y + bh, x : x + bw]
         px = int(cv2.countNonZero(sub))
-        fill_ratio = px / float(bw * bh)
+        fill_ratio = px / float(max(1, bw * bh))
         if not (180 <= px <= 2200 and 0.08 <= fill_ratio <= 0.42):
             continue
         rcx, rcy = x + bw / 2.0, y + bh / 2.0

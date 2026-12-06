@@ -627,7 +627,7 @@ def detect_dialogue_state_pixel(frame_bgr: Any) -> DialoguePixelState:
     gold_pill = (np.abs(cb - 106) <= 10) & (np.abs(cg - 211) <= 10) & (np.abs(cr - 244) <= 10)
     cnt_g, _, st_g, _ = cv2.connectedComponentsWithStats(gold_pill.astype(np.uint8))
     for i in range(1, cnt_g):
-        x, y, w, h, area = st_g[i]
+        x, y, w, h, area = int(st_g[i, 0]), int(st_g[i, 1]), int(st_g[i, 2]), int(st_g[i, 3]), int(st_g[i, 4])
         if w >= min_cw and min_ch <= h <= max_ch and (area / float(max(1, w * h))) >= 0.48:
             patch = croi[y : y + h, x : x + w]
             if float(np.mean((patch[:, :, 0] < 120) & (patch[:, :, 1] < 120) & (patch[:, :, 2] < 130))) >= 0.015:
@@ -636,7 +636,7 @@ def detect_dialogue_state_pixel(frame_bgr: Any) -> DialoguePixelState:
     char_pill = (np.abs(cb - 42) <= 16) & (np.abs(cg - 46) <= 16) & (np.abs(cr - 53) <= 16)
     cnt_c, _, st_c, _ = cv2.connectedComponentsWithStats(char_pill.astype(np.uint8))
     for i in range(1, cnt_c):
-        x, y, w, h, area = st_c[i]
+        x, y, w, h, area = int(st_c[i, 0]), int(st_c[i, 1]), int(st_c[i, 2]), int(st_c[i, 3]), int(st_c[i, 4])
         if w >= min_cw and min_ch <= h <= max_ch and (area / float(max(1, w * h))) >= 0.48:
             patch = croi[y : y + h, x : x + w]
             if float(np.mean((patch[:, :, 0] > 185) & (patch[:, :, 1] > 185) & (patch[:, :, 2] > 185))) >= 0.015:
