@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 
 echo ============================================================
-echo   Petit Planet Assistant - 1-Click Windows EXE Builder
+echo   Petit Planet Assistant - 1-Click Windows Portable Builder
 echo ============================================================
 echo.
 
@@ -19,26 +19,26 @@ if errorlevel 1 goto ERR_NO_PYTHON
 
 :USE_VENV
 set "PY=.venv\Scripts\python.exe"
-echo [2/4] Installing runtime packages and PyInstaller...
+echo [2/4] Installing runtime packages, RapidOCR, and PyInstaller...
 "%PY%" -m pip install --upgrade pip
 "%PY%" -m pip install -r requirements-windows.txt
 if errorlevel 1 goto ERR_PIP
-"%PY%" -m pip install pyinstaller
+"%PY%" -m pip install rapidocr-onnxruntime pyinstaller
 if errorlevel 1 goto ERR_PIP
 
-echo [3/4] Building standalone PetitPlanetAssistant.exe (no console window)...
+echo [3/4] Building PetitPlanetAssistant portable folder (onedir)...
 "%PY%" -m PyInstaller --clean --noconfirm PetitPlanetAssistant.spec
 if errorlevel 1 goto ERR_BUILD
 
-if not exist "dist\PetitPlanetAssistant.exe" goto ERR_BUILD
-echo [4/4] Copying PetitPlanetAssistant.exe to root folder...
-copy /Y "dist\PetitPlanetAssistant.exe" "PetitPlanetAssistant.exe" >nul
+if not exist "dist\PetitPlanetAssistant\PetitPlanetAssistant.exe" goto ERR_BUILD
+copy /Y "stop_windows.bat" "dist\PetitPlanetAssistant\stop_windows.bat" >nul
+echo [4/4] Packaging dist\PetitPlanetAssistant-win-x64.zip...
+powershell -NoProfile -Command "Compress-Archive -Path dist\PetitPlanetAssistant\* -DestinationPath dist\PetitPlanetAssistant-win-x64.zip -Force"
 echo.
 echo ============================================================
 echo   BUILD SUCCESS!
-echo   File ready: %~dp0PetitPlanetAssistant.exe
-echo   Double-click PetitPlanetAssistant.exe (or Run as admin)
-echo   to start without Python or CMD window!
+echo   Folder : %~dp0dist\PetitPlanetAssistant\PetitPlanetAssistant.exe
+echo   ZIP    : %~dp0dist\PetitPlanetAssistant-win-x64.zip
 echo ============================================================
 echo.
 pause
