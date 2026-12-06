@@ -222,7 +222,7 @@
       "pickup_blacklist": [],
       "pickup_whitelist": [],
       "template_threshold": 0.60,
-      "pickup_cooldown_sec": 0.22,
+      "pickup_cooldown_sec": 0.09,
       "route_loop": false
     }
   }

@@ -116,7 +116,7 @@ class SafetyGuard:
             # OCR check throttled (or immediate when mock ocr_text is present)
             now = time.monotonic()
             has_mock_ocr = "ocr_text" in frame.mock_signals
-            if has_mock_ocr or (now - self._last_ocr_check_at >= 2.0):
+            if has_mock_ocr or (now - self._last_ocr_check_at >= 6.0):
                 self._last_ocr_check_at = now
                 text = self.vision.read_text(frame, roi=center_modal_roi).lower()
                 if text:

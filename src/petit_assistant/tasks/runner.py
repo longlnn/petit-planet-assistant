@@ -687,9 +687,11 @@ class TaskOrchestrator:
                     self.add_log("error", self.active_task_name or "system", str(exc))
                     self._stop_event.set()
                 break
-            # High-speed 25 FPS tick during active fishing reeling so AI reacts to red line / fish tired in ~40ms!
+            # High-speed tick during active fishing reeling (25 FPS) & real-time explore pickup (40 FPS)!
             wait_sec = self.tick_interval_sec
-            if self.active_task_name == "fishing" and getattr(self.tasks["fishing"], "state", "") == "reeling":
+            if self.active_task_name == "explore_assist":
+                wait_sec = 0.025
+            elif self.active_task_name == "fishing" and getattr(self.tasks["fishing"], "state", "") == "reeling":
                 wait_sec = 0.04
             self._stop_event.wait(wait_sec)
 
@@ -716,7 +718,7 @@ class TaskOrchestrator:
         )
 
         if not is_hungry and bool(ae_cfg.get("check_ocr_toast", True)):
-            if ("ocr_text" in frame.mock_signals) or (self.vision.has_ocr and (now - self._last_hungry_ocr_ts) >= 1.5):
+            if ("ocr_text" in frame.mock_signals) or (self.vision.has_ocr and (now - self._last_hungry_ocr_ts) >= 5.0):
                 self._last_hungry_ocr_ts = now
                 modal_roi = self.config_manager.get_roi("center_modal", frame.width, frame.height)
                 txt = self.vision.read_text(frame, roi=modal_roi).lower()
