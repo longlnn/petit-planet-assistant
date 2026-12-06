@@ -83,8 +83,30 @@ if IS_WINDOWS:
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
+    user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+    user32.GetAsyncKeyState.restype = ctypes.c_short
+    user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+    user32.RegisterHotKey.restype = wintypes.BOOL
+    user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.UnregisterHotKey.restype = wintypes.BOOL
+    user32.PeekMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT]
+    user32.PeekMessageW.restype = wintypes.BOOL
+
     SW_RESTORE = 9
     SW_SHOW = 5
+    WM_HOTKEY = 0x0312
+    PM_REMOVE = 0x0001
+    MOD_NOREPEAT = 0x4000
+
+    class _MSG(ctypes.Structure):
+        _fields_ = [
+            ("hwnd", wintypes.HWND),
+            ("message", wintypes.UINT),
+            ("wParam", wintypes.WPARAM),
+            ("lParam", wintypes.LPARAM),
+            ("time", wintypes.DWORD),
+            ("pt", wintypes.POINT),
+        ]
 
     class _POINT(ctypes.Structure):
         _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
@@ -310,10 +332,25 @@ class WindowManager:
             return False
         try:
             vk = key_name_to_vk(key_name)
-            state = user32.GetAsyncKeyState(vk)
+            state = int(user32.GetAsyncKeyState(vk))
             return bool(state & 0x8000)
         except Exception:
             return False
+
+    def poll_key_state(self, key_name: str) -> tuple[bool, bool]:
+        """Return `(is_down_now, was_pressed_since_last_call)` using GetAsyncKeyState.
+
+        Checking the low bit (`0x0001`) ensures fast taps (30-60ms) that finish between polls
+        are never missed on Windows.
+        """
+        if not IS_WINDOWS:
+            return False, False
+        try:
+            vk = key_name_to_vk(key_name)
+            state = int(user32.GetAsyncKeyState(vk))
+            return bool(state & 0x8000), bool(state & 0x0001)
+        except Exception:
+            return False, False
 
 
 class MockWindowManager(WindowManager):
@@ -363,6 +400,10 @@ class MockWindowManager(WindowManager):
 
     def is_key_pressed(self, key_name: str) -> bool:
         return key_name.strip().lower() in self.pressed_keys
+
+    def poll_key_state(self, key_name: str) -> tuple[bool, bool]:
+        down = self.is_key_pressed(key_name)
+        return down, False
 
 
 class RawMouseTracker:

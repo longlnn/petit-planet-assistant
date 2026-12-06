@@ -21,7 +21,7 @@ import time
 import unicodedata
 from typing import Any
 
-from ..core.models import Frame
+from ..core.models import Frame, Rect
 from .base import BaseTask
 
 DEFAULT_PICKUP_KEYWORDS = (
@@ -67,6 +67,7 @@ class ExploreAssistTask(BaseTask):
         self.state = "idle"
         self.last_pickup_ts: float = 0.0
         self.last_ocr_scan_ts: float = 0.0
+        self.last_wide_scan_ts: float = 0.0
         self.last_dialogue_ts: float = 0.0
         self.last_eat_ts: float = 0.0
         self._route_steps: list[dict[str, Any]] = []
@@ -78,6 +79,7 @@ class ExploreAssistTask(BaseTask):
         self.state = "resident_active"
         self.last_pickup_ts = 0.0
         self.last_ocr_scan_ts = 0.0
+        self.last_wide_scan_ts = 0.0
         self.last_dialogue_ts = 0.0
         self.last_eat_ts = 0.0
         self._route_steps = []
@@ -97,26 +99,59 @@ class ExploreAssistTask(BaseTask):
             "route_steps": len(self._route_steps),
         }
 
+    def _match_pickup_tmpl(self, frame: Frame, tmpl_name: str, roi: Rect, thresh: float) -> Any:
+        if hasattr(self.vision, "match_template_scaled"):
+            try:
+                return self.vision.match_template_scaled(
+                    frame, tmpl_name, roi=roi, threshold=thresh, allow_glyph_match=True
+                )
+            except TypeError:
+                return self.vision.match_template_scaled(frame, tmpl_name, roi=roi, threshold=thresh)
+        return self.vision.match_template(frame, tmpl_name, roi=roi, threshold=thresh)
+
     def _detect_pickup_prompt(self, frame: Frame, ts: float, thresh: float) -> tuple[bool, str, str]:
-        """Detect any pickup prompt via multi-scale template OR diacritic-tolerant 'Nhặt' OCR.
+        """Detect any pickup prompt via background-invariant multi-scale template OR diacritic-tolerant 'Nhặt' OCR.
 
         Returns `(found, source_label, ocr_text_if_read)`.
         """
         roi = self.roi("interact_prompt", frame)
-        matcher = getattr(self.vision, "match_template_scaled", self.vision.match_template)
+        installed = set(self.vision.list_templates())
+        best_conf = 0.0
+        best_name = ""
 
-        # 1. Multi-scale template match for `interact_prompt.png` or optional `pickup_label.png` / `harvest_label.png`
+        # 1. Multi-scale + bright-glyph template match inside interact_prompt ROI
         for tmpl_name in ("pickup_label.png", "harvest_label.png", "interact_prompt.png"):
             has_mock = tmpl_name in frame.mock_signals.get("templates", {})
-            if has_mock or tmpl_name in self.vision.list_templates():
-                res = matcher(frame, tmpl_name, roi=roi, threshold=thresh)
+            if has_mock or tmpl_name in installed:
+                res = self._match_pickup_tmpl(frame, tmpl_name, roi=roi, thresh=thresh)
+                if res.confidence > best_conf:
+                    best_conf = res.confidence
+                    best_name = tmpl_name
                 if res.found:
                     return True, f"{tmpl_name} ({res.confidence:.2f})", ""
+
+        # 1b. Wide-screen fallback every 0.35s in case user_config.json still has an older narrower interact_prompt ROI
+        if (ts - self.last_wide_scan_ts) >= 0.35 and frame.width >= 320 and frame.height >= 240:
+            self.last_wide_scan_ts = ts
+            wide_roi = Rect(
+                x=int(frame.width * 0.12),
+                y=int(frame.height * 0.14),
+                width=int(frame.width * 0.82),
+                height=int(frame.height * 0.78),
+            )
+            for tmpl_name in ("pickup_label.png", "harvest_label.png"):
+                if tmpl_name in installed:
+                    res = self._match_pickup_tmpl(frame, tmpl_name, roi=wide_roi, thresh=thresh)
+                    if res.confidence > best_conf:
+                        best_conf = res.confidence
+                        best_name = tmpl_name
+                    if res.found:
+                        return True, f"{tmpl_name} ({res.confidence:.2f})", ""
 
         # 2. Automatic OCR trigger when 'Nhặt' / 'Hái' / 'Pick' / 'Gather' / '拾取' text appears in prompt area
         if bool(self.cfg.get("pickup_ocr_enabled", True)):
             has_mock_ocr = "ocr_text" in frame.mock_signals
-            if has_mock_ocr or (self.vision.has_ocr and (ts - self.last_ocr_scan_ts) >= 0.20):
+            if has_mock_ocr or (self.vision.has_ocr and (ts - self.last_ocr_scan_ts) >= 0.25):
                 self.last_ocr_scan_ts = ts
                 raw_txt = self.vision.read_text(frame, roi=roi).strip()
                 if raw_txt:
@@ -126,6 +161,10 @@ class ExploreAssistTask(BaseTask):
                         nkw = _normalize_vi(str(kw))
                         if _keyword_in_text(nkw, norm_txt):
                             return True, f"chữ '{kw}'", raw_txt
+
+        if best_name:
+            self.metrics.extra["last_scan_conf"] = round(best_conf, 3)
+            self.metrics.last_detection = f"Đang quét {best_name}: {best_conf:.2f} / ngưỡng {thresh:.2f}"
         return False, "", ""
 
     def _is_pickup_allowed(self, frame: Frame, cached_ocr_text: str = "") -> tuple[bool, str]:
@@ -157,7 +196,7 @@ class ExploreAssistTask(BaseTask):
     def step(self, frame: Frame, now: float | None = None) -> str:
         ts = time.monotonic() if now is None else now
         cfg = self.cfg
-        thresh = float(cfg.get("template_threshold", 0.68))
+        thresh = float(cfg.get("template_threshold", 0.60))
 
         # 1. Auto-Eat Food when Strength / Stamina is low
         if bool(cfg.get("auto_eat_stamina", False)) and (ts - self.last_eat_ts) >= 8.0:
@@ -188,7 +227,7 @@ class ExploreAssistTask(BaseTask):
                     allowed, filter_note = self._is_pickup_allowed(frame, cached_ocr_text=cached_txt)
                     if allowed:
                         ikey = self.keybinds.get("interact", "f")
-                        self.input_ctrl.press(ikey, hold_ms=65)
+                        self.input_ctrl.press(ikey, hold_ms=90)
                         self.last_pickup_ts = ts
                         self.metrics.actions_performed += 1
                         self.metrics.cycles_completed += 1
@@ -196,6 +235,7 @@ class ExploreAssistTask(BaseTask):
                         detail = filter_note or source_note
                         self.metrics.last_detection = source_note
                         self.metrics.last_action = f"✨ Tự nhặt ({ikey.upper()}) [{detail}]"
+                        self.log("info", self.metrics.last_action)
                         self.state = "picked"
                         self.metrics.state = self.state
                         self.prev_frame = frame

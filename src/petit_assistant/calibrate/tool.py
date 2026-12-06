@@ -70,9 +70,11 @@ def save_template_crop(
     out_dir = Path(templates_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / safe_name
-    ok = cv2.imwrite(str(out_path), crop)
+    # Unicode-safe PNG write (cv2.imwrite fails on Vietnamese/non-ASCII Windows paths!)
+    ok, encoded = cv2.imencode(".png", crop)
     if not ok:
-        raise RuntimeError(f"Không thể ghi file template: {out_path}")
+        raise RuntimeError(f"Không thể mã hóa PNG template: {out_path}")
+    encoded.tofile(str(out_path))
     return out_path
 
 

@@ -153,7 +153,16 @@ class VisionEngine:
         path = self.templates_dir / template_name
         if not path.exists():
             return None
-        img = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        # Unicode-safe OpenCV load (cv2.imread fails on Vietnamese/non-ASCII Windows paths!)
+        img = None
+        try:
+            buf = np.fromfile(str(path), dtype=np.uint8)
+            if buf.size > 0:
+                img = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+        except Exception:
+            img = None
+        if img is None:
+            img = cv2.imread(str(path), cv2.IMREAD_COLOR)
         if img is not None:
             self._template_cache[template_name] = img
         return img
@@ -235,14 +244,15 @@ class VisionEngine:
         template_name: str,
         roi: Rect | None = None,
         threshold: float = 0.65,
-        raw_scales: tuple[float, ...] = (1.0, 0.937, 1.067, 0.88, 1.14, 0.80, 0.72, 0.667, 1.25, 1.40, 1.50),
+        raw_scales: tuple[float, ...] = (1.0, 0.937, 1.067, 0.88, 1.14, 0.80, 0.72, 0.667, 0.58, 1.25, 1.33, 1.50),
+        allow_glyph_match: bool = False,
     ) -> MatchResult:
-        """Resolution-agnostic template matcher for UI buttons across 720p / 768p / 900p / 1080p windows.
+        """Resolution-agnostic template matcher for UI buttons across 720p / 768p / 900p / 1080p / 1440p.
 
-        Tries the configured reference scale first (fast path). If that misses — for example when a
-        template was cropped at 1366x768 or 1920x1080 and the user later switched to windowed 1280x720
-        (or cropped another template at 1280x720, overwriting global reference_width) — scans the raw
-        template across common resolution ratios independent of `reference_width`.
+        Tries the configured reference scale first (fast path), then scans raw scales in BGR.
+        When `allow_glyph_match=True` (for translucent UI labels like `pickup_label.png` "Nhặt" whose
+        background shifts with grass/sand/water), also runs background-invariant bright-glyph grayscale
+        matching with local foreground/background luminance contrast verification.
         """
         fast = self.match_template(frame, template_name, roi=roi, threshold=threshold)
         if fast.found or fast.source in ("mock", "missing_template", "unavailable"):
@@ -282,6 +292,55 @@ class VisionEngine:
                     return best
             elif not best.found and conf > best.confidence:
                 best = MatchResult(found=False, confidence=conf, template_name=template_name, source="opencv_multiscale")
+
+        if best.found or not allow_glyph_match:
+            return best
+
+        # Background-invariant bright-glyph grayscale match for translucent UI labels (e.g. "Nhặt")
+        sub_gray = cv2.cvtColor(sub, cv2.COLOR_BGR2GRAY)
+        tmpl_gray0 = cv2.cvtColor(tmpl, cv2.COLOR_BGR2GRAY)
+        glyph_thresh = max(0.54, threshold - 0.06)
+        for s in raw_scales:
+            tw = max(8, int(round(tw0 * s)))
+            th = max(8, int(round(th0 * s)))
+            if sh < th or sw < tw:
+                continue
+            gkey = (f"gray:{template_name}", tw, th)
+            tgray = self._scaled_template_cache.get(gkey)
+            if tgray is None:
+                if tw == tw0 and th == th0:
+                    tgray = tmpl_gray0
+                else:
+                    interp = cv2.INTER_AREA if (tw < tw0 or th < th0) else cv2.INTER_CUBIC
+                    tgray = cv2.resize(tmpl_gray0, (tw, th), interpolation=interp)
+                self._scaled_template_cache[gkey] = tgray
+
+            res = cv2.matchTemplate(sub_gray, tgray, cv2.TM_CCOEFF_NORMED)
+            _, max_val, _, max_loc = cv2.minMaxLoc(res)
+            conf = float(max_val)
+            if conf < glyph_thresh:
+                if conf > best.confidence:
+                    best = MatchResult(found=False, confidence=conf, template_name=template_name, source="opencv_glyph")
+                continue
+
+            # Contrast gate: bright white glyph pixels must clearly stand out over surrounding pill background
+            mx, my = int(max_loc[0]), int(max_loc[1])
+            patch = sub_gray[my : my + th, mx : mx + tw]
+            fg_cut = max(145, int(np.percentile(tgray, 72)))
+            fg_mask = tgray >= fg_cut
+            fg_ratio = float(np.mean(fg_mask))
+            if 0.06 <= fg_ratio <= 0.65:
+                fg_mean = float(np.mean(patch[fg_mask]))
+                bg_mean = float(np.mean(patch[~fg_mask]))
+                if fg_mean >= 145.0 and (fg_mean - bg_mean) >= 35.0:
+                    rect = Rect(x=ox + mx, y=oy + my, width=tw, height=th)
+                    return MatchResult(
+                        found=True,
+                        confidence=conf,
+                        rect=rect,
+                        template_name=template_name,
+                        source="opencv_glyph",
+                    )
         return best
 
     def match_template_multiscale(
