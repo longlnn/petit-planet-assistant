@@ -1198,6 +1198,16 @@ async function toggleFlowerCollected(flowerId) {
   }
 }
 
+// ---------- System Tray Hide ----------
+async function hideToTray() {
+  try {
+    const res = await api("/api/system/hide-to-tray", { method: "POST", body: "{}" });
+    showToast(res.message || "📥 Đã ẩn xuống khay hệ thống! Nhấp chuột phải -> Open để mở lại.");
+  } catch (err) {
+    showToast("Không thể ẩn xuống khay: " + err.message);
+  }
+}
+
 // ---------- GitHub Auto-Updater ----------
 let updatePollTimer = null;
 

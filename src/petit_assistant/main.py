@@ -13,6 +13,7 @@ from .companion.db import CompanionDB
 from .config import IS_FROZEN, PROJECT_ROOT, SEED_DATA_PATH, ConfigManager, seed_builtin_templates
 from .core.desktop_app import APP_PROFILE_DIRNAME, DesktopAppLauncher, focus_existing_app_window
 from .core.feedback import HudOverlay
+from .core.tray_icon import SystemTrayIcon
 from .core.window_win import IS_WINDOWS, WindowManager
 from .tasks.runner import TaskOrchestrator
 from .web.server import AssistantWebApp
@@ -107,6 +108,25 @@ def cmd_serve(
     shutdown_requested = threading.Event()
     shutdown_lock = threading.Lock()
     desktop_app_holder: dict[str, DesktopAppLauncher] = {}
+    tray_holder: dict[str, SystemTrayIcon] = {}
+    tray_balloon_shown = threading.Event()
+
+    def _hide_to_tray(*, show_tip: bool = True) -> None:
+        launcher = desktop_app_holder.get("launcher")
+        if launcher is not None:
+            launcher.hide_to_tray()
+        tray_obj = tray_holder.get("tray")
+        if show_tip and tray_obj is not None and tray_obj.is_active and not tray_balloon_shown.is_set():
+            tray_balloon_shown.set()
+            tray_obj.show_balloon(
+                "Petit Planet Assistant",
+                "Đã ẩn xuống khay hệ thống. Nhấp chuột phải biểu tượng -> Open để mở lại bảng hệ thống.",
+            )
+
+    def _open_from_tray() -> None:
+        launcher = desktop_app_holder.get("launcher")
+        if launcher is not None:
+            launcher.show_from_tray()
 
     def _cleanup_all() -> None:
         try:
@@ -129,6 +149,12 @@ def cmd_serve(
         try:
             hud.stop()
             HudOverlay._close_stale_huds()
+        except Exception:
+            pass
+        try:
+            tray_obj = tray_holder.get("tray")
+            if tray_obj is not None:
+                tray_obj.stop()
         except Exception:
             pass
         try:
@@ -174,16 +200,39 @@ def cmd_serve(
             pass
         os._exit(0)
 
+    def _on_app_window_closed() -> None:
+        tray_obj = tray_holder.get("tray")
+        hide_on_close = bool(cfg_mgr.data.get("feedback", {}).get("hide_to_tray_on_close", True))
+        if hide_on_close and tray_obj is not None and tray_obj.is_active:
+            _hide_to_tray(show_tip=True)
+            return
+        _request_shutdown()
+
+    tray = SystemTrayIcon(
+        on_open=_open_from_tray,
+        on_hide=lambda: _hide_to_tray(show_tip=False),
+        on_stop_bot=lambda: orchestrator.stop_task(emergency=True),
+        on_exit=_request_shutdown,
+    )
+    tray_holder["tray"] = tray
+
     desktop_app = DesktopAppLauncher(
         url=url,
         profile_dir=app_profile_dir,
         logs_dir=logs_dir,
-        on_window_closed=_request_shutdown,
+        on_window_closed=_on_app_window_closed,
         prefer_browser_tab=prefer_browser_tab,
     )
     desktop_app_holder["launcher"] = desktop_app
 
-    web_app = AssistantWebApp(cfg_mgr, db, orchestrator, on_shutdown=_request_shutdown, hud=hud)
+    web_app = AssistantWebApp(
+        cfg_mgr,
+        db,
+        orchestrator,
+        on_shutdown=_request_shutdown,
+        on_hide_to_tray=lambda: _hide_to_tray(show_tip=True),
+        hud=hud,
+    )
     try:
         server = web_app.build_server(host=host, port=port)
     except OSError:
@@ -220,6 +269,7 @@ def cmd_serve(
 
     orchestrator.start_hotkey_listener()
     hud.start()
+    tray.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

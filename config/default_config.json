@@ -18,6 +18,7 @@
     "hud_enabled": true,
     "hud_corner": "top-center",
     "sound_enabled": true,
+    "hide_to_tray_on_close": true,
     "hud_tasks": ["fishing", "cooking", "explore_assist"]
   },
   "auto_eat": {

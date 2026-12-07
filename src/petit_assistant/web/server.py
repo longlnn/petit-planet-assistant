@@ -35,6 +35,7 @@ class AssistantWebApp:
         db: CompanionDB,
         orchestrator: TaskOrchestrator,
         on_shutdown: Callable[[], None] | None = None,
+        on_hide_to_tray: Callable[[], None] | None = None,
         hud: Any = None,
         updater: AppUpdater | None = None,
     ) -> None:
@@ -42,6 +43,7 @@ class AssistantWebApp:
         self.db = db
         self.orchestrator = orchestrator
         self.on_shutdown = on_shutdown
+        self.on_hide_to_tray = on_hide_to_tray
         self.hud = hud
         self.updater = updater if updater is not None else AppUpdater(on_request_shutdown=on_shutdown)
 
@@ -188,6 +190,18 @@ class AssistantWebApp:
         if path == "/api/update/apply":
             self.orchestrator.stop_task()
             return self._json_resp(self.updater.start_update(force_reinstall=bool(body.get("force", False))))
+        if path == "/api/system/hide-to-tray":
+            if self.on_hide_to_tray is not None:
+                import threading
+
+                threading.Timer(0.18, self.on_hide_to_tray).start()
+            return self._json_resp(
+                {
+                    "ok": True,
+                    "hidden": True,
+                    "message": "Đã ẩn bảng hệ thống xuống khay. Nhấp chuột phải biểu tượng dưới khay -> Open để mở lại.",
+                }
+            )
         if path == "/api/system/shutdown":
             self.orchestrator.stop_task()
             if self.on_shutdown is not None:

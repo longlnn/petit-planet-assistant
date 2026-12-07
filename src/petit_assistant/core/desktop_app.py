@@ -228,6 +228,7 @@ class DesktopAppLauncher:
 
         self._proc: subprocess.Popen | None = None
         self._is_standalone = False
+        self._hidden_in_tray = False
         self._stop_monitor = threading.Event()
         self._monitor_thread: threading.Thread | None = None
         self._lock = threading.Lock()
@@ -235,6 +236,10 @@ class DesktopAppLauncher:
     @property
     def is_standalone(self) -> bool:
         return self._is_standalone
+
+    @property
+    def is_hidden_in_tray(self) -> bool:
+        return self._hidden_in_tray
 
     @property
     def ui_pid_file(self) -> Path:
@@ -268,6 +273,7 @@ class DesktopAppLauncher:
                         kwargs["creationflags"] = CREATE_NO_WINDOW
                     self._proc = subprocess.Popen(cmd, **kwargs)  # type: ignore[arg-type]
                     self._is_standalone = True
+                    self._hidden_in_tray = False
                     try:
                         self.ui_pid_file.write_text(str(self._proc.pid), encoding="utf-8")
                     except OSError:
@@ -333,6 +339,18 @@ class DesktopAppLauncher:
             elif elapsed >= 15.0:
                 # Window never matched our title marker; stop watching without false exit.
                 return
+
+    def hide_to_tray(self) -> None:
+        """Hide the standalone dashboard window into the Windows System Tray without stopping the backend."""
+        self._hidden_in_tray = True
+        self.close_all()
+
+    def show_from_tray(self) -> bool:
+        """Reopen or bring forward the dashboard window when the user clicks Tray -> Open."""
+        self._hidden_in_tray = False
+        if IS_WINDOWS and focus_existing_app_window():
+            return True
+        return self.launch()
 
     def close_all(self) -> None:
         """Close & end-task the standalone app window and all of its isolated helper processes."""
