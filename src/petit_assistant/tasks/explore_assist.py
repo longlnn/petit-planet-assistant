@@ -26,111 +26,16 @@ DEFAULT_PICKUP_KEYWORDS = (
     "nhặt",
     "nhat",
     "hái",
-    "hai",
     "thu hoạch",
-    "thu hoach",
     "lượm",
-    "luom",
-    "đào",
-    "dao",
-    "bắt",
-    "bat",
-    "lấy",
-    "lay",
     "pick",
     "gather",
     "collect",
     "harvest",
-    "forage",
-    "catch",
-    "grab",
-    "take",
-    "dig",
     "拾取",
     "采集",
-    "收获",
-    "摘取",
     "捡起",
     "捡",
-    "挖取",
-    "收取",
-    "拔草",
-    "收集",
-    "捉",
-    "捕",
-)
-
-# Unambiguous non-pickup `[F]` prompts that MUST NEVER trigger auto-pickup (even when `pickup_all=True`):
-# NPC talk / gift / chat prompts & world furniture/doors/stations that share the exact same `[F]` pill style.
-NON_PICKUP_INTERACT_KEYWORDS = (
-    # Vietnamese NPC talk / social
-    "noi chuyen",
-    "tro chuyen",
-    "bat chuyen",
-    "giao tiep",
-    "chao hoi",
-    "tang qua",
-    "hoi thoai",
-    "doi thoai",
-    "tam su",
-    "ket ban",
-    # Vietnamese non-pickup stations / furniture
-    "ngoi",
-    "di ngu",
-    "nghi ngoi",
-    "mo cua",
-    "vao nha",
-    "ra ngoai",
-    "cua hang",
-    "mua sam",
-    "nau an",
-    "che tao",
-    "dich chuyen",
-    "thay do",
-    "kiem tra",
-    "doc thu",
-    "doc bang",
-    "hom thu",
-    # English NPC talk / non-pickup
-    "talk",
-    "chat",
-    "speak",
-    "greet",
-    "dialogue",
-    "dialog",
-    "converse",
-    "gift",
-    "sit",
-    "sleep",
-    "open",
-    "enter",
-    "exit",
-    "shop",
-    "cook",
-    "craft",
-    "teleport",
-    "inspect",
-    "read",
-    "ride",
-    "drive",
-    # Chinese NPC talk / non-pickup
-    "对话",
-    "聊一聊",
-    "聊天",
-    "闲聊",
-    "交谈",
-    "打招呼",
-    "送礼",
-    "说话",
-    "坐下",
-    "睡觉",
-    "烹饪",
-    "制作",
-    "商店",
-    "查看",
-    "打开",
-    "进入",
-    "离开",
 )
 
 
@@ -168,11 +73,6 @@ class ExploreAssistTask(BaseTask):
         self._route_steps: list[dict[str, Any]] = []
         self._route_index: int = 0
         self._route_round: int = 0
-        # Visual cache for rejected non-pickup / NPC `[F]` pills so standing near an NPC costs ~0.05ms (zero repeated OCR)
-        self._last_rejected_sig: tuple[int, int, Any] | None = None
-        self._last_rejected_label: str = ""
-        self._last_rejected_ts: float = 0.0
-        self._last_reject_log_ts: float = 0.0
 
     def reset(self) -> None:
         super().reset()
@@ -187,10 +87,6 @@ class ExploreAssistTask(BaseTask):
         self._route_steps = []
         self._route_index = 0
         self._route_round = 0
-        self._last_rejected_sig = None
-        self._last_rejected_label = ""
-        self._last_rejected_ts = 0.0
-        self._last_reject_log_ts = 0.0
         if self.route_recorder is not None and str(self.cfg.get("mode", "resident")) == "explore_route":
             self._route_steps = self.route_recorder.load_route("home_gather")
         self.metrics.state = self.state
@@ -199,7 +95,6 @@ class ExploreAssistTask(BaseTask):
             "pickup_all": bool(self.cfg.get("pickup_all", True)),
             "picked_up": 0,
             "skipped_blacklist": 0,
-            "skipped_non_pickup": 0,
             "dialogues_advanced": 0,
             "foods_eaten": 0,
             "stamina_pct": None,
@@ -229,153 +124,32 @@ class ExploreAssistTask(BaseTask):
         y2 = min(frame.height, hit_rect.bottom + pad_y)
         self._hot_roi = Rect(x=x1, y=y1, width=max(40, x2 - x1), height=max(40, y2 - y1))
 
-    @staticmethod
-    def _pill_visual_sig(frame: Frame, rect: Rect | None) -> tuple[int, int, Any] | None:
-        """Compute a tiny 24x8 grayscale visual signature of a `[F]` pill in ~0.04ms for rejection caching."""
-        if rect is None or frame.image is None:
-            return None
-        try:
-            import cv2  # type: ignore
-            import numpy as np  # type: ignore
-        except Exception:
-            return None
-        fh, fw = frame.image.shape[:2]
-        x0 = max(0, rect.left)
-        y0 = max(0, rect.top)
-        x1 = min(fw, rect.right + max(24, int(rect.height * 1.4)))
-        y1 = min(fh, rect.bottom)
-        if (x1 - x0) < 10 or (y1 - y0) < 8:
-            return None
-        crop = frame.image[y0:y1, x0:x1]
-        if crop.size == 0:
-            return None
-        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-        thumb = cv2.resize(gray, (24, 8), interpolation=cv2.INTER_AREA).astype(np.float32)
-        return (rect.width, rect.height, thumb)
-
-    def _is_same_rejected_pill(self, sig: tuple[int, int, Any] | None, ts: float) -> bool:
-        if sig is None or self._last_rejected_sig is None or (ts - self._last_rejected_ts) > 1.5:
-            return False
-        rw, rh, thumb = sig
-        lw, lh, lthumb = self._last_rejected_sig
-        if abs(rw - lw) > max(12, int(lw * 0.25)) or abs(rh - lh) > max(6, int(lh * 0.25)):
-            return False
-        try:
-            import numpy as np  # type: ignore
-
-            return float(np.mean(np.abs(thumb - lthumb))) < 14.0
-        except Exception:
-            return False
-
-    def _matches_non_pickup(self, norm_txt: str) -> str | None:
-        for bad_kw in NON_PICKUP_INTERACT_KEYWORDS:
-            if _keyword_in_text(bad_kw, norm_txt):
-                return bad_kw
-        return None
-
-    def _matches_pickup_verb(self, norm_txt: str) -> str | None:
-        raw_kws = list(DEFAULT_PICKUP_KEYWORDS)
-        for extra in self.cfg.get("pickup_keywords") or ():
-            s = str(extra).strip()
-            if s:
-                raw_kws.append(s)
-        for wl in self.cfg.get("pickup_whitelist") or ():
-            s = str(wl).strip()
-            if s:
-                raw_kws.append(s)
-        for kw in raw_kws:
-            nkw = _normalize_vi(str(kw))
-            if _keyword_in_text(nkw, norm_txt):
-                return str(kw)
-        return None
-
-    def _record_non_pickup_block(self, reason: str, sig: tuple[int, int, Any] | None, ts: float, *, cache: bool = True) -> None:
-        if cache and sig is not None:
-            self._last_rejected_sig = sig
-            self._last_rejected_label = reason
-            self._last_rejected_ts = ts
-        self.metrics.extra["skipped_non_pickup"] = self.metrics.extra.get("skipped_non_pickup", 0) + 1
-        self.metrics.last_detection = f"🛡️ Chặn bấm nhầm NPC/tương tác: {reason}"
-        if (ts - self._last_reject_log_ts) >= 2.0:
-            self._last_reject_log_ts = ts
-            self.log("info", f"🛡️ Chặn bấm [F] (không phải nhặt đồ): {reason}")
-
     def _detect_pickup_prompt(self, frame: Frame, ts: float, thresh: float) -> tuple[bool, str, str]:
         """Ultra-fast (<0.5ms, ZERO templates) pure-pixel `[F]` charcoal interact pill detector.
 
-        Idle scanning runs at 40 FPS with ZERO OCR. Only when a `[F]` charcoal pill actually appears
-        on screen does it verify the tiny single-line pill text (with a 1.5s visual rejection cache)
-        so NPC talk prompts (`[F] Trò chuyện`, `[F] Nói chuyện`, `[F] Glenn`, `[F] Ngồi`, `[F] 对话`)
-        NEVER trigger auto-pickup!
-
         Returns `(found, source_label, ocr_text_if_read)`.
         """
-        verify_ocr = bool(self.cfg.get("pickup_ocr_enabled", True))
-
-        # 1. Pure-pixel `[F] Nhặt / Hái / 拾取` detector (<0.5ms, zero templates)
+        # 1. Pure-pixel `[F] Nhặt / Hái / 拾取` detector (<0.5ms, zero templates, zero OCR!)
         if hasattr(self.vision, "detect_interact_pickup_pixel"):
             pix = self.vision.detect_interact_pickup_pixel(frame)
             if pix.found:
-                sig = self._pill_visual_sig(frame, pix.rect)
-                if verify_ocr and self._is_same_rejected_pill(sig, ts):
-                    self.metrics.last_detection = f"🛡️ Chặn bấm nhầm NPC/tương tác: {self._last_rejected_label}"
-                    return False, "", ""
-
-                has_real_ocr = bool(frame.image is not None and getattr(self.vision, "has_ocr", False))
-                has_mock_ocr = "ocr_text" in frame.mock_signals
-                is_pixel_pill = pix.source in ("pixel_f_pill", "pixel_pickup") or (
-                    pix.source == "mock" and pix.template_name == "pixel_pickup"
-                )
-                pill_txt = ""
-
-                if verify_ocr and (has_real_ocr or has_mock_ocr):
-                    if is_pixel_pill and hasattr(self.vision, "read_pill_text"):
-                        pill_txt = self.vision.read_pill_text(frame, pix.rect).strip()
-                    else:
-                        pill_txt = self.vision.read_text(frame, roi=self.roi("interact_prompt", frame)).strip()
-
-                    norm_txt = _normalize_vi(pill_txt)
-                    if norm_txt:
-                        # Hard blocklist: NPC talk / chat / gift / sit / door / shop / cook / craft -> NEVER press F!
-                        bad_kw = self._matches_non_pickup(norm_txt)
-                        if bad_kw is not None:
-                            self._record_non_pickup_block(f"'{pill_txt[:28]}'", sig, ts, cache=True)
-                            return False, "", ""
-
-                        # Strict pickup-verb guard on `[F]` pixel pills: blocks bare NPC names (`[F] Glenn`, `[F] Mobai`)
-                        # and furniture/station labels that have no pickup verb!
-                        if is_pixel_pill:
-                            matched_kw = self._matches_pickup_verb(norm_txt)
-                            if matched_kw is None:
-                                self._record_non_pickup_block(f"'{pill_txt[:28]}' (không có từ Nhặt/Hái)", sig, ts, cache=True)
-                                return False, "", ""
-                            self._update_hot_roi(frame, pix.rect)
-                            self.metrics.extra["last_scan_conf"] = round(pix.confidence, 3)
-                            return True, f"pixel [F] · '{matched_kw}' ({pix.confidence:.2f})", pill_txt
-                    elif is_pixel_pill and has_real_ocr:
-                        # Unreadable transition/motion-blur frame while OCR is available: skip this single frame without
-                        # caching so the next frame (~25ms later) re-checks cleanly and never fires on a fading-in NPC pill!
-                        self.metrics.last_detection = "Đang xác minh chữ trên thanh [F]..."
-                        return False, "", ""
-
                 self._update_hot_roi(frame, pix.rect)
                 self.metrics.extra["last_scan_conf"] = round(pix.confidence, 3)
-                return True, f"pixel [F] ({pix.confidence:.2f})", pill_txt
+                return True, f"pixel [F] ({pix.confidence:.2f})", ""
 
         # 2. Mock OCR support (for deterministic unit tests only; never stalls 40Hz loop on live frames!)
-        if verify_ocr and ("ocr_text" in frame.mock_signals):
+        if bool(self.cfg.get("pickup_ocr_enabled", True)) and ("ocr_text" in frame.mock_signals):
             roi = self.roi("interact_prompt", frame)
             raw_txt = self.vision.read_text(frame, roi=roi).strip()
             if raw_txt:
                 norm_txt = _normalize_vi(raw_txt)
-                if self._matches_non_pickup(norm_txt) is not None:
-                    self._record_non_pickup_block(f"'{raw_txt[:28]}'", None, ts, cache=False)
-                    return False, "", ""
-                matched_kw = self._matches_pickup_verb(norm_txt)
-                if matched_kw is not None:
-                    return True, f"chữ '{matched_kw}'", raw_txt
+                raw_kws = self.cfg.get("pickup_keywords") or DEFAULT_PICKUP_KEYWORDS
+                for kw in raw_kws:
+                    nkw = _normalize_vi(str(kw))
+                    if _keyword_in_text(nkw, norm_txt):
+                        return True, f"chữ '{kw}'", raw_txt
 
-        self.metrics.last_detection = "Đang quét pixel [F] Nhặt (40 FPS · tự chặn nói chuyện NPC)"
+        self.metrics.last_detection = "Đang quét pixel [F] Nhặt (40 FPS · không dùng ảnh mẫu)"
         return False, "", ""
 
     def _is_pickup_allowed(self, frame: Frame, cached_ocr_text: str = "") -> tuple[bool, str]:

@@ -200,7 +200,7 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual(st, "advancing_dialogue")
         self.assertEqual(inp.history[-1]["target"], "space")
 
-    def test_explore_assist_blocks_npc_talk_and_respects_auto_dialogue_off(self) -> None:
+    def test_explore_assist_respects_auto_dialogue_off_and_fast_pixel_pickup(self) -> None:
         cfg, vision, inp, logs = self._make_env()
         cfg.save_user_overrides(
             {
@@ -208,7 +208,6 @@ class TestPurePixelPipelines(unittest.TestCase):
                     "explore_assist": {
                         "auto_pickup": True,
                         "pickup_all": True,
-                        "pickup_ocr_enabled": True,
                         "auto_dialogue": False,
                     }
                 }
@@ -223,28 +222,12 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual(st, "resident_active")
         self.assertEqual(len(inp.history), 0)
 
-        # 2. `[F]` charcoal pixel pill on NPC talk prompts / NPC names / furniture MUST BE BLOCKED (0 'f' presses!)
-        for npc_label in ("Trò chuyện", "Nói chuyện", "Glenn", "Mobai", "Tặng quà", "Ngồi", "Talk", "对话"):
-            t += 0.25
-            st = task.step(
-                Frame(width=1280, height=720, mock_signals={"pixel_pickup": True, "ocr_text": npc_label}),
-                now=t,
-            )
-            self.assertEqual(st, "resident_active", f"Should block NPC/non-pickup prompt: {npc_label}")
-        self.assertEqual(len(inp.history), 0)
-        self.assertEqual(task.metrics.extra["picked_up"], 0)
-        self.assertGreaterEqual(task.metrics.extra["skipped_non_pickup"], 8)
-
-        # 3. `[F]` charcoal pixel pill on real pickup verbs (including items like Ghẹ / Nấm độc) MUST PICK UP immediately!
-        for ok_label in ("Nhặt", "Hái Quả mọng", "Thu hoạch", "Nhặt Ghẹ", "Nhặt Nấm độc", "Pick up"):
-            t += 0.25
-            st = task.step(
-                Frame(width=1280, height=720, mock_signals={"pixel_pickup": True, "ocr_text": ok_label}),
-                now=t,
-            )
-            self.assertEqual(st, "picked", f"Should allow pickup prompt: {ok_label}")
-            self.assertEqual(inp.history[-1]["target"], "f")
-        self.assertEqual(task.metrics.extra["picked_up"], 6)
+        # 2. Pure-pixel `[F]` pickup fires immediately with ZERO OCR delay!
+        t += 0.25
+        st = task.step(Frame(width=1280, height=720, mock_signals={"pixel_pickup": True}), now=t)
+        self.assertEqual(st, "picked")
+        self.assertEqual(inp.history[-1]["target"], "f")
+        self.assertEqual(task.metrics.extra["picked_up"], 1)
 
     def test_cooking_pure_pixel_full_loop_zero_templates(self) -> None:
         cfg, vision, inp, logs = self._make_env()
@@ -385,34 +368,6 @@ class TestPurePixelPipelines(unittest.TestCase):
                 cv2.putText(f_1080_pick, "F", (1258, 650), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (218, 234, 241), 2)
                 f_1080_pick[620 : 620 + ph_r, 1300 : 1300 + pw_r] = real_pill
                 self.assertTrue(pixel_cv.detect_interact_pickup_pixel(f_1080_pick).found)
-
-                # Verify real end-to-end ExploreAssistTask + RapidOCR on real `pickup_label.png` vs NPC `[F] Glenn` pill!
-                cfg_e, vis_e, inp_e, logs_e = self._make_env()
-                cfg_e.save_user_overrides({"tasks": {"explore_assist": {"auto_dialogue": False, "pickup_ocr_enabled": True}}})
-                etask = ExploreAssistTask(cfg_e, vis_e, inp_e, lambda lv, t, m: logs_e.append(m))
-                etask.reset()
-                if vis_e.has_ocr:
-                    # Real `pickup_label.png` ("Nhặt") on 1920x1080 sunlit beach -> MUST read "Nhặt" and press F!
-                    st_ok = etask.step(Frame(width=1920, height=1080, image=f_1080_pick), now=600.0)
-                    self.assertEqual(st_ok, "picked")
-                    self.assertEqual(inp_e.history[-1]["target"], "f")
-
-                    # Synthetic `[F] Talk` NPC pill on 1920x1080 sunlit beach -> pixel detector sees `[F]` pill,
-                    # AND ExploreAssistTask OCR guard BLOCKS pressing F (plus caches visual signature)!
-                    f_1080_npc = np.full((1080, 1920, 3), (175, 205, 222), dtype=np.uint8)
-                    cv2.rectangle(f_1080_npc, (1260, 625), (1286, 646), (57, 72, 81), -1)
-                    cv2.putText(f_1080_npc, "F", (1266, 642), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (218, 234, 241), 2)
-                    cv2.rectangle(f_1080_npc, (1300, 616), (1440, 654), (43, 46, 54), -1)
-                    cv2.putText(f_1080_npc, "Talk", (1316, 643), cv2.FONT_HERSHEY_SIMPLEX, 0.82, (218, 234, 241), 2)
-                    self.assertTrue(pixel_cv.detect_interact_pickup_pixel(f_1080_npc).found)
-                    before_n = len(inp_e.history)
-                    st_npc = etask.step(Frame(width=1920, height=1080, image=f_1080_npc), now=601.0)
-                    self.assertEqual(st_npc, "resident_active")
-                    self.assertEqual(len(inp_e.history), before_n)
-                    # Second frame hits visual rejection cache immediately without pressing F
-                    st_npc2 = etask.step(Frame(width=1920, height=1080, image=f_1080_npc), now=601.2)
-                    self.assertEqual(st_npc2, "resident_active")
-                    self.assertEqual(len(inp_e.history), before_n)
 
         # 3. Cream dialogue bubble (advance vs choice pill vs 3 dots)
         f_dlg = base.copy()

@@ -1068,65 +1068,6 @@ class VisionEngine:
         except Exception:
             return ""
 
-    def read_pill_text(self, frame: Frame, pill_rect: Rect | None) -> str:
-        """Read the label inside a dark charcoal `[F]` interact pill accurately (~15ms, single tiny line).
-
-        Inverts Petit Planet's light-cream-on-dark-charcoal pill (`#362E2B`) into crisp dark ink on
-        light off-white paper with quiet margin and 2x cubic upscale so RapidOCR reads short words
-        (`Nhặt`, `Hái`, `Trò chuyện`, `Nói chuyện`, `Glenn`, `拾取`, `对话`) at near-100% accuracy.
-        """
-        if "ocr_text" in frame.mock_signals:
-            return str(frame.mock_signals["ocr_text"])
-        if not self.has_opencv or self._ocr_engine is None or frame.image is None or pill_rect is None:
-            return ""
-
-        fh, fw = frame.image.shape[:2]
-        pad_left = max(4, int(round(pill_rect.height * 0.16)))
-        pad_right = max(68, int(round(pill_rect.height * 3.6)))
-        pad_y = max(4, int(round(pill_rect.height * 0.24)))
-        x0 = max(0, pill_rect.left - pad_left)
-        y0 = max(0, pill_rect.top - pad_y)
-        x1 = min(fw, pill_rect.right + pad_right)
-        y1 = min(fh, pill_rect.bottom + pad_y)
-        if (x1 - x0) < 12 or (y1 - y0) < 10:
-            return ""
-
-        crop = frame.image[y0:y1, x0:x1]
-        if crop.size == 0:
-            return ""
-
-        # Upscale small single-line pill crops so PaddleOCR/RapidOCR text detector never misses short words
-        if crop.shape[0] < 64:
-            scale = 2.0 if crop.shape[0] >= 28 else 2.5
-            crop = cv2.resize(
-                crop,
-                (max(16, int(round(crop.shape[1] * scale))), max(16, int(round(crop.shape[0] * scale)))),
-                interpolation=cv2.INTER_CUBIC,
-            )
-
-        border = 16
-        # Pass A: inverted (dark text on clean light background — PaddleOCR's native training domain)
-        inv = 255 - crop
-        inv_padded = cv2.copyMakeBorder(inv, border, border, border, border, cv2.BORDER_CONSTANT, value=(212, 209, 201))
-        try:
-            result, _ = self._ocr_engine(inv_padded)
-            if result:
-                txt = " ".join(str(item[1]) for item in result if len(item) >= 2).strip()
-                if txt:
-                    return txt
-        except Exception:
-            pass
-
-        # Pass B: raw dark pill fallback
-        raw_padded = cv2.copyMakeBorder(crop, border, border, border, border, cv2.BORDER_CONSTANT, value=(43, 46, 54))
-        try:
-            result, _ = self._ocr_engine(raw_padded)
-            if result:
-                return " ".join(str(item[1]) for item in result if len(item) >= 2).strip()
-        except Exception:
-            pass
-        return ""
-
     @staticmethod
     def _norm_ocr_text(text: str) -> str:
         low = str(text or "").strip().lower().replace("đ", "d")

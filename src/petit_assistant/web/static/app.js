@@ -276,9 +276,7 @@ async function saveExploreConfig(silent = false) {
     });
     if (res && res.config) state.config = res.config;
     if (!silent) {
-      showToast(
-        `✅ Đã lưu Thám hiểm (Tự qua thoại NPC: ${autoDialogue ? "BẬT" : "TẮT"} · Chặn bấm nhầm NPC: ${pickupOcr ? "BẬT" : "TẮT"})`
-      );
+      showToast(`✅ Đã lưu cài đặt Thám hiểm (Tự qua thoại NPC: ${autoDialogue ? "BẬT" : "TẮT"})`);
     }
     return true;
   } catch (err) {
