@@ -168,6 +168,94 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertGreater(len(inp.history), before_actions)
         self.assertTrue(any(h["action"] in ("aim_and_cast", "press", "hold_start") for h in inp.history[before_actions:]))
 
+    def test_fishing_three_modes_stationary_manual_cast_and_beach_patrol(self) -> None:
+        # ---- MODE 1: Câu tại chỗ (`stationary`) ----
+        cfg, vision, inp, logs = self._make_env()
+        cfg.save_user_overrides(
+            {"tasks": {"fishing": {"fishing_mode": "stationary", "auto_cast": True, "auto_move_spots": False, "cooldown_sec": 0.4}}}
+        )
+        task = FishingTask(cfg, vision, inp, lambda lv, t, m: logs.append(m))
+        task.reset()
+        self.assertEqual(task.state, "scanning_spot")
+        t = 100.0
+        # Empty water for >3s -> stays scanning in place, NEVER steps WASD!
+        for _ in range(4):
+            st = task.step(Frame(width=1280, height=720, mock_signals={"fish_shadow": False}), now=t)
+            self.assertEqual(st, "scanning_spot")
+            t += 1.0
+        self.assertEqual(task.metrics.extra["spots_moved"], 0)
+        self.assertFalse(any(h.get("target") in ("w", "a", "s", "d") for h in inp.history))
+        # Fish shadow appears -> casts & waits bite cleanly at the exact standing spot!
+        st = task.step(Frame(width=1280, height=720, mock_signals={"fish_shadow": {"rect": [610, 310, 44, 22]}}), now=t)
+        self.assertEqual(st, "waiting_bite")
+
+        # ---- MODE 2: Câu chủ động (`manual_cast`) ----
+        cfg2, vision2, inp2, logs2 = self._make_env()
+        cfg2.save_user_overrides(
+            {"tasks": {"fishing": {"fishing_mode": "manual_cast", "auto_cast": False, "auto_move_spots": False}}}
+        )
+        task2 = FishingTask(cfg2, vision2, inp2, lambda lv, t, m: logs2.append(m))
+        task2.reset()
+        self.assertEqual(task2.state, "watching_bite")
+        t = 200.0
+        # Even with fish shadows & not_equipped rod signal -> ZERO auto-cast, ZERO Tab wheel, ZERO WASD!
+        st = task2.step(
+            Frame(width=1280, height=720, mock_signals={"rod_status": "not_equipped", "fish_shadow": {"rect": [610, 310, 44, 22]}}),
+            now=t,
+        )
+        self.assertEqual(st, "watching_bite")
+        self.assertEqual(len(inp2.history), 0)
+        # User casts manually -> golden bite hook appears -> bot hooks & reels -> catches -> returns to watching_bite!
+        t += 0.5
+        self.assertEqual(task2.step(Frame(width=1280, height=720, mock_signals={"pixel_bite": True}), now=t), "reeling")
+        t += 1.3
+        self.assertEqual(
+            task2.step(Frame(width=1280, height=720, mock_signals={"catch_dialogue": True}), now=t),
+            "watching_bite",
+        )
+        self.assertEqual(task2.metrics.extra["catches"], 1)
+
+        # ---- MODE 3: Tự động quét bãi biển (`beach_patrol`) ----
+        cfg3, vision3, inp3, logs3 = self._make_env()
+        cfg3.save_user_overrides(
+            {"tasks": {"fishing": {"fishing_mode": "beach_patrol", "auto_cast": True, "auto_move_spots": True, "cooldown_sec": 0.4}}}
+        )
+        task3 = FishingTask(cfg3, vision3, inp3, lambda lv, t, m: logs3.append(m))
+        task3.reset()
+        t = 300.0
+        # Panoramic camera sweep across coastline (stages 0 -> 1 -> 2 -> 3) when no fish shadow is seen
+        self.assertEqual(
+            task3.step(Frame(width=1280, height=720, mock_signals={"fish_shadow": False, "enable_patrol_camera": True}), now=t),
+            "scanning_spot",
+        )
+        for dt in (0.50, 0.50, 0.45):
+            t += dt
+            self.assertEqual(
+                task3.step(Frame(width=1280, height=720, mock_signals={"fish_shadow": False, "enable_patrol_camera": True}), now=t),
+                "scanning_spot",
+            )
+        rel_moves = [ev[1][0] for ev in inp3.raw_events if ev[0] == "move_rel"]
+        self.assertGreaterEqual(len(rel_moves), 3)
+        self.assertEqual(sum(rel_moves), 0)  # +140, -280, +140 -> returns facing ocean!
+        # Full sweep empty -> transitions to moving_spot & walks along beach (`d`)!
+        t += 0.25
+        self.assertEqual(
+            task3.step(Frame(width=1280, height=720, mock_signals={"fish_shadow": False, "enable_patrol_camera": True}), now=t),
+            "moving_spot",
+        )
+        t += 0.1
+        self.assertEqual(task3.step(Frame(width=1280, height=720), now=t), "cooldown")
+        self.assertEqual(task3.metrics.extra["spots_moved"], 1)
+        self.assertEqual(inp3.history[-1]["target"], "d")
+        # At new beach spot -> shadow spotted -> STOPS walking & casts immediately!
+        t += 0.5
+        self.assertEqual(task3.step(Frame(width=1280, height=720), now=t), "scanning_spot")
+        t += 0.1
+        self.assertEqual(
+            task3.step(Frame(width=1280, height=720, mock_signals={"fish_shadow": {"rect": [610, 310, 44, 22]}}), now=t),
+            "waiting_bite",
+        )
+
     def test_explore_assist_pure_pixel_pickup_and_dialogue_guards_zero_templates(self) -> None:
         cfg, vision, inp, logs = self._make_env()
         self.assertEqual(vision.list_templates(), [])

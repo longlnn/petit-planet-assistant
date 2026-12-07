@@ -338,8 +338,33 @@ async function startTask(taskName) {
   }
 }
 
+const FISHING_MODE_INFO = {
+  stationary: {
+    label: "📍 Câu tại chỗ",
+    desc: "Đứng yên 1 chỗ (không di chuyển), liên tục quét bóng cá trước mặt, ngắm & tự câu.",
+  },
+  manual_cast: {
+    label: "🖐️ Câu chủ động",
+    desc: "Bạn tự chọn chỗ & quăng cần; bot chỉ canh cá cắn rồi tự giật & kéo cá (buông khi đỏ).",
+  },
+  beach_patrol: {
+    label: "🏖️ Tự động quét bãi biển",
+    desc: "Quay camera 3 góc + đi dọc bãi biển tìm bóng cá; thấy cá lập tức dừng lại câu, câu xong đi tìm tiếp.",
+  },
+};
+
+function updateFishingModeHint(mode) {
+  const el = document.getElementById("fish-mode-desc");
+  const info = FISHING_MODE_INFO[mode] || FISHING_MODE_INFO.beach_patrol;
+  if (el) el.textContent = info.desc;
+}
+
 async function saveFishingConfig(silent = false) {
   try {
+    const mode = document.getElementById("fish-mode")?.value || "beach_patrol";
+    updateFishingModeHint(mode);
+    const autoCast = mode !== "manual_cast";
+    const autoMove = mode === "beach_patrol";
     const res = await api("/api/config", {
       method: "POST",
       body: JSON.stringify({
@@ -349,9 +374,10 @@ async function saveFishingConfig(silent = false) {
         },
         tasks: {
           fishing: {
+            fishing_mode: mode,
             auto_equip_rod: Boolean(document.getElementById("fish-auto-equip-rod")?.checked ?? true),
-            auto_cast: document.getElementById("fish-auto-cast").checked,
-            auto_move_spots: document.getElementById("fish-auto-move").checked,
+            auto_cast: autoCast,
+            auto_move_spots: autoMove,
             target_quality: document.getElementById("fish-target-quality")?.value || "gold_priority",
             red_strategy: document.getElementById("fish-red-strategy")?.value || "release_hold",
             hdr_guard: Boolean(document.getElementById("fish-hdr-guard")?.checked),
@@ -361,7 +387,8 @@ async function saveFishingConfig(silent = false) {
     });
     if (res && res.config) state.config = res.config;
     if (!silent) {
-      showToast("✅ Đã lưu cài đặt Câu cá!");
+      const info = FISHING_MODE_INFO[mode] || FISHING_MODE_INFO.beach_patrol;
+      showToast(`✅ Đã lưu Câu cá (${info.label})!`);
     }
     return true;
   } catch (err) {
@@ -686,14 +713,20 @@ async function loadConfig() {
   document.getElementById("cfg-foreground").checked = Boolean(wn.require_foreground);
   document.getElementById("cfg-autofocus").checked = wn.auto_focus_on_start !== false;
 
-  // Sync streamlined Fishing controls
-  if (document.getElementById("fish-auto-cast")) {
-    const autoCast = fi.auto_cast !== undefined ? Boolean(fi.auto_cast) : fi.fishing_mode !== "assist_reel_only";
+  // Sync streamlined 3-mode Fishing controls
+  if (document.getElementById("fish-mode")) {
+    let fmode = fi.fishing_mode;
+    if (!["stationary", "manual_cast", "beach_patrol"].includes(fmode)) {
+      const autoCast = fi.auto_cast !== undefined ? Boolean(fi.auto_cast) : fi.fishing_mode !== "assist_reel_only";
+      if (!autoCast) fmode = "manual_cast";
+      else if (fi.auto_move_spots === false) fmode = "stationary";
+      else fmode = "beach_patrol";
+    }
+    document.getElementById("fish-mode").value = fmode;
+    updateFishingModeHint(fmode);
     if (document.getElementById("fish-auto-equip-rod")) {
       document.getElementById("fish-auto-equip-rod").checked = fi.auto_equip_rod !== false;
     }
-    document.getElementById("fish-auto-cast").checked = autoCast;
-    document.getElementById("fish-auto-move").checked = fi.auto_move_spots !== false;
     if (document.getElementById("fish-target-quality")) {
       document.getElementById("fish-target-quality").value = fi.target_quality || "gold_priority";
     }

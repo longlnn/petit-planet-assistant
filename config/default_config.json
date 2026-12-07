@@ -131,6 +131,7 @@
   "tasks": {
     "fishing": {
       "enabled": true,
+      "fishing_mode": "beach_patrol",
       "auto_equip_rod": true,
       "auto_cast": true,
       "auto_move_spots": true,

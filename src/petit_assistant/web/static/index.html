@@ -28,7 +28,7 @@
           <input type="checkbox" id="dry-run-toggle" checked />
           <span id="dry-run-label">Dry-Run (An toàn)</span>
         </label>
-        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.28</button>
+        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.29</button>
         <button id="btn-theme-toggle" class="icon-btn" onclick="toggleTheme()" title="Chuyển giao diện Sáng / Tối">☀️</button>
         <button id="btn-hide-tray" class="icon-btn" onclick="hideToTray()" title="Ẩn bảng hệ thống xuống khay (nhấp chuột phải biểu tượng dưới khay -> Open để mở lại)">🗕 Ẩn khay</button>
         <button id="btn-shutdown" class="icon-btn icon-btn-danger" title="End Task toàn bộ ứng dụng, HUD và đóng cửa sổ app">⏻ Tắt hẳn</button>
@@ -95,6 +95,19 @@
                 <div class="setting-list">
                   <div class="setting-row">
                     <div class="setting-label">
+                      <span>🎣 Chế độ câu cá</span>
+                      <span class="setting-sub" id="fish-mode-desc">Chọn 1 trong 3 chế độ: Câu tại chỗ, Câu chủ động hoặc Tự động quét bãi biển</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <select id="fish-mode" onchange="saveFishingConfig()">
+                        <option value="stationary">📍 1. Câu tại chỗ (đứng 1 chỗ, quét bóng cá &amp; tự câu liên tục)</option>
+                        <option value="manual_cast">🖐️ 2. Câu chủ động (bạn tự quăng cần, bot tự giật &amp; kéo cá)</option>
+                        <option value="beach_patrol">🏖️ 3. Tự động quét bãi biển (quay camera + đi dọc bờ tìm cá)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
                       <span>🔴 Xử lý khi cá vùng vẫy (pixel đỏ)</span>
                       <span class="setting-sub">Quét pixel đỏ 2 lớp (dây đỏ + cụm đỏ vùng vẫy, lọc cảnh nền tĩnh)</span>
                     </div>
@@ -125,24 +138,6 @@
                     </div>
                     <div class="setting-ctrl">
                       <label class="mp-switch"><input type="checkbox" id="fish-auto-equip-rod" checked onchange="saveFishingConfig()" /></label>
-                    </div>
-                  </div>
-                  <div class="setting-row">
-                    <div class="setting-label">
-                      <span>🐟 Tự tìm bóng cá, ngắm vòng sáng &amp; quăng cần</span>
-                      <span class="setting-sub">Lái vòng ngắm 3D đón đầu cá bơi đến khi vòng sáng kín (bỏ bật nếu tự quăng)</span>
-                    </div>
-                    <div class="setting-ctrl">
-                      <label class="mp-switch"><input type="checkbox" id="fish-auto-cast" checked onchange="saveFishingConfig()" /></label>
-                    </div>
-                  </div>
-                  <div class="setting-row">
-                    <div class="setting-label">
-                      <span>🚶 Tự bước dọc bờ đổi chỗ khi hết cá</span>
-                      <span class="setting-sub">Di chuyển nhẹ dọc mép nước khi mặt nước trước mặt không còn bóng cá</span>
-                    </div>
-                    <div class="setting-ctrl">
-                      <label class="mp-switch"><input type="checkbox" id="fish-auto-move" checked onchange="saveFishingConfig()" /></label>
                     </div>
                   </div>
                   <div class="setting-row">

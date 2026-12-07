@@ -30,6 +30,12 @@ from ..core.vision import LineRegionLock
 from .base import BaseTask
 
 BITE_OCR_KEYWORDS = ("bite", "got a bite", "cắn câu", "can cau", "上钩", "咬钩")
+VALID_FISHING_MODES = ("stationary", "manual_cast", "beach_patrol")
+FISHING_MODE_LABELS = {
+    "stationary": "Câu tại chỗ",
+    "manual_cast": "Câu chủ động",
+    "beach_patrol": "Quét bãi biển",
+}
 
 
 class FishingTask(BaseTask):
@@ -91,6 +97,7 @@ class FishingTask(BaseTask):
         self._aim_fallback_nudged: bool = False
         self._scan_sweep_dir: int = 1
         self._scan_swept_this_spot: bool = False
+        self._scan_sweep_stage: int = 0
         self._hdr_release_until: float = 0.0
         self._last_moved_ms: int = 0
         self._rod_checked: bool = False
@@ -101,17 +108,38 @@ class FishingTask(BaseTask):
         self._route_segments: list[dict[str, Any]] = []
         self._route_cursor: int = 0
 
+    def _get_fishing_mode(self) -> str:
+        """Resolve one of 3 canonical fishing modes: `'stationary'`, `'manual_cast'`, `'beach_patrol'`."""
+        raw = str(self.cfg.get("fishing_mode", "")).strip().lower()
+        if raw in ("manual_cast", "assist_reel_only"):
+            return "manual_cast"
+        if raw == "stationary":
+            return "stationary"
+        if raw == "beach_patrol":
+            if self.cfg.get("auto_cast") is False:
+                return "manual_cast"
+            if self.cfg.get("auto_move_spots") is False:
+                return "stationary"
+            return "beach_patrol"
+        # Backwards compatibility for legacy configs specifying only auto_cast / auto_move_spots
+        if not bool(self.cfg.get("auto_cast", True)):
+            return "manual_cast"
+        if not bool(self.cfg.get("auto_move_spots", True)):
+            return "stationary"
+        return "beach_patrol"
+
     def _is_auto_cast(self) -> bool:
-        if "auto_cast" in self.cfg:
-            return bool(self.cfg.get("auto_cast", True))
-        # Backwards compatibility if an older config still has fishing_mode="assist_reel_only"
-        return str(self.cfg.get("fishing_mode", "full_auto")) != "assist_reel_only"
+        return self._get_fishing_mode() != "manual_cast"
+
+    def _is_beach_patrol(self) -> bool:
+        return self._get_fishing_mode() == "beach_patrol"
 
     def reset(self) -> None:
         super().reset()
         self._release_reel()
         self._release_tool_wheel()
-        auto_cast = self._is_auto_cast()
+        mode = self._get_fishing_mode()
+        auto_cast = mode != "manual_cast"
         self.state = "scanning_spot" if auto_cast else "watching_bite"
         self.state_entered_at = 0.0
         self._rod_checked = False
@@ -167,6 +195,7 @@ class FishingTask(BaseTask):
         self._aim_fallback_nudged = False
         self._scan_sweep_dir = 1
         self._scan_swept_this_spot = False
+        self._scan_sweep_stage = 0
         self._hdr_release_until = 0.0
         self._last_moved_ms = 0
         if self.route_recorder is not None:
@@ -176,7 +205,9 @@ class FishingTask(BaseTask):
         self._route_cursor = 0
         self.metrics.state = self.state
         self.metrics.extra = {
+            "fishing_mode": mode,
             "auto_cast": auto_cast,
+            "auto_move_spots": mode == "beach_patrol",
             "fish_state": "idle",
             "shadows_found": 0,
             "golden_shadows": 0,
@@ -332,10 +363,19 @@ class FishingTask(BaseTask):
     def step(self, frame: Frame, now: float | None = None) -> str:
         ts = time.monotonic() if now is None else now
         cfg = self.cfg
-        auto_cast = self._is_auto_cast()
+        mode = self._get_fishing_mode()
+        auto_cast = mode != "manual_cast"
+        allow_move_spots = mode == "beach_patrol"
+        self.metrics.extra["fishing_mode"] = mode
 
         if self.state == "idle":
             self._transition("scanning_spot" if auto_cast else "watching_bite", ts)
+        elif not auto_cast and self.state in ("scanning_spot", "moving_spot"):
+            # If user dynamically switched to manual_cast while scanning/patrolling, switch straight to watching_bite!
+            self._transition("watching_bite", ts)
+        elif auto_cast and self.state == "watching_bite":
+            # If user dynamically switched from manual_cast to stationary/beach_patrol, start scanning right away!
+            self._transition("scanning_spot", ts)
         if self.state_entered_at == 0.0:
             self.state_entered_at = ts
 
@@ -352,9 +392,11 @@ class FishingTask(BaseTask):
         elapsed = ts - self.state_entered_at
 
         # -------------------- 00. AUTO-EQUIP FISHING ROD ON STARTUP --------------------
+        # In manual_cast mode, the player casts their own rod so we never unexpectedly pop open the [Tab] tool wheel.
         if (
-            not self._rod_checked
-            and self.state in ("scanning_spot", "watching_bite")
+            auto_cast
+            and not self._rod_checked
+            and self.state == "scanning_spot"
             and bool(cfg.get("auto_equip_rod", True))
         ):
             rod_checker = getattr(self.vision, "detect_fishing_rod_status_pixel", None)
@@ -459,7 +501,7 @@ class FishingTask(BaseTask):
             else:
                 self.metrics.extra["fish_state"] = "watching"
                 self.metrics.last_detection = (
-                    f"Chờ cá cắn (bạn tự quăng) · bite={bite_icon.confidence:.2f} · reel={reel_icon.confidence:.2f}"
+                    f"🖐️ Câu chủ động (bạn tự quăng cần, bot tự giật & kéo) · bite={bite_icon.confidence:.2f}"
                 )
             self.prev_frame = frame
             return self.state
@@ -548,41 +590,70 @@ class FishingTask(BaseTask):
                             return "aiming_camera"
                     self._aim_adjusts_on_shadow = 0
                     self._scan_swept_this_spot = False
+                    self._scan_sweep_stage = 0
                     self.metrics.extra["shadows_found"] = self.metrics.extra.get("shadows_found", 0) + 1
                     if is_golden:
                         self.metrics.extra["golden_shadows"] = self.metrics.extra.get("golden_shadows", 0) + 1
                         self.metrics.last_detection = f"🌟 Bóng cá VÀNG tại {shadow_center}"
-                        self.log("info", f"🌟 Phát hiện bóng cá HIẾM VIỀN VÀNG tại {shadow_center} ({shadow_src}) -> ngắm & quăng cần!")
+                        self.log("info", f"🌟 Phát hiện bóng cá HIẾM VIỀN VÀNG tại {shadow_center} ({shadow_src}) -> dừng lại ngắm & quăng cần!")
                     else:
                         self.metrics.last_detection = f"Bóng cá tại {shadow_center} ({shadow_src})"
-                        self.log("info", f"🐟 Phát hiện bóng cá tại {shadow_center} ({shadow_src}) -> ngắm & quăng cần!")
+                        self.log("info", f"🐟 Phát hiện bóng cá tại {shadow_center} ({shadow_src}) -> dừng lại ngắm & quăng cần!")
                     self._transition("casting", ts)
                 else:
                     scan_sec = 1.6
                     q_label = "bóng cá vàng" if quality_policy == "gold_only" else "bóng cá"
-                    self.metrics.last_detection = f"🔍 Đang dò {q_label} trên biển ({elapsed:.1f}/{scan_sec:.1f}s)"
-                    # On live frames, sweep camera gently left/right mid-scan to cover a wider ocean vista!
-                    if (
-                        frame.image is not None
-                        and not self._scan_swept_this_spot
-                        and elapsed >= 0.75
-                        and bool(self.smart_nav.cfg.get("smart_camera_aim", True))
-                    ):
-                        self._scan_swept_this_spot = True
-                        sweep_dx = 115 * self._scan_sweep_dir
-                        self._scan_sweep_dir = -self._scan_sweep_dir
-                        self.input_ctrl.replay_motion_batch([{"keys": [], "dx": sweep_dx, "dy": 0, "duration_ms": 140}])
-                        self.metrics.last_action = f"👀 Lia camera quét bóng cá trên biển ({sweep_dx:+d}px)"
-                        self.prev_frame = frame
-                        return self.state
+                    mode_tag = "🏖️ Quét bãi biển" if allow_move_spots else "📍 Câu tại chỗ"
+                    self.metrics.last_detection = f"{mode_tag} · Đang dò {q_label} ({elapsed:.1f}/{scan_sec:.1f}s)"
+                    can_cam_sweep = bool(self.smart_nav.cfg.get("smart_camera_aim", True))
+                    if allow_move_spots:
+                        # Option 3 (`beach_patrol`): 3-stage panoramic camera sweep across the coastline before stepping!
+                        #   Stage 0 -> +140px (look right/left)
+                        #   Stage 1 -> -280px (look opposite side)
+                        #   Stage 2 -> +140px (re-center facing ocean before walking down the beach)
+                        if can_cam_sweep and (frame.image is not None or bool(frame.mock_signals.get("enable_patrol_camera"))):
+                            if self._scan_sweep_stage == 0 and elapsed >= 0.45:
+                                self._scan_sweep_stage = 1
+                                sweep_dx = 140 * self._scan_sweep_dir
+                                self.input_ctrl.replay_motion_batch([{"keys": [], "dx": sweep_dx, "dy": 0, "duration_ms": 140}])
+                                self.metrics.last_action = f"🏖️ Quay camera quét bờ biển ({sweep_dx:+d}px)"
+                                self.prev_frame = frame
+                                return self.state
+                            if self._scan_sweep_stage == 1 and elapsed >= 0.95:
+                                self._scan_sweep_stage = 2
+                                sweep_dx = -280 * self._scan_sweep_dir
+                                self.input_ctrl.replay_motion_batch([{"keys": [], "dx": sweep_dx, "dy": 0, "duration_ms": 180}])
+                                self.metrics.last_action = f"🏖️ Quay camera quét phía còn lại ({sweep_dx:+d}px)"
+                                self.prev_frame = frame
+                                return self.state
+                            if self._scan_sweep_stage == 2 and elapsed >= 1.38:
+                                self._scan_sweep_stage = 3
+                                sweep_dx = 140 * self._scan_sweep_dir
+                                self._scan_sweep_dir = -self._scan_sweep_dir
+                                self.input_ctrl.replay_motion_batch([{"keys": [], "dx": sweep_dx, "dy": 0, "duration_ms": 140}])
+                                self.metrics.last_action = "🏖️ Cân lại camera hướng ra biển"
+                                self.prev_frame = frame
+                                return self.state
+                    else:
+                        # Option 1 (`stationary`): stay in place (ZERO walking!) and gently sweep camera in front
+                        if frame.image is not None and not self._scan_swept_this_spot and elapsed >= 0.80 and can_cam_sweep:
+                            self._scan_swept_this_spot = True
+                            sweep_dx = 115 * self._scan_sweep_dir
+                            self._scan_sweep_dir = -self._scan_sweep_dir
+                            self.input_ctrl.replay_motion_batch([{"keys": [], "dx": sweep_dx, "dy": 0, "duration_ms": 140}])
+                            self.metrics.last_action = f"📍 Câu tại chỗ · Lia camera tìm cá ({sweep_dx:+d}px)"
+                            self.prev_frame = frame
+                            return self.state
+
                     if elapsed >= scan_sec:
                         self._target_shadow_center = None
                         self._scan_swept_this_spot = False
-                        if bool(cfg.get("auto_move_spots", True)):
-                            self.log("info", f"Mặt nước trước mặt chưa thấy {q_label} -> di chuyển dọc bờ dò cá mới!")
+                        self._scan_sweep_stage = 0
+                        if allow_move_spots:
+                            self.log("info", f"🏖️ Quét hết góc nhìn chưa thấy {q_label} -> đi dọc bãi biển tìm bóng cá mới!")
                             self._transition("moving_spot", ts)
                         else:
-                            # Stay in continuous ocean scan loop instead of blind casting at empty water
+                            # Option 1 (`stationary`): stay at exact standing position and keep scanning continuously!
                             self.state_entered_at = ts
                     self.prev_frame = frame
                     return self.state
@@ -927,9 +998,9 @@ class FishingTask(BaseTask):
                 self.input_ctrl.press(cast_key, hold_ms=70)
                 self.metrics.actions_performed += 1
                 peak_txt = f" [max bite={self._peak_bite_conf:.2f}, reel={self._peak_reel_conf:.2f}]"
-                if bool(cfg.get("auto_move_spots", True)) and self._spot_empty_timeouts >= 2:
+                if allow_move_spots and self._spot_empty_timeouts >= 2:
                     self._target_shadow_center = None
-                    self.log("warning", f"Không có cá cắn 2 lần{peak_txt} -> di chuyển sang điểm câu mới!")
+                    self.log("warning", f"Không có cá cắn 2 lần{peak_txt} -> đi dọc bãi biển tìm điểm câu mới!")
                     self._transition("moving_spot", ts)
                 else:
                     self.log("warning", f"Quá {timeout_sec:.0f}s chưa cắn{peak_txt} -> thu cần quăng lại.")
@@ -1066,8 +1137,13 @@ class FishingTask(BaseTask):
                 else:
                     self._spot_fail_retries = 0
                     self._target_shadow_center = None
-                    self.log("warning", "Đã thử lại 4 lần tại điểm này -> đổi điểm câu mới.")
-                    self._transition("moving_spot" if bool(cfg.get("auto_move_spots", True)) else "cooldown", ts)
+                    self.log(
+                        "warning",
+                        "Đã thử lại 4 lần tại điểm này -> đổi điểm câu mới."
+                        if allow_move_spots
+                        else "Đã thử lại 4 lần -> tiếp tục quét bóng cá tại chỗ.",
+                    )
+                    self._transition("moving_spot" if allow_move_spots else "cooldown", ts)
                 self.prev_frame = frame
                 return self.state
 
@@ -1303,10 +1379,12 @@ class FishingTask(BaseTask):
             self._spot_fail_retries = 0
             self._target_shadow_center = None
             self._aim_adjusts_on_shadow = 0
+            self._scan_sweep_stage = 0
+            self._scan_swept_this_spot = False
             self._last_moved_ms = 900
             self.metrics.extra["spots_moved"] = self.metrics.extra.get("spots_moved", 0) + 1
-            self.metrics.last_action = f"Di chuyển tìm cá ({moved_desc})"
-            self.log("info", f"Bước dọc bờ ({moved_desc}) sang điểm câu #{self._spot_index + 1} -> quét bóng cá!")
+            self.metrics.last_action = f"🏖️ Đi dọc bãi biển tìm cá ({moved_desc})"
+            self.log("info", f"🏖️ Di chuyển dọc bãi biển ({moved_desc}) sang điểm #{self._spot_index + 1} -> quét bóng cá!")
             self._transition("cooldown", ts)
             self.prev_frame = frame
             return self.state
