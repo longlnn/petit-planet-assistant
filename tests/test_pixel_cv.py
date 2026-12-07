@@ -405,7 +405,7 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertFalse(pixel_cv.detect_low_stamina_toast_pixel(base).found)
         self.assertFalse(pixel_cv.detect_food_slot_empty_pixel(base).found)
 
-        # 1. Golden fishing bite badge (32x32) with internal hook stroke
+        # 1. Golden fishing bite badge (synthetic + REAL `templates_builtin/fishing_bite.png` at 720p, 1080p, 1.5x, HDR!)
         f_bite = base.copy()
         cv2.circle(f_bite, (640, 320), 16, (86, 196, 238), -1)
         cv2.line(f_bite, (634, 314), (646, 326), (55, 70, 95), 3)
@@ -414,6 +414,41 @@ class TestPurePixelPipelines(unittest.TestCase):
         # Static scenery suppression rejects identical pre-existing gold patch
         static_mask = pixel_cv.build_static_gold_mask(f_bite)
         self.assertFalse(pixel_cv.detect_bite_badge_pixel(f_bite, static_gold_mask=static_mask).found)
+
+        real_bite_path = Path(__file__).resolve().parents[1] / "templates_builtin" / "fishing_bite.png"
+        if real_bite_path.is_file():
+            real_bite = cv2.imread(str(real_bite_path))
+            if real_bite is not None:
+                bh_r, bw_r = real_bite.shape[:2]
+                # 1a. Real `fishing_bite.png` at 1280x720
+                f_720_rb = base.copy()
+                f_720_rb[300 : 300 + bh_r, 620 : 620 + bw_r] = real_bite
+                self.assertTrue(pixel_cv.detect_bite_badge_pixel(f_720_rb).found)
+
+                # 1b. Real `fishing_bite.png` at 1920x1080 (both 1x native 32x32 AND 1.5x scaled 48x48 AND HDR dimmed 0.8x!)
+                ocean_1080_bg = np.full((1080, 1920, 3), (185, 130, 35), dtype=np.uint8)
+                f_1080_1x = ocean_1080_bg.copy()
+                f_1080_1x[480 : 480 + bh_r, 940 : 940 + bw_r] = real_bite
+                self.assertTrue(pixel_cv.detect_bite_badge_pixel(f_1080_1x).found)
+
+                rb_15 = cv2.resize(real_bite, (int(bw_r * 1.5), int(bh_r * 1.5)), interpolation=cv2.INTER_CUBIC)
+                f_1080_15x = ocean_1080_bg.copy()
+                f_1080_15x[460 : 460 + rb_15.shape[0], 920 : 920 + rb_15.shape[1]] = rb_15
+                self.assertTrue(pixel_cv.detect_bite_badge_pixel(f_1080_15x).found)
+
+                rb_hdr = np.clip(real_bite.astype(np.float32) * 0.80, 0, 255).astype(np.uint8)
+                f_1080_hdr = ocean_1080_bg.copy()
+                f_1080_hdr[480 : 480 + bh_r, 940 : 940 + bw_r] = rb_hdr
+                self.assertTrue(pixel_cv.detect_bite_badge_pixel(f_1080_hdr).found)
+
+                # 1c. End-to-end Manual Cast (`fishing_mode="manual_cast"`) detects real 1080p bite & starts reeling!
+                cfg_m, vis_m, inp_m, logs_m = self._make_env()
+                cfg_m.save_user_overrides({"tasks": {"fishing": {"fishing_mode": "manual_cast", "auto_cast": False}}})
+                mtask = FishingTask(cfg_m, vis_m, inp_m, lambda lv, t, m: logs_m.append(m))
+                mtask.reset()
+                self.assertEqual(mtask.step(Frame(width=1920, height=1080, image=ocean_1080_bg), now=700.0), "watching_bite")
+                self.assertEqual(mtask.step(Frame(width=1920, height=1080, image=f_1080_1x), now=700.6), "reeling")
+                self.assertEqual(mtask.metrics.extra["bites_detected"], 1)
 
         # 1b. Vivid danger-red struggle pixels (curved/short red line) + static shore red suppression
         f_red = base.copy()
@@ -522,10 +557,17 @@ class TestPurePixelPipelines(unittest.TestCase):
         ocean_1080 = np.full((1080, 1920, 3), (185, 130, 35), dtype=np.uint8)
         cv2.ellipse(ocean_1080, (960, 480), (42, 18), 0, 0, 360, (95, 55, 18), -1)
         cands = fishing_cv.detect_fish_shadows_advanced(ocean_1080, target_quality="gold_priority")
+        self.assertGreaterEqual(len(cands), 1)
         for c in cands:
             self.assertIs(type(c.cx), float)
             self.assertIs(type(c.cy), float)
             self.assertTrue(all(type(v) is int for v in c.box))
+
+        # Shallow bright turquoise/teal coastal water with small moderate-contrast fish shadow MUST be detected!
+        shallow_720 = np.full((720, 1280, 3), (175, 185, 95), dtype=np.uint8)
+        cv2.ellipse(shallow_720, (640, 340), (24, 11), 0, 0, 360, (132, 138, 68), -1)
+        cands_shallow = fishing_cv.detect_fish_shadows_advanced(shallow_720, target_quality="all")
+        self.assertGreaterEqual(len(cands_shallow), 1)
         # Reticle white ring + red invalid ring + full FishingTask.step() on real BGR frames
         ret_frame = ocean_1080.copy()
         cv2.ellipse(ret_frame, (960, 480), (88, 54), 0, 0, 360, (245, 245, 245), 4)

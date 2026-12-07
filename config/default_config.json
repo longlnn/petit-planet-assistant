@@ -109,7 +109,7 @@
     "fishing_water_area": [0.15, 0.20, 0.70, 0.54],
     "fishing_line_area": [0.0625, 0.1389, 0.875, 0.6667],
     "fishing_bobber": [0.25, 0.22, 0.50, 0.48],
-    "fishing_bite_icon": [0.0625, 0.0556, 0.875, 0.8611],
+    "fishing_bite_icon": [0.028, 0.044, 0.944, 0.897],
     "fishing_reel_area": [0.50, 0.42, 0.48, 0.54],
     "fishing_tool_tab_area": [0.89, 0.76, 0.10, 0.14],
     "fishing_tension_bar": [0.18, 0.20, 0.64, 0.56],

@@ -105,6 +105,8 @@ class FishingTask(BaseTask):
         self._equip_substate: str = ""
         self._equip_attempts: int = 0
         self._equip_step_ts: float = 0.0
+        self._manual_cast_active: bool = False
+        self._manual_cast_ts: float = 0.0
         self._route_segments: list[dict[str, Any]] = []
         self._route_cursor: int = 0
 
@@ -146,6 +148,8 @@ class FishingTask(BaseTask):
         self._equip_substate = ""
         self._equip_attempts = 0
         self._equip_step_ts = 0.0
+        self._manual_cast_active = False
+        self._manual_cast_ts = 0.0
         self._holding_reel = False
         self._hold_started_at = 0.0
         self._fish_state = "idle"
@@ -234,6 +238,12 @@ class FishingTask(BaseTask):
         self.state = new_state
         self.state_entered_at = now
         self.metrics.state = new_state
+        if new_state == "watching_bite":
+            self._manual_cast_active = False
+            self._manual_cast_ts = 0.0
+            self._static_bite_gold_mask = None
+            self._static_red_mask = None
+            self._idle_hud_was_hidden = False
 
     def _start_reel_hold(self, ts: float) -> None:
         if not self._holding_reel:
@@ -483,25 +493,72 @@ class FishingTask(BaseTask):
             self.prev_frame = frame
             return self.state
 
-        # -------------------- A. MANUAL-CAST ASSIST (auto_cast=False) --------------------
+        # -------------------- A. MANUAL-CAST ASSIST (Option 2: Câu chủ động) --------------------
         if self.state == "watching_bite":
+            bite_roi = self.roi("fishing_bite_icon", frame)
+            # Track whether the player's rod is currently cast in water (`rod_action == 'active'`)
+            rod_action = (
+                self.vision.detect_rod_action_pixel(frame)
+                if hasattr(self.vision, "detect_rod_action_pixel")
+                else "unknown"
+            )
+            if rod_action == "active":
+                if not self._manual_cast_active:
+                    self._manual_cast_active = True
+                    self._manual_cast_ts = ts
+                    self._idle_hud_was_hidden = True
+                    self._static_bite_gold_mask = None
+                    self._static_red_mask = None
+                elif (ts - self._manual_cast_ts) >= 0.45:
+                    if self._static_bite_gold_mask is None and hasattr(self.vision, "build_static_gold_mask"):
+                        self._static_bite_gold_mask = self.vision.build_static_gold_mask(frame, roi=bite_roi)
+                    if self._static_red_mask is None and hasattr(self.vision, "build_static_red_mask"):
+                        self._static_red_mask = self.vision.build_static_red_mask(frame)
+            elif rod_action == "idle":
+                if self._manual_cast_active:
+                    self._manual_cast_active = False
+                    self._manual_cast_ts = 0.0
+                    self._idle_hud_was_hidden = False
+                    self._static_bite_gold_mask = None
+                    self._static_red_mask = None
+                if self._idle_hud_ref is None and hasattr(self.vision, "snapshot_hud_patch"):
+                    self._idle_hud_ref = self.vision.snapshot_hud_patch(frame, self.roi("fishing_tool_tab_area", frame))
+
             if self._static_red_mask is None and hasattr(self.vision, "build_static_red_mask"):
                 self._static_red_mask = self.vision.build_static_red_mask(frame)
+
             tap_icon = self._match_tap_icon(frame)
             reel_icon = self._match_reel_icon(frame)
             bite_icon = self._match_bite_icon(frame)
+            ocr_bite = False
+            if "ocr_text" in frame.mock_signals:
+                txt = self.vision.read_text(frame, roi=bite_roi).lower()
+                if txt and any(kw in txt for kw in BITE_OCR_KEYWORDS):
+                    ocr_bite = True
+
+            # Takeover guard: if the player already hooked or a taut red line appeared after cast settled, jump right into reeling!
+            taut_red_takeover = False
+            if self._manual_cast_active and (ts - self._manual_cast_ts) >= 0.80:
+                line_roi = self.roi("fishing_line_area", frame)
+                if self.vision.detect_taut_red_line(frame, roi=line_roi) is not None:
+                    taut_red_takeover = True
+
             if tap_icon.found:
                 self._enter_reeling(
                     ts, f"icon nhấp liên tục ({tap_icon.confidence:.2f})", from_reel_icon=True, start_in_mash=True
                 )
             elif reel_icon.found:
                 self._enter_reeling(ts, f"icon quay cần ({reel_icon.confidence:.2f})", from_reel_icon=True)
-            elif bite_icon.found:
-                self._enter_reeling(ts, f"icon cắn câu ({bite_icon.confidence:.2f})", from_reel_icon=False)
+            elif bite_icon.found or ocr_bite:
+                why = f"móc cắn câu ({bite_icon.confidence:.2f})" if bite_icon.found else "chữ cắn câu"
+                self._enter_reeling(ts, why, from_reel_icon=False)
+            elif taut_red_takeover:
+                self._enter_reeling(ts, "dây đỏ kéo cá", from_reel_icon=False)
             else:
                 self.metrics.extra["fish_state"] = "watching"
+                cast_txt = "đã thấy cần thả xuống nước · đang canh cá cắn" if self._manual_cast_active else "bạn tự quăng cần · bot đang canh dấu hiệu cá cắn"
                 self.metrics.last_detection = (
-                    f"🖐️ Câu chủ động (bạn tự quăng cần, bot tự giật & kéo) · bite={bite_icon.confidence:.2f}"
+                    f"🖐️ Câu chủ động ({cast_txt}) · bite={bite_icon.confidence:.2f}"
                 )
             self.prev_frame = frame
             return self.state

@@ -1197,7 +1197,7 @@ class VisionEngine:
         self,
         frame: Frame,
         roi: Rect | None = None,
-        min_area_ratio: float = 0.0007,
+        min_area_ratio: float = 0.00025,
         max_area_ratio: float = 0.055,
     ) -> MatchResult:
         """Detect a dark fish silhouette inside the water ROI.
@@ -1251,16 +1251,16 @@ class VisionEngine:
         if roi_area < 400:
             return MatchResult(found=False, confidence=0.0, template_name="fish_shadow", source="roi_too_small")
 
-        # Keep only water-like pixels (blue/cyan/teal/slate hues, moderate brightness) to exclude land/grass
+        # Keep only water-like pixels (blue/cyan/teal/shallow-aqua hues, moderate brightness) to exclude land/grass
         hsv = cv2.cvtColor(sub, cv2.COLOR_BGR2HSV)
-        water_mask = cv2.inRange(hsv, np.array((75, 25, 45), dtype=np.uint8), np.array((140, 255, 255), dtype=np.uint8))
+        water_mask = cv2.inRange(hsv, np.array((62, 18, 35), dtype=np.uint8), np.array((140, 255, 255), dtype=np.uint8))
 
         gray = cv2.cvtColor(sub, cv2.COLOR_BGR2GRAY)
         blurred = cv2.GaussianBlur(gray, (5, 5), 0)
         # Local background brightness (large blur) minus pixel brightness highlights dark silhouettes
         local_bg = cv2.GaussianBlur(gray, (51, 51), 0)
         dark_diff = cv2.subtract(local_bg, blurred)
-        _, dark_mask = cv2.threshold(dark_diff, 22, 255, cv2.THRESH_BINARY)
+        _, dark_mask = cv2.threshold(dark_diff, 15, 255, cv2.THRESH_BINARY)
 
         # Restrict shadow candidates to pixels surrounded by water
         dilated_water = cv2.dilate(water_mask, np.ones((15, 15), dtype=np.uint8), iterations=1)
@@ -1585,6 +1585,30 @@ class VisionEngine:
         if not self.has_opencv or frame.image is None:
             return MatchResult(found=False, confidence=0.0, template_name="pixel_bite", source="unavailable")
         hit = _px_detect_bite_badge(frame.image, roi=roi, static_gold_mask=static_gold_mask)
+        if hit.found:
+            return self._pixel_hit_to_match(hit, "pixel_bite")
+        # Fast (<0.8ms) coarse-to-fine fallback on the bundled `fishing_bite.png` ONLY when gold peaks exist
+        # (catches bite badges over sunset glare or unusual scale with zero user template setup!)
+        if hasattr(self, "match_template_gold_coarse") and self._load_template("fishing_bite.png") is not None:
+            coarse = self.match_template_gold_coarse(
+                frame,
+                "fishing_bite.png",
+                roi=roi,
+                scales=(0.75, 0.90, 1.00, 1.15, 1.35, 1.50),
+                cc_threshold=0.66,
+                sq_threshold=0.48,
+            )
+            if coarse.found:
+                # Honor static_gold_mask so a pre-existing static yellow lamp never false-triggers
+                suppressed = False
+                if static_gold_mask is not None and coarse.rect is not None:
+                    sub_roi = roi or Rect(0, 0, frame.width, frame.height)
+                    hx = max(0, min(static_gold_mask.shape[1] - 1, (coarse.rect.center[0] - sub_roi.x) // 2))
+                    hy = max(0, min(static_gold_mask.shape[0] - 1, (coarse.rect.center[1] - sub_roi.y) // 2))
+                    if int(static_gold_mask[hy, hx]) > 0:
+                        suppressed = True
+                if not suppressed:
+                    return coarse
         return self._pixel_hit_to_match(hit, "pixel_bite")
 
     def detect_rod_action_pixel(self, frame: Frame) -> str:

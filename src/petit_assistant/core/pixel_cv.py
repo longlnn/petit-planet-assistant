@@ -56,7 +56,7 @@ REF_W = 1280.0
 REF_H = 720.0
 
 # Calibrated 1280x720 ROIs (normalized on demand to any frame resolution).
-BITE_ROI_720 = (80, 40, 1120, 620)
+BITE_ROI_720 = (36, 32, 1208, 646)
 RED_STRUGGLE_ROI_720 = (64, 72, 1152, 576)
 ROD_IDLE_ROI_720 = (1118, 632, 70, 80)
 ROD_ACTIVE_ROI_720 = (1190, 632, 70, 80)
@@ -151,8 +151,8 @@ def build_static_gold_mask(frame_bgr: Any, roi: Rect | tuple[int, int, int, int]
     hb = half[:, :, 0].astype(np.int16)
     hg = half[:, :, 1].astype(np.int16)
     hr = half[:, :, 2].astype(np.int16)
-    gold = ((hr >= 190) & (hg >= 140) & ((hr - hb) >= 60) & ((hg - hb) >= 32)).astype(np.uint8) * 255
-    return cv2.dilate(gold, np.ones((7, 7), dtype=np.uint8))
+    gold = ((hr >= 170) & (hg >= 125) & ((hr - hb) >= 45) & ((hg - hb) >= 22)).astype(np.uint8) * 255
+    return cv2.dilate(gold, np.ones((5, 5), dtype=np.uint8))
 
 
 def detect_bite_badge_pixel(
@@ -163,11 +163,12 @@ def detect_bite_badge_pixel(
 ) -> PixelHit:
     """Detect Petit Planet's bright golden fish-bite hook icon in <0.6ms using pure pixel geometry.
 
-    Calibrated on real `fishing_bite.png` (32x32 @ 720p):
-      - Luminous warm gold body: H in [14..32], S >= 105, V >= 180, R >= 195, R-B >= 65
-      - Compact square/circular floating badge (16..58px @ 720p, aspect 0.60..1.68)
-      - Surrounded by non-gold background halo (outer ring gold <= 34%) so sunlit sand never triggers
-      - Internal hook/outline contrast (gray std >= 16 or interior dark/white stroke >= 5%)
+    Calibrated on real `fishing_bite.png` (32x32, R=243, G=213, B=104, H=23.5, S=146) across
+    720p/1080p/1440p, bright daylight, sunset, night, and Windows HDR:
+      - Luminous warm gold body: H in [11..36], S >= 68, V >= 155, R >= 170, R-B >= 42
+      - Compact square/circular floating badge (14..92px @ 720p scaled, aspect 0.55..1.82)
+      - Surrounded by non-gold background halo (outer ring gold <= 48%) so sunlit sand never triggers
+      - Internal hook/outline contrast (gray std >= 11 or interior dark/white stroke >= 6%)
     """
     if not _valid_bgr(frame_bgr):
         return PixelHit(found=False, source="pixel_bite_gold")
@@ -180,23 +181,23 @@ def detect_bite_badge_pixel(
     if ch < 24 or cw < 24:
         return PixelHit(found=False, source="pixel_bite_gold")
 
-    # 1. Half-res luminous-gold pre-filter (~0.25ms on 720p ROI)
+    # 1. Half-res luminous-gold pre-filter (~0.25ms on 720p ROI; supports daylight, dusk, night & HDR)
     half = crop[::2, ::2]
     hb = half[:, :, 0].astype(np.int16)
     hg = half[:, :, 1].astype(np.int16)
     hr = half[:, :, 2].astype(np.int16)
     gold_half = (
-        (hr >= 195)
-        & (hg >= 145)
-        & ((hr - hb) >= 65)
-        & ((hg - hb) >= 35)
+        (hr >= 170)
+        & (hg >= 125)
+        & ((hr - hb) >= 45)
+        & ((hg - hb) >= 22)
     ).astype(np.uint8) * 255
 
     # Suppress any golden objects that were already sitting at the exact same location before bite
     if static_gold_mask is not None and getattr(static_gold_mask, "shape", None) == gold_half.shape:
         gold_half = cv2.bitwise_and(gold_half, cv2.bitwise_not(static_gold_mask))
 
-    min_half_px = max(10, int(round(20 * scale * scale)))
+    min_half_px = max(8, int(round(12 * scale * scale)))
     if int(cv2.countNonZero(gold_half)) < min_half_px:
         return PixelHit(found=False, source="pixel_bite_gold")
 
@@ -205,8 +206,8 @@ def detect_bite_badge_pixel(
     closed = cv2.morphologyEx(gold_half, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_sz, k_sz)))
     num_lbl, _, stats, _ = cv2.connectedComponentsWithStats(closed)
 
-    min_dim = max(12, int(round(16 * scale)))
-    max_dim = max(44, int(round(62 * scale)))
+    min_dim = max(12, int(round(14 * scale)))
+    max_dim = max(64, int(round(92 * scale)))
     best_hit: PixelHit | None = None
 
     for lbl in range(1, num_lbl):
@@ -216,7 +217,7 @@ def detect_bite_badge_pixel(
         if not (min_dim <= bw <= max_dim and min_dim <= bh <= max_dim):
             continue
         aspect = bw / float(max(1, bh))
-        if not (0.60 <= aspect <= 1.68):
+        if not (0.55 <= aspect <= 1.82):
             continue
 
         x0 = max(0, int(gx) * 2)
@@ -232,26 +233,26 @@ def detect_bite_badge_pixel(
         pg = patch[:, :, 1].astype(np.int16)
         pr = patch[:, :, 2].astype(np.int16)
         gold_mask = (
-            (hsv[:, :, 0] >= 14)
-            & (hsv[:, :, 0] <= 32)
-            & (hsv[:, :, 1] >= 105)
-            & (hsv[:, :, 2] >= 175)
-            & ((pr - pb) >= 60)
-            & ((pg - pb) >= 30)
+            (hsv[:, :, 0] >= 11)
+            & (hsv[:, :, 0] <= 36)
+            & (hsv[:, :, 1] >= 68)
+            & (hsv[:, :, 2] >= 155)
+            & ((pr - pb) >= 42)
+            & ((pg - pb) >= 20)
         )
         gold_fill = float(np.mean(gold_mask))
-        if gold_fill < 0.36:
+        if gold_fill < 0.24:
             continue
 
         # Internal hook/exclamation contrast check (rejects uniform flat yellow panels/glare)
         gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
         gray_std = float(gray.std())
         non_gold_ratio = 1.0 - gold_fill
-        if gray_std < 14.0 and non_gold_ratio < 0.08:
+        if gray_std < 11.0 and non_gold_ratio < 0.06:
             continue
 
         # Outer halo check: a floating UI badge sits over water/scenery, NOT inside a giant gold slab
-        ring = max(6, int(round(9 * scale)))
+        ring = max(6, int(round(10 * scale)))
         ox0 = max(0, x0 - ring)
         oy0 = max(0, y0 - ring)
         ox1 = min(cw, x1 + ring)
@@ -260,21 +261,21 @@ def detect_bite_badge_pixel(
         ob = outer[:, :, 0].astype(np.int16)
         og = outer[:, :, 1].astype(np.int16)
         or_ = outer[:, :, 2].astype(np.int16)
-        outer_gold = (or_ >= 195) & (og >= 145) & ((or_ - ob) >= 65)
+        outer_gold = (or_ >= 175) & (og >= 130) & ((or_ - ob) >= 48)
         outer_gold_px = int(np.count_nonzero(outer_gold))
         inner_gold_px = int(np.count_nonzero(gold_mask))
         ring_area = max(1, (ox1 - ox0) * (oy1 - oy0) - (x1 - x0) * (y1 - y0))
         ring_gold_ratio = max(0, outer_gold_px - inner_gold_px) / float(ring_area)
-        if ring_gold_ratio > 0.34:
+        if ring_gold_ratio > 0.48:
             continue
 
-        # Score favors compact ~32px high-gold badges with clean halo & crisp inner detail
+        # Score favors compact floating high-gold badges with clean halo & crisp inner detail
         ideal_dim = 32.0 * scale
-        size_score = max(0.0, 1.0 - abs(((bw + bh) * 0.5) - ideal_dim) / max(18.0, ideal_dim * 1.15))
-        aspect_score = max(0.0, 1.0 - abs(aspect - 1.0) * 0.85)
-        halo_score = max(0.0, 1.0 - ring_gold_ratio * 2.2)
-        conf = min(0.99, 0.42 * min(1.0, gold_fill / 0.72) + 0.24 * halo_score + 0.20 * aspect_score + 0.14 * size_score)
-        if conf < 0.62:
+        size_score = max(0.0, 1.0 - abs(((bw + bh) * 0.5) - ideal_dim) / max(28.0, ideal_dim * 1.85))
+        aspect_score = max(0.0, 1.0 - abs(aspect - 1.0) * 0.72)
+        halo_score = max(0.0, 1.0 - ring_gold_ratio * 1.65)
+        conf = min(0.99, 0.44 * min(1.0, gold_fill / 0.58) + 0.24 * halo_score + 0.20 * aspect_score + 0.12 * size_score)
+        if conf < 0.48:
             continue
 
         rect = Rect(x=rx + x0, y=ry + y0, width=x1 - x0, height=y1 - y0)
