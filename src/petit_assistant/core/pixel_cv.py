@@ -654,10 +654,17 @@ def detect_interact_pickup_pixel(
 
     best_hit: PixelHit | None = None
 
-    # ---- PASS 1: WORD-FIRST ANCHORING (immune to dark trees/night/shadows merging with charcoal pill!) ----
+    # ---- PASS 1: WORD-FIRST ANCHORING (immune to BOTH dark forest/night AND bright sunlit beach/snow!) ----
+    # Close dark charcoal pill interiors so bright beach/sky outside the pill NEVER enters `in_pill_ink`,
+    # while bright cream letters (`Nhặt` / `Hái` / `拾取`) inside the pill are preserved 100%!
+    ck_y = max(5, int(round(11 * sy)) | 1)
+    ck_x = max(7, int(round(13 * sx)) | 1)
+    charcoal_filled = cv2.morphologyEx(charcoal.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((ck_y, ck_x), dtype=np.uint8))
+    in_pill_ink = cream_ink & (charcoal_filled > 0)
+
     kw_x = max(5, int(round(11 * sx)) | 1)
     kw_y = max(3, int(round(3 * sy)) | 1)
-    word_blobs = cv2.dilate(cream_ink.astype(np.uint8), np.ones((kw_y, kw_x), dtype=np.uint8))
+    word_blobs = cv2.dilate(in_pill_ink.astype(np.uint8), np.ones((kw_y, kw_x), dtype=np.uint8))
     w_num, _, w_stats, _ = cv2.connectedComponentsWithStats(word_blobs)
 
     min_ww = max(14, int(round(20 * sx)))
@@ -690,7 +697,7 @@ def detect_interact_pickup_pixel(
         if top_dark < 0.50 or bot_dark < 0.50:
             continue
 
-        p_white = float(np.mean(cream_ink[py0:py1, px0:px1]))
+        p_white = float(np.mean(in_pill_ink[py0:py1, px0:px1]))
         p_dark = float(np.mean(charcoal[py0:py1, px0:px1]))
         p_esp = float(np.mean(exact_espresso[py0:py1, px0:px1]))
         if not (0.032 <= p_white <= 0.52 and p_dark >= 0.36):
@@ -736,12 +743,8 @@ def detect_interact_pickup_pixel(
     if best_hit is not None:
         return best_hit
 
-    # ---- PASS 2: PILL-UNION FALLBACK (uses `charcoal | cream_ink` with resolution-scaled closing) ----
-    pill_union = (charcoal | cream_ink).astype(np.uint8)
-    ck_h = max(3, int(round(5 * sy)) | 1)
-    ck_w = max(5, int(round(9 * sx)) | 1)
-    pill_clean = cv2.morphologyEx(pill_union, cv2.MORPH_CLOSE, np.ones((ck_h, ck_w), dtype=np.uint8))
-    num_lbl, _, stats, _ = cv2.connectedComponentsWithStats(pill_clean)
+    # ---- PASS 2: CLOSED-CHARCOAL PILL FALLBACK (immune to bright beach/snow outside pill!) ----
+    num_lbl, _, stats, _ = cv2.connectedComponentsWithStats(charcoal_filled)
 
     min_w = max(28, int(round(36 * sx)))
     max_w = max(140, int(round(270 * sx)))
