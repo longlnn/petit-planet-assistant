@@ -28,7 +28,7 @@
           <input type="checkbox" id="dry-run-toggle" checked />
           <span id="dry-run-label">Dry-Run (An toàn)</span>
         </label>
-        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.23</button>
+        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.24</button>
         <button id="btn-theme-toggle" class="icon-btn" onclick="toggleTheme()" title="Chuyển giao diện Sáng / Tối">☀️</button>
         <button id="btn-shutdown" class="icon-btn icon-btn-danger" title="End Task toàn bộ ứng dụng, HUD và đóng cửa sổ app">⏻ Tắt hẳn</button>
       </div>
@@ -98,7 +98,7 @@
                       <span class="setting-sub">Quét pixel đỏ 2 lớp (dây đỏ + cụm đỏ vùng vẫy, lọc cảnh nền tĩnh)</span>
                     </div>
                     <div class="setting-ctrl">
-                      <select id="fish-red-strategy">
+                      <select id="fish-red-strategy" onchange="saveFishingConfig()">
                         <option value="release_hold">🛑 Buông cần khi thấy ĐỎ → Hết đỏ kéo ngay (Khuyên dùng)</option>
                         <option value="pulse_78">⚡ Nhịp giữ 160ms / xả 45ms khi dây đỏ</option>
                       </select>
@@ -110,7 +110,7 @@
                       <span class="setting-sub">Quét 4 nhánh mọi ánh sáng (trưa, nước trong, hoàng hôn, đêm &amp; viền vàng)</span>
                     </div>
                     <div class="setting-ctrl">
-                      <select id="fish-target-quality">
+                      <select id="fish-target-quality" onchange="saveFishingConfig()">
                         <option value="gold_priority">🌟 Ưu tiên bóng cá vàng (Khuyên dùng)</option>
                         <option value="all">🐟 Câu tất cả bóng cá gần nhất</option>
                         <option value="gold_only">✨ Chỉ câu bóng cá viền vàng</option>
@@ -123,7 +123,7 @@
                       <span class="setting-sub">Tự quét góc dưới phải: nếu chưa cầm Cần Câu sẽ mở vòng dụng cụ [Tab] chọn Cần Câu rồi mới tìm cá</span>
                     </div>
                     <div class="setting-ctrl">
-                      <label class="mp-switch"><input type="checkbox" id="fish-auto-equip-rod" checked /></label>
+                      <label class="mp-switch"><input type="checkbox" id="fish-auto-equip-rod" checked onchange="saveFishingConfig()" /></label>
                     </div>
                   </div>
                   <div class="setting-row">
@@ -132,7 +132,7 @@
                       <span class="setting-sub">Lái vòng ngắm 3D đón đầu cá bơi đến khi vòng sáng kín (bỏ bật nếu tự quăng)</span>
                     </div>
                     <div class="setting-ctrl">
-                      <label class="mp-switch"><input type="checkbox" id="fish-auto-cast" checked /></label>
+                      <label class="mp-switch"><input type="checkbox" id="fish-auto-cast" checked onchange="saveFishingConfig()" /></label>
                     </div>
                   </div>
                   <div class="setting-row">
@@ -141,7 +141,7 @@
                       <span class="setting-sub">Di chuyển nhẹ dọc mép nước khi mặt nước trước mặt không còn bóng cá</span>
                     </div>
                     <div class="setting-ctrl">
-                      <label class="mp-switch"><input type="checkbox" id="fish-auto-move" checked /></label>
+                      <label class="mp-switch"><input type="checkbox" id="fish-auto-move" checked onchange="saveFishingConfig()" /></label>
                     </div>
                   </div>
                   <div class="setting-row">
@@ -150,7 +150,7 @@
                       <span class="setting-sub">Nhả nhanh 45ms mỗi 480ms (~91% lực kéo) nếu Windows HDR làm nhạt màu dây đỏ</span>
                     </div>
                     <div class="setting-ctrl">
-                      <label class="mp-switch"><input type="checkbox" id="fish-hdr-guard" /></label>
+                      <label class="mp-switch"><input type="checkbox" id="fish-hdr-guard" onchange="saveFishingConfig()" /></label>
                     </div>
                   </div>
                 </div>
@@ -272,7 +272,7 @@
                       <span>Chế độ hoạt động</span>
                     </div>
                     <div class="setting-ctrl">
-                      <select id="exp-mode">
+                      <select id="exp-mode" onchange="saveExploreConfig()">
                         <option value="resident">🕹️ Thường trực (tự đi WASD, bot tự nhặt)</option>
                         <option value="explore_route">🗺️ Đi theo lộ trình đã ghi (F8) + tự nhặt</option>
                       </select>
@@ -283,7 +283,7 @@
                       <span>Phím tắt chuột hông bật/tắt nhanh</span>
                     </div>
                     <div class="setting-ctrl">
-                      <select id="exp-hotkey">
+                      <select id="exp-hotkey" onchange="saveExploreConfig()">
                         <option value="mouse_x1">Mouse4 — Nút hông lùi (Khuyên dùng)</option>
                         <option value="mouse_x2">Mouse5 — Nút hông tiến</option>
                         <option value="mouse_middle">Chuột giữa (Middle Click)</option>
@@ -294,19 +294,25 @@
                   </div>
                   <div class="setting-row">
                     <div class="setting-label"><span>✨ Bật tự nhặt đồ (phím F)</span></div>
-                    <div class="setting-ctrl"><label class="mp-switch"><input type="checkbox" id="exp-auto-pickup" checked /></label></div>
+                    <div class="setting-ctrl"><label class="mp-switch"><input type="checkbox" id="exp-auto-pickup" checked onchange="saveExploreConfig()" /></label></div>
                   </div>
                   <div class="setting-row">
                     <div class="setting-label"><span>🧺 Nhặt TẤT CẢ khi hiện chữ "Nhặt" / "Hái"</span></div>
-                    <div class="setting-ctrl"><label class="mp-switch"><input type="checkbox" id="exp-pickup-all" checked /></label></div>
+                    <div class="setting-ctrl"><label class="mp-switch"><input type="checkbox" id="exp-pickup-all" checked onchange="saveExploreConfig()" /></label></div>
                   </div>
                   <div class="setting-row">
-                    <div class="setting-label"><span>🔤 Tự nhận diện chữ "Nhặt" / "Hái" bằng OCR dự phòng</span></div>
-                    <div class="setting-ctrl"><label class="mp-switch"><input type="checkbox" id="exp-pickup-ocr" checked /></label></div>
+                    <div class="setting-label">
+                      <span>🛡️ Chặn bấm nhầm nói chuyện NPC (xác minh chữ "Nhặt" / "Hái")</span>
+                      <span class="setting-sub">Giữ BẬT để bot không bấm [F] vào NPC (Trò chuyện / Nói chuyện / Tên NPC), ghế hay cửa nhà</span>
+                    </div>
+                    <div class="setting-ctrl"><label class="mp-switch"><input type="checkbox" id="exp-pickup-ocr" checked onchange="saveExploreConfig()" /></label></div>
                   </div>
                   <div class="setting-row">
-                    <div class="setting-label"><span>💬 Tự qua thoại NPC</span></div>
-                    <div class="setting-ctrl"><label class="mp-switch"><input type="checkbox" id="exp-auto-dialogue" checked /></label></div>
+                    <div class="setting-label">
+                      <span>💬 Tự qua thoại NPC (bấm Space khi đang hội thoại)</span>
+                      <span class="setting-sub">Tắt đi nếu bạn muốn tự đọc thoại; lưu ngay lập tức kể cả khi bật bằng Mouse4 / F9</span>
+                    </div>
+                    <div class="setting-ctrl"><label class="mp-switch"><input type="checkbox" id="exp-auto-dialogue" checked onchange="saveExploreConfig()" /></label></div>
                   </div>
                 </div>
 
@@ -321,16 +327,16 @@
                     </div>
                   </div>
                   <div class="form-grid mt-10">
-                    <label class="checkbox-inline"><input type="checkbox" id="exp-route-loop" /> Lặp lại lộ trình liên tục</label>
-                    <label class="checkbox-inline"><input type="checkbox" id="exp-auto-eat" /> 🍱 Tự ăn khi thể lực &lt;18%</label>
+                    <label class="checkbox-inline"><input type="checkbox" id="exp-route-loop" onchange="saveExploreConfig()" /> Lặp lại lộ trình liên tục</label>
+                    <label class="checkbox-inline"><input type="checkbox" id="exp-auto-eat" onchange="saveExploreConfig()" /> 🍱 Tự ăn khi thể lực &lt;18%</label>
                     <label>Phím ăn đồ hồi thể lực
-                      <input type="text" id="exp-food-key" value="z" placeholder="z / 1..9" />
+                      <input type="text" id="exp-food-key" value="z" placeholder="z / 1..9" onchange="saveExploreConfig()" />
                     </label>
                     <label>Blacklist (khi bỏ bật "Nhặt TẤT CẢ")
-                      <input type="text" id="exp-blacklist" placeholder="vd: snowball, cầu tuyết, rác" />
+                      <input type="text" id="exp-blacklist" placeholder="vd: snowball, cầu tuyết, rác" onchange="saveExploreConfig()" />
                     </label>
                     <label class="full-span">Whitelist (chỉ nhặt từ khóa khi bỏ bật "Nhặt TẤT CẢ")
-                      <input type="text" id="exp-whitelist" placeholder="để trống = nhặt tất cả" />
+                      <input type="text" id="exp-whitelist" placeholder="để trống = nhặt tất cả" onchange="saveExploreConfig()" />
                     </label>
                   </div>
                 </details>

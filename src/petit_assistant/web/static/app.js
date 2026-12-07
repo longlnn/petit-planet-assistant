@@ -243,14 +243,16 @@ async function startRoutine() {
   }
 }
 
-async function saveAndStartExplore() {
+async function saveExploreConfig(silent = false) {
   try {
     const parseList = (str) =>
       String(str || "")
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
-    await api("/api/config", {
+    const autoDialogue = document.getElementById("exp-auto-dialogue").checked;
+    const pickupOcr = document.getElementById("exp-pickup-ocr").checked;
+    const res = await api("/api/config", {
       method: "POST",
       body: JSON.stringify({
         safety: {
@@ -261,8 +263,8 @@ async function saveAndStartExplore() {
             mode: document.getElementById("exp-mode").value,
             auto_pickup: document.getElementById("exp-auto-pickup").checked,
             pickup_all: document.getElementById("exp-pickup-all").checked,
-            pickup_ocr_enabled: document.getElementById("exp-pickup-ocr").checked,
-            auto_dialogue: document.getElementById("exp-auto-dialogue").checked,
+            pickup_ocr_enabled: pickupOcr,
+            auto_dialogue: autoDialogue,
             auto_eat_stamina: document.getElementById("exp-auto-eat").checked,
             route_loop: document.getElementById("exp-route-loop").checked,
             food_hotkey: document.getElementById("exp-food-key").value.trim() || "z",
@@ -272,6 +274,23 @@ async function saveAndStartExplore() {
         },
       }),
     });
+    if (res && res.config) state.config = res.config;
+    if (!silent) {
+      showToast(
+        `✅ Đã lưu Thám hiểm (Tự qua thoại NPC: ${autoDialogue ? "BẬT" : "TẮT"} · Chặn bấm nhầm NPC: ${pickupOcr ? "BẬT" : "TẮT"})`
+      );
+    }
+    return true;
+  } catch (err) {
+    if (!silent) showToast("Lỗi lưu cài đặt Thám hiểm: " + err.message);
+    else throw err;
+    return false;
+  }
+}
+
+async function saveAndStartExplore() {
+  try {
+    await saveExploreConfig(true);
     await startTask("explore_assist");
   } catch (err) {
     showToast("Không thể bật Trợ lý Thám hiểm: " + err.message);
@@ -321,9 +340,9 @@ async function startTask(taskName) {
   }
 }
 
-async function saveAndStartFishing() {
+async function saveFishingConfig(silent = false) {
   try {
-    await api("/api/config", {
+    const res = await api("/api/config", {
       method: "POST",
       body: JSON.stringify({
         keybinds: {
@@ -342,6 +361,21 @@ async function saveAndStartFishing() {
         },
       }),
     });
+    if (res && res.config) state.config = res.config;
+    if (!silent) {
+      showToast("✅ Đã lưu cài đặt Câu cá!");
+    }
+    return true;
+  } catch (err) {
+    if (!silent) showToast("Lỗi lưu cài đặt Câu cá: " + err.message);
+    else throw err;
+    return false;
+  }
+}
+
+async function saveAndStartFishing() {
+  try {
+    await saveFishingConfig(true);
     await startTask("fishing");
   } catch (err) {
     showToast("Không thể chạy Câu cá: " + err.message);
