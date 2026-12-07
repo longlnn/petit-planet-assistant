@@ -305,7 +305,7 @@ class TestPurePixelPipelines(unittest.TestCase):
         static_red = pixel_cv.build_static_red_mask(f_red)
         self.assertFalse(pixel_cv.detect_red_struggle_pixel(f_red, static_red_mask=static_red).found)
 
-        # 2. `[F] Nhặt` charcoal pill + `[F]` keycap badge
+        # 2. `[F] Nhặt` charcoal pill + `[F]` keycap badge (both light keycap AND real Petit Planet dark keycap + night bg + 1080p!)
         f_pick = base.copy()
         # Bright `[F]` keycap on left
         cv2.rectangle(f_pick, (834, 412), (862, 440), (235, 240, 244), -1)
@@ -316,6 +316,29 @@ class TestPurePixelPipelines(unittest.TestCase):
         cv2.putText(f_pick, "Nhat", (884, 433), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (238, 242, 245), 2)
         hit_pick = pixel_cv.detect_interact_pickup_pixel(f_pick)
         self.assertTrue(hit_pick.found)
+
+        # 2b. Real Petit Planet dark olive keycap + cream 'F' + real `pickup_label.png` on BOTH dark night bg AND 1920x1080!
+        real_pickup_path = Path(__file__).resolve().parents[1] / "templates_builtin" / "pickup_label.png"
+        if real_pickup_path.exists():
+            real_pill = cv2.imdecode(np.fromfile(str(real_pickup_path), dtype=np.uint8), cv2.IMREAD_COLOR)
+            if real_pill is not None:
+                ph_r, pw_r = real_pill.shape[:2]
+                # Dark forest/night background (same darkness as pill — verifies Word-First anchoring!)
+                f_night = np.full((720, 1280, 3), (42, 45, 52), dtype=np.uint8)
+                self.assertFalse(pixel_cv.detect_interact_pickup_pixel(f_night).found)
+                # Real dark olive keycap `(57, 72, 81)` BGR + cream 'F' `(218, 234, 241)` BGR
+                cv2.rectangle(f_night, (832, 418), (858, 442), (57, 72, 81), -1)
+                cv2.putText(f_night, "F", (839, 436), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (218, 234, 241), 2)
+                f_night[414 : 414 + ph_r, 868 : 868 + pw_r] = real_pill
+                self.assertTrue(pixel_cv.detect_interact_pickup_pixel(f_night).found)
+
+                # 1920x1080 sunlit beach background with compact 64x33 Vietnamese `Nhặt` pill
+                f_1080_pick = np.full((1080, 1920, 3), (175, 205, 222), dtype=np.uint8)
+                self.assertFalse(pixel_cv.detect_interact_pickup_pixel(f_1080_pick).found)
+                cv2.rectangle(f_1080_pick, (1248, 622), (1286, 658), (57, 72, 81), -1)
+                cv2.putText(f_1080_pick, "F", (1258, 650), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (218, 234, 241), 2)
+                f_1080_pick[620 : 620 + ph_r, 1300 : 1300 + pw_r] = real_pill
+                self.assertTrue(pixel_cv.detect_interact_pickup_pixel(f_1080_pick).found)
 
         # 3. Cream dialogue bubble (advance vs choice pill vs 3 dots)
         f_dlg = base.copy()

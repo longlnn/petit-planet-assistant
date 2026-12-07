@@ -63,12 +63,12 @@ ROD_ACTIVE_ROI_720 = (1190, 632, 70, 80)
 WHEEL_CENTER_720 = (640, 360)
 WHEEL_ROD_SLOT_720 = (642, 206)
 
-# Interact `[F] Nhặt / 拾取` scan region (covers calibrated (830..1085, 340..520) + aspect margin).
-INTERACT_SCAN_ROI_720 = (720, 275, 455, 290)
-INTERACT_CORE_X_MIN = 820
-INTERACT_CORE_X_MAX = 1105
-INTERACT_CORE_Y_MIN = 315
-INTERACT_CORE_Y_MAX = 540
+# Interact `[F] Nhặt / 拾取` scan region (covers calibrated (830..1085, 340..520) + generous margin for 16:9/16:10/21:9).
+INTERACT_SCAN_ROI_720 = (680, 240, 520, 340)
+INTERACT_CORE_X_MIN = 790
+INTERACT_CORE_X_MAX = 1140
+INTERACT_CORE_Y_MIN = 290
+INTERACT_CORE_Y_MAX = 560
 
 # Dialogue bubble, choice pills, and 3-dot wait indicator (MaaPetit calibrated 1280x720).
 DIALOGUE_BUBBLE_ROI_720 = (360, 535, 560, 145)
@@ -558,9 +558,17 @@ def detect_interact_pickup_pixel(
 ) -> PixelHit:
     """Detect Petit Planet's `[F] Nhặt / Hái / 拾取` interact prompt in <0.5ms (ZERO templates, ZERO OCR).
 
-    Calibrated from both MaaPetit (`INTERACT_F_ROI=(830,340,50,180)`, `PICKUP_PILL=(865..1085)`)
-    and real Vietnamese `pickup_label.png` (`64x33`, dark charcoal pill `V_p50=53, S_p50=53,
-    top/bot_dark=100%` + bright crisp white text `V>=175, S<=70` ~ 14% + paired `[F]` keycap left).
+    Calibrated directly from real Petit Planet assets:
+      - `pickup_label.png` (Vietnamese `Nhặt`, 64x33) & MaaPetit `pickup_text.png` (80x34):
+          * Espresso-charcoal pill fill: `BGR ≈ (43, 46, 54)` (`V ≈ 53..55`, `S ≈ 51`)
+          * Warm-cream bold text:        `BGR ≈ (215, 247, 251)` (`V ≈ 240..255`, `S ≈ 26..53`)
+      - MaaPetit `interact_f.png` (17x14 at 720p):
+          * Dark olive-charcoal `[F]` keycap (`RGB ≈ (81, 72, 57)`, `V ≈ 85`) with bright cream `'F'` glyph (`V ≈ 240`)!
+
+    Uses a 2-pass Word-First + Pill-Union architecture so it works reliably across:
+      - Dark backgrounds (trees, shadows, night sky — word anchoring never merges into dark scenery!)
+      - Bright sunlit sand/grass (handles semi-transparent alpha-blended pill edges)
+      - All resolutions (720p, 768p, 900p, 1080p, 1440p, 4K) and both dark & light `[F]` keycap styles.
     """
     if not _valid_bgr(frame_bgr):
         return PixelHit(found=False, source="pixel_f_pill")
@@ -581,104 +589,203 @@ def detect_interact_pickup_pixel(
     s = hsv[:, :, 1]
     v = hsv[:, :, 2]
 
-    # 1. Dark uniform charcoal pill mask (covers both BGR~[43,46,54] and warm charcoal [53..95])
+    # 1. Dark warm-charcoal pill mask (covers exact `#362E2B` AND alpha-blended charcoal over sunlit terrain)
     charcoal = (
-        (v >= 22)
-        & (v <= 108)
-        & (s <= 82)
-        & (np.abs(r - b) <= 32)
-        & (np.abs(g - b) <= 28)
+        (v >= 18)
+        & (v <= 132)
+        & (s <= 96)
+        & (np.abs(r - b) <= 42)
+        & (np.abs(g - b) <= 34)
     )
-    # 2. Bright crisp white/cream text inside pill
-    white_ink = (v >= 168) & (s <= 78)
-
-    # Combine charcoal + white text so letters inside the dark pill never split the pill box
-    pill_union = (charcoal | white_ink).astype(np.uint8)
-    # Remove thin noise speckles while keeping pill body solid
-    pill_clean = cv2.morphologyEx(charcoal.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 9), dtype=np.uint8))
-    num_lbl, _, stats, _ = cv2.connectedComponentsWithStats(pill_clean)
-
-    min_w = max(34, int(round(46 * sx)))
-    max_w = max(140, int(round(270 * sx)))
-    min_h = max(16, int(round(21 * sy)))
-    max_h = max(36, int(round(52 * sy)))
+    # Exact Petit Planet espresso-charcoal `#362E2B` (BGR ~ [43, 46, 54])
+    exact_espresso = (
+        (np.abs(b - 43) <= 24)
+        & (np.abs(g - 46) <= 24)
+        & (np.abs(r - 54) <= 26)
+        & (r >= b - 8)
+    )
+    # 2. Bright crisp warm-cream / white UI text (`Nhặt`, `Hái`, `拾取`, `F`)
+    cream_ink = (v >= 165) & (s <= 88) & (r >= 160) & (g >= 158) & (b >= 135)
 
     core_x0 = int(round(INTERACT_CORE_X_MIN * sx))
     core_x1 = int(round(INTERACT_CORE_X_MAX * sx))
     core_y0 = int(round(INTERACT_CORE_Y_MIN * sy))
     core_y1 = int(round(INTERACT_CORE_Y_MAX * sy))
 
+    def _check_f_keycap_left(abs_x: int, abs_y: int, pill_h: int) -> tuple[bool, str]:
+        """Verify paired `[F]` keycap directly to the left of the interact pill (dark OR light keycap)."""
+        f_w = max(20, int(round(56 * sx)))
+        f_pad_y = max(4, int(round(8 * sy)))
+        fx0 = max(0, abs_x - f_w - max(2, int(round(6 * sx))))
+        fx1 = max(fx0 + 4, min(fw, abs_x + max(2, int(round(4 * sx)))))
+        fy0 = max(0, abs_y - f_pad_y)
+        fy1 = min(fh, abs_y + pill_h + f_pad_y)
+        f_patch = frame_bgr[fy0:fy1, fx0:fx1]
+        if f_patch.size == 0 or f_patch.shape[0] < 10 or f_patch.shape[1] < 10:
+            return False, ""
+        fhsv = cv2.cvtColor(f_patch, cv2.COLOR_BGR2HSV)
+        fv = fhsv[:, :, 2]
+        fs = fhsv[:, :, 1]
+        f_bright = (fv >= 165) & (fs <= 95)
+        f_dark = (fv >= 24) & (fv <= 135) & (fs <= 105)
+        bright_ratio = float(np.mean(f_bright))
+        dark_ratio = float(np.mean(f_dark))
+
+        # Style A (Real Petit Planet `interact_f.png`): dark olive/charcoal keycap + compact bright cream `'F'` glyph!
+        if 0.015 <= bright_ratio <= 0.42 and dark_ratio >= 0.22:
+            glyph_u8 = f_bright.astype(np.uint8)
+            g_num, _, g_st, _ = cv2.connectedComponentsWithStats(
+                cv2.dilate(glyph_u8, np.ones((3, 3), dtype=np.uint8))
+            )
+            min_gh = max(6, int(round(8 * sy)))
+            max_gh = max(20, int(round(30 * sy)))
+            min_gw = max(4, int(round(5 * sx)))
+            max_gw = max(18, int(round(28 * sx)))
+            for gi in range(1, g_num):
+                gw = int(g_st[gi, 2])
+                gh = int(g_st[gi, 3])
+                if min_gw <= gw <= max_gw and min_gh <= gh <= max_gh:
+                    return True, "dark_F"
+
+        # Style B (Light/inverted keycap): bright cream/white square with dark `'F'` inside
+        if bright_ratio >= 0.16 and float(np.mean(fv <= 125)) >= 0.08:
+            return True, "light_F"
+        return False, ""
+
     best_hit: PixelHit | None = None
+
+    # ---- PASS 1: WORD-FIRST ANCHORING (immune to dark trees/night/shadows merging with charcoal pill!) ----
+    kw_x = max(5, int(round(11 * sx)) | 1)
+    kw_y = max(3, int(round(3 * sy)) | 1)
+    word_blobs = cv2.dilate(cream_ink.astype(np.uint8), np.ones((kw_y, kw_x), dtype=np.uint8))
+    w_num, _, w_stats, _ = cv2.connectedComponentsWithStats(word_blobs)
+
+    min_ww = max(14, int(round(20 * sx)))
+    max_ww = max(140, int(round(250 * sx)))
+    min_wh = max(8, int(round(10 * sy)))
+    max_wh = max(28, int(round(44 * sy)))
+
+    for lbl in range(1, w_num):
+        wx, wy, ww, wh = int(w_stats[lbl, 0]), int(w_stats[lbl, 1]), int(w_stats[lbl, 2]), int(w_stats[lbl, 3])
+        if not (min_ww <= ww <= max_ww and min_wh <= wh <= max_wh):
+            continue
+        if (ww / float(max(1, wh))) < 1.05:
+            continue
+
+        # Dilated word box already includes ~(kw_y//2, kw_x//2) margin; add tight padding so box stays inside the pill
+        pad_y = max(2, int(round(2.5 * sy)))
+        pad_x = max(3, int(round(4 * sx)))
+        px0 = max(0, wx - pad_x)
+        px1 = min(cw, wx + ww + pad_x)
+        py0 = max(0, wy - pad_y)
+        py1 = min(ch, wy + wh + pad_y)
+        pw = px1 - px0
+        ph = py1 - py0
+        if pw < max(26, int(round(34 * sx))) or ph < max(14, int(round(17 * sy))):
+            continue
+
+        band_h = max(2, min(4, max(2, ph // 8)))
+        top_dark = float(np.mean(charcoal[py0 : min(ch, py0 + band_h), px0:px1]))
+        bot_dark = float(np.mean(charcoal[max(0, py1 - band_h) : py1, px0:px1]))
+        if top_dark < 0.50 or bot_dark < 0.50:
+            continue
+
+        p_white = float(np.mean(cream_ink[py0:py1, px0:px1]))
+        p_dark = float(np.mean(charcoal[py0:py1, px0:px1]))
+        p_esp = float(np.mean(exact_espresso[py0:py1, px0:px1]))
+        if not (0.032 <= p_white <= 0.52 and p_dark >= 0.36):
+            continue
+
+        p_s = s[py0:py1, px0:px1]
+        p_v = v[py0:py1, px0:px1]
+        if float(np.mean((p_s >= 95) & (p_v >= 125))) > 0.16:
+            continue
+
+        contrast = float(np.percentile(p_v.ravel(), 96) - np.percentile(p_v.ravel(), 30))
+        if contrast < 78.0:
+            continue
+
+        abs_x = rx + px0
+        abs_y = ry + py0
+        has_f_badge, f_style = _check_f_keycap_left(abs_x, abs_y, ph)
+        in_core_col = (core_x0 <= abs_x <= core_x1) and (core_y0 <= (abs_y + ph // 2) <= core_y1)
+        exact_core_pill = in_core_col and p_esp >= 0.42 and top_dark >= 0.72 and bot_dark >= 0.72 and contrast >= 105.0
+
+        if not has_f_badge and not exact_core_pill:
+            continue
+
+        conf = min(
+            0.99,
+            0.54
+            + (0.24 if has_f_badge else 0.0)
+            + (0.12 if in_core_col else 0.0)
+            + 0.10 * min(1.0, p_esp / 0.60),
+        )
+        rect = Rect(x=abs_x, y=abs_y, width=pw, height=ph)
+        cand = PixelHit(
+            found=True,
+            confidence=round(conf, 3),
+            center=rect.center,
+            rect=rect,
+            source="pixel_f_pill",
+            detail=f"F={f_style or 'core'}, esp={p_esp:.2f}, ink={p_white:.2f}, {pw}x{ph}",
+        )
+        if best_hit is None or cand.confidence > best_hit.confidence:
+            best_hit = cand
+
+    if best_hit is not None:
+        return best_hit
+
+    # ---- PASS 2: PILL-UNION FALLBACK (uses `charcoal | cream_ink` with resolution-scaled closing) ----
+    pill_union = (charcoal | cream_ink).astype(np.uint8)
+    ck_h = max(3, int(round(5 * sy)) | 1)
+    ck_w = max(5, int(round(9 * sx)) | 1)
+    pill_clean = cv2.morphologyEx(pill_union, cv2.MORPH_CLOSE, np.ones((ck_h, ck_w), dtype=np.uint8))
+    num_lbl, _, stats, _ = cv2.connectedComponentsWithStats(pill_clean)
+
+    min_w = max(28, int(round(36 * sx)))
+    max_w = max(140, int(round(270 * sx)))
+    min_h = max(14, int(round(17 * sy)))
+    max_h = max(36, int(round(54 * sy)))
+
     for lbl in range(1, num_lbl):
         px, py, pw, ph, area = int(stats[lbl, 0]), int(stats[lbl, 1]), int(stats[lbl, 2]), int(stats[lbl, 3]), int(stats[lbl, 4])
         if not (min_w <= pw <= max_w and min_h <= ph <= max_h):
             continue
         aspect = pw / float(max(1, ph))
-        if aspect < 1.35 or aspect > 8.5:
+        if aspect < 1.25 or aspect > 8.5:
             continue
-        solidity = area / float(max(1, pw * ph))
-        if solidity < 0.62:
+        if (area / float(max(1, pw * ph))) < 0.58:
             continue
 
-        # Top & bottom horizontal pill margins must be predominantly dark charcoal
         band_h = max(2, min(4, ph // 6))
         top_dark = float(np.mean(charcoal[py : py + band_h, px : px + pw]))
         bot_dark = float(np.mean(charcoal[py + ph - band_h : py + ph, px : px + pw]))
-        if top_dark < 0.60 or bot_dark < 0.60:
+        if top_dark < 0.55 or bot_dark < 0.55:
             continue
 
-        # Middle band must contain crisp white/cream UI letters (not an empty dark shadow)
-        my0 = py + max(2, int(round(ph * 0.16)))
-        my1 = py + max(my0 - py + 2, int(round(ph * 0.84)))
-        mx0 = px + max(2, int(round(pw * 0.05)))
-        mx1 = px + max(mx0 - px + 4, int(round(pw * 0.95)))
-        mid_white = white_ink[my0:my1, mx0:mx1]
-        mid_dark = charcoal[my0:my1, mx0:mx1]
-        white_ratio = float(np.mean(mid_white))
-        dark_ratio = float(np.mean(mid_dark))
-        if not (0.032 <= white_ratio <= 0.44 and dark_ratio >= 0.40):
+        my0 = py + max(2, int(round(ph * 0.14)))
+        my1 = py + max(my0 - py + 2, int(round(ph * 0.86)))
+        mx0 = px + max(2, int(round(pw * 0.04)))
+        mx1 = px + max(mx0 - px + 4, int(round(pw * 0.96)))
+        white_ratio = float(np.mean(cream_ink[my0:my1, mx0:mx1]))
+        dark_ratio = float(np.mean(charcoal[my0:my1, mx0:mx1]))
+        if not (0.032 <= white_ratio <= 0.48 and dark_ratio >= 0.36):
             continue
 
-        # Reject colorful 3D scenery boxes (interact pill has almost zero saturated bright colors)
         mid_s = s[my0:my1, mx0:mx1]
         mid_v = v[my0:my1, mx0:mx1]
-        colorful_ratio = float(np.mean((mid_s >= 90) & (mid_v >= 120)))
-        if colorful_ratio > 0.14:
+        if float(np.mean((mid_s >= 95) & (mid_v >= 125))) > 0.16:
+            continue
+        contrast = float(np.percentile(mid_v.ravel(), 96) - np.percentile(mid_v.ravel(), 30))
+        if contrast < 78.0:
             continue
 
-        # High luminance contrast between bright text and uniform dark pill background
-        mid_v_flat = mid_v.ravel()
-        contrast = float(np.percentile(mid_v_flat, 96) - np.percentile(mid_v_flat, 35))
-        if contrast < 85.0:
-            continue
-
-        # Check for paired bright `[F]` keycap badge directly to the left of the pill
         abs_x = rx + px
         abs_y = ry + py
-        f_w = max(18, int(round(44 * sx)))
-        f_pad_y = max(3, int(round(6 * sy)))
-        fx0 = max(0, abs_x - f_w - max(4, int(round(10 * sx))))
-        fx1 = max(fx0 + 1, min(fw, abs_x + max(2, int(round(4 * sx)))))
-        fy0 = max(0, abs_y - f_pad_y)
-        fy1 = min(fh, abs_y + ph + f_pad_y)
-        f_patch = frame_bgr[fy0:fy1, fx0:fx1]
-        has_f_badge = False
-        f_bright_ratio = 0.0
-        if f_patch.size > 0:
-            fhsv = cv2.cvtColor(f_patch, cv2.COLOR_BGR2HSV)
-            # `[F]` keycap is a bright cream/white square with dark letter 'F' inside
-            f_bright = (fhsv[:, :, 2] >= 165) & (fhsv[:, :, 1] <= 88)
-            f_bright_ratio = float(np.mean(f_bright))
-            f_dark_letter = float(np.mean(fhsv[:, :, 2] <= 125))
-            if f_bright_ratio >= 0.16 and f_dark_letter >= 0.08:
-                has_f_badge = True
-
-        in_core_col = (
-            core_x0 <= abs_x <= core_x1
-            and core_y0 <= (abs_y + ph // 2) <= core_y1
-        )
-        # Either paired `[F]` badge is confirmed OR razor-clean charcoal+text pill in exact calibrated column
-        if not has_f_badge and not (in_core_col and top_dark >= 0.80 and bot_dark >= 0.80 and contrast >= 115.0):
+        has_f_badge, f_style = _check_f_keycap_left(abs_x, abs_y, ph)
+        in_core_col = (core_x0 <= abs_x <= core_x1) and (core_y0 <= (abs_y + ph // 2) <= core_y1)
+        if not has_f_badge and not (in_core_col and top_dark >= 0.74 and bot_dark >= 0.74 and contrast >= 105.0):
             continue
 
         conf = min(
@@ -695,7 +802,7 @@ def detect_interact_pickup_pixel(
             center=rect.center,
             rect=rect,
             source="pixel_f_pill",
-            detail=f"F={int(has_f_badge)}, ink={white_ratio:.2f}, dark={dark_ratio:.2f}, {pw}x{ph}",
+            detail=f"F={f_style or 'core'}, ink={white_ratio:.2f}, dark={dark_ratio:.2f}, {pw}x{ph}",
         )
         if best_hit is None or cand.confidence > best_hit.confidence:
             best_hit = cand

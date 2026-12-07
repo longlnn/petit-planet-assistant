@@ -203,8 +203,16 @@ class ExploreAssistTask(BaseTask):
                     self.prev_frame = frame
                     return self.state
 
+        # Pre-check if an NPC dialogue bubble is currently open so choice pills never trigger accidental [F] pickup
+        dstate = (
+            self.vision.detect_dialogue_state_pixel(frame)
+            if hasattr(self.vision, "detect_dialogue_state_pixel")
+            else None
+        )
+        dialogue_open = bool(dstate is not None and dstate.active)
+
         # 2. Instant Auto-Pickup on ANY 'Nhặt' icon / text (zero _pace sleep!)
-        if bool(cfg.get("auto_pickup", True)):
+        if bool(cfg.get("auto_pickup", True)) and not dialogue_open:
             gap = max(0.08, float(cfg.get("pickup_cooldown_sec", 0.09)))
             if (ts - self.last_pickup_ts) >= gap:
                 found, source_note, cached_txt = self._detect_pickup_prompt(frame, ts, thresh)
@@ -241,8 +249,7 @@ class ExploreAssistTask(BaseTask):
 
         # 3. Pure-Pixel Auto-Dialogue Advance (pauses automatically on choice pills & 3-dot waiting wave!)
         if bool(cfg.get("auto_dialogue", True)) and (ts - self.last_dialogue_ts) >= 0.45:
-            if hasattr(self.vision, "detect_dialogue_state_pixel"):
-                dstate = self.vision.detect_dialogue_state_pixel(frame)
+            if dstate is not None:
                 if dstate.action == "advance":
                     dkey = self.keybinds.get("dialogue_next", "space")
                     if hasattr(self.input_ctrl, "fast_tap"):
