@@ -632,13 +632,17 @@ def detect_interact_pickup_pixel(
         dark_ratio = float(np.mean(f_dark))
 
         # Style A (Real Petit Planet `interact_f.png`): dark olive/charcoal keycap + compact bright cream `'F'` glyph!
-        if 0.015 <= bright_ratio <= 0.42 and dark_ratio >= 0.22:
-            glyph_u8 = f_bright.astype(np.uint8)
+        # Mask bright pixels by closed dark keycap interior so sunlit beach/snow around the keycap never obscures `'F'`!
+        fk = max(5, int(round(7 * sx)) | 1)
+        f_dark_filled = cv2.morphologyEx(f_dark.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((fk, fk), dtype=np.uint8)) > 0
+        f_inner_glyph = f_bright & f_dark_filled
+        inner_glyph_ratio = float(np.mean(f_inner_glyph))
+        if 0.010 <= inner_glyph_ratio <= 0.42 and dark_ratio >= 0.16:
             g_num, _, g_st, _ = cv2.connectedComponentsWithStats(
-                cv2.dilate(glyph_u8, np.ones((3, 3), dtype=np.uint8))
+                cv2.dilate(f_inner_glyph.astype(np.uint8), np.ones((3, 3), dtype=np.uint8))
             )
             min_gh = max(6, int(round(8 * sy)))
-            max_gh = max(20, int(round(30 * sy)))
+            max_gh = max(20, int(round(32 * sy)))
             min_gw = max(4, int(round(5 * sx)))
             max_gw = max(18, int(round(28 * sx)))
             for gi in range(1, g_num):
@@ -655,14 +659,14 @@ def detect_interact_pickup_pixel(
     best_hit: PixelHit | None = None
 
     # ---- PASS 1: WORD-FIRST ANCHORING (immune to BOTH dark forest/night AND bright sunlit beach/snow!) ----
-    # Close dark charcoal pill interiors so bright beach/sky outside the pill NEVER enters `in_pill_ink`,
-    # while bright cream letters (`Nhặt` / `Hái` / `拾取`) inside the pill are preserved 100%!
-    ck_y = max(5, int(round(11 * sy)) | 1)
-    ck_x = max(7, int(round(13 * sx)) | 1)
+    # Keep horizontal closing tight (~7px@720p, ~11px@1080p) so it closes letter strokes inside the pill
+    # WITHOUT ever bridging the ~14-18px gap between the dark `[F]` keycap and the `Nhặt` pill!
+    ck_y = max(5, int(round(9 * sy)) | 1)
+    ck_x = max(5, int(round(7 * sx)) | 1)
     charcoal_filled = cv2.morphologyEx(charcoal.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((ck_y, ck_x), dtype=np.uint8))
     in_pill_ink = cream_ink & (charcoal_filled > 0)
 
-    kw_x = max(5, int(round(11 * sx)) | 1)
+    kw_x = max(5, int(round(7 * sx)) | 1)
     kw_y = max(3, int(round(3 * sy)) | 1)
     word_blobs = cv2.dilate(in_pill_ink.astype(np.uint8), np.ones((kw_y, kw_x), dtype=np.uint8))
     w_num, _, w_stats, _ = cv2.connectedComponentsWithStats(word_blobs)
