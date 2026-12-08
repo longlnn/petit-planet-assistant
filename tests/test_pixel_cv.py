@@ -587,7 +587,7 @@ class TestPurePixelPipelines(unittest.TestCase):
         cv2.circle(f_cook_dish, (220, 252), 20, (45, 130, 215), -1)
         cv2.line(f_cook_dish, (206, 246), (234, 258), (245, 245, 245), 3)
         cfg_c, vis_c, inp_c, logs_c = self._make_env()
-        tdir_c = cfg_c.resolve_path("templates_dir")
+        tdir_c = Path(vis_c.templates_dir)
         tdir_c.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(tdir_c / "dish_banh_mi.png"), f_cook_dish[220:284, 180:260])
         vis_c.clear_cache()
