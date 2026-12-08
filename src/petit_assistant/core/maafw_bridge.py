@@ -271,11 +271,47 @@ class MaaWin32Capture(ScreenCapture):
                             if np is not None:
                                 img = np.ascontiguousarray(img[:, :, :3], dtype=np.uint8)
                             h, w = int(img.shape[0]), int(img.shape[1])
-                            ox = int(win.client_rect.left) if getattr(win, "client_rect", None) else 0
-                            oy = int(win.client_rect.top) if getattr(win, "client_rect", None) else 0
+                            crect = getattr(win, "client_rect", None)
+                            ox = int(crect.left) if crect else 0
+                            oy = int(crect.top) if crect else 0
+                            cw = int(crect.width) if crect and crect.width > 0 else w
+                            ch = int(crect.height) if crect and crect.height > 0 else h
+
+                            # Windows Graphics Capture (FramePool) in windowed mode (e.g. 1280x720) captures
+                            # the full outer window INCLUDING the ~31-38px titlebar and ~7-8px borders!
+                            # Crop out titlebar & frame borders so image (0, 0) aligns pixel-for-pixel with
+                            # `win.client_rect` and mouse clicks never miss below buttons!
+                            if (w > cw or h > ch) and cw > 100 and ch > 100 and (w - cw) <= 64 and (h - ch) <= 96:
+                                outer = None
+                                if self.window_manager is not None and hasattr(self.window_manager, "get_window_outer_rect"):
+                                    try:
+                                        outer = self.window_manager.get_window_outer_rect(int(win.hwnd))
+                                    except Exception:
+                                        outer = None
+                                if outer is not None and abs(w - outer.width) <= 10 and abs(h - outer.height) <= 10:
+                                    dx = max(0, min(w - cw, ox - outer.left))
+                                    dy = max(0, min(h - ch, oy - outer.top))
+                                else:
+                                    # Standard Win32 DWM frame: left/right/bottom borders are symmetric, titlebar is at top
+                                    dx = max(0, min(w - cw, (w - cw) // 2))
+                                    dy = max(0, min(h - ch, (h - ch) - dx))
+                                img = img[dy : dy + ch, dx : dx + cw]
+                                if np is not None:
+                                    img = np.ascontiguousarray(img)
+                                h, w = int(img.shape[0]), int(img.shape[1])
+
                             self._last_backend = f"maafw_{self.screencap_method}"
                             self._last_error = ""
-                            return Frame(width=w, height=h, timestamp=time.time(), image=img, origin_x=ox, origin_y=oy)
+                            return Frame(
+                                width=w,
+                                height=h,
+                                timestamp=time.time(),
+                                image=img,
+                                origin_x=ox,
+                                origin_y=oy,
+                                screen_width=cw,
+                                screen_height=ch,
+                            )
                         raise RuntimeError("MaaFW post_screencap trả về khung hình rỗng")
                     except Exception as exc:
                         self._last_error = str(exc)

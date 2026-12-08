@@ -45,7 +45,12 @@ class _FakeImageArray:
     def __init__(self, height: int = 720, width: int = 1280) -> None:
         self.shape = (height, width, 3)
 
-    def __getitem__(self, _key: Any) -> "_FakeImageArray":
+    def __getitem__(self, key: Any) -> "_FakeImageArray":
+        if isinstance(key, tuple) and len(key) >= 2 and isinstance(key[0], slice) and isinstance(key[1], slice):
+            h0, w0, _ = self.shape
+            r_start, r_stop, _ = key[0].indices(h0)
+            c_start, c_stop, _ = key[1].indices(w0)
+            return _FakeImageArray(max(0, r_stop - r_start), max(0, c_stop - c_start))
         return self
 
 
@@ -249,6 +254,68 @@ class TestMaaFrameworkBridge(unittest.TestCase):
         self.assertTrue(hit.found)
         self.assertIsNotNone(hit.rect)
         self.assertEqual(hit.source, "maafw_color")
+
+    def test_windowed_1280x720_framepool_titlebar_crop_and_click_targeting(self) -> None:
+        """Windowed 1280x720 FramePool captures with titlebar/borders MUST be cropped to exact client area."""
+        from petit_assistant.core.input_ctrl import MockInputController
+        from petit_assistant.core.models import WindowInfo
+
+        class _WindowedWM(MockWindowManager):
+            def find_game_window(self) -> WindowInfo:
+                return WindowInfo(
+                    hwnd=777,
+                    title="Petit Planet",
+                    client_rect=Rect(320, 180, 1280, 720),
+                    is_foreground=True,
+                )
+
+            def get_window_outer_rect(self, hwnd: int) -> Rect:
+                # 8px left/right/bottom DWM border + 31px titlebar at top => 1296x759
+                return Rect(312, 149, 1296, 759)
+
+        class _FramePoolOuterCtrl(_FakeWin32Controller):
+            def post_screencap(self) -> _FakeJob:
+                if pixel_cv.HAS_CV2:
+                    import numpy as np  # type: ignore
+
+                    img = np.zeros((759, 1296, 3), dtype=np.uint8)
+                    # Put bright golden marker at client (1044, 630) => outer (1044+8, 630+31) = (1052, 661)
+                    img[661, 1052] = (82, 183, 227)
+                    return _FakeJob(img)
+                return _FakeJob(_FakeImageArray(759, 1296))
+
+        cap = MaaWin32Capture(
+            _WindowedWM(),
+            fallback=MockScreenCapture(1280, 720),
+            enabled=True,
+            screencap_method="framepool",
+            controller_factory=lambda hwnd, flags: _FramePoolOuterCtrl(hwnd, flags),
+        )
+        frame = cap.grab(Rect(320, 180, 1280, 720))
+        self.assertEqual((frame.width, frame.height), (1280, 720))
+        self.assertEqual((frame.origin_x, frame.origin_y), (320, 180))
+        self.assertEqual((frame.screen_width, frame.screen_height), (1280, 720))
+        self.assertEqual(frame.to_screen(1044, 630), (1364, 810))
+        if pixel_cv.HAS_CV2:
+            self.assertEqual(tuple(int(v) for v in frame.image[630, 1044]), (82, 183, 227))
+
+        # DPI-scaled Frame.to_screen maps client coordinates accurately
+        dpi_frame = Frame(width=1280, height=720, origin_x=100, origin_y=50, screen_width=1600, screen_height=900)
+        self.assertEqual(dpi_frame.to_screen(640, 360), (900, 500))
+
+        # click_at triggers micro relative wiggle before mouse-down so Unity UI EventSystem registers hover
+        inp = MockInputController(dry_run=False, min_interval_ms=0, jitter_ms=0)
+        inp.click_at(1364, 810)
+        self.assertEqual(
+            inp.raw_events,
+            [
+                ("move", (1364, 810)),
+                ("move_rel", (1, 0)),
+                ("move_rel", (-1, 0)),
+                ("down", "mouse_left"),
+                ("up", "mouse_left"),
+            ],
+        )
 
 
 if __name__ == "__main__":

@@ -66,7 +66,18 @@ class MssScreenCapture(ScreenCapture):
         # Convert BGRA -> BGR for OpenCV
         img = np.array(raw, dtype=np.uint8)[:, :, :3]
         h, w = img.shape[:2]
-        return Frame(width=w, height=h, timestamp=time.time(), image=img, origin_x=ox, origin_y=oy)
+        sw = region.width if region is not None and region.width > 0 else w
+        sh = region.height if region is not None and region.height > 0 else h
+        return Frame(
+            width=w,
+            height=h,
+            timestamp=time.time(),
+            image=img,
+            origin_x=ox,
+            origin_y=oy,
+            screen_width=sw,
+            screen_height=sh,
+        )
 
     def close(self) -> None:
         try:

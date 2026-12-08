@@ -63,6 +63,8 @@ class Frame:
     image: Any = None
     origin_x: int = 0
     origin_y: int = 0
+    screen_width: int = 0
+    screen_height: int = 0
     mock_signals: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -70,6 +72,14 @@ class Frame:
         self.height = int(self.height)
         self.origin_x = int(self.origin_x)
         self.origin_y = int(self.origin_y)
+        self.screen_width = int(self.screen_width) if int(self.screen_width) > 0 else self.width
+        self.screen_height = int(self.screen_height) if int(self.screen_height) > 0 else self.height
+
+    def to_screen(self, x: float, y: float) -> tuple[int, int]:
+        """Map an image-space pixel coordinate `(x, y)` to physical desktop screen coordinates."""
+        sx = self.origin_x + int(round(float(x) * (self.screen_width / float(max(1, self.width)))))
+        sy = self.origin_y + int(round(float(y) * (self.screen_height / float(max(1, self.height)))))
+        return (sx, sy)
 
 
 @dataclass

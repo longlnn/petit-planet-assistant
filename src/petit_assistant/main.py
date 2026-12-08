@@ -14,7 +14,7 @@ from .config import IS_FROZEN, PROJECT_ROOT, SEED_DATA_PATH, ConfigManager, seed
 from .core.desktop_app import APP_PROFILE_DIRNAME, DesktopAppLauncher, focus_existing_app_window
 from .core.feedback import HudOverlay
 from .core.tray_icon import SystemTrayIcon
-from .core.window_win import IS_WINDOWS, WindowManager
+from .core.window_win import IS_WINDOWS, WindowManager, enable_dpi_awareness
 from .tasks.runner import TaskOrchestrator
 from .web.server import AssistantWebApp
 
@@ -285,6 +285,8 @@ def cmd_serve(
 
 
 def main(argv: list[str] | None = None) -> int:
+    if IS_WINDOWS:
+        enable_dpi_awareness()
     parser = argparse.ArgumentParser(description="Petit Planet Assistant (CV Automation & Cozy Companion)")
     sub = parser.add_subparsers(dest="command")
 

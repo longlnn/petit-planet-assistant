@@ -207,9 +207,15 @@ class InputController(ABC):
         if self.dry_run:
             return
         self._raw_move(ix, iy)
-        time.sleep(0.08)
+        time.sleep(0.05)
+        # Micro relative mouse nudge triggers a real hardware-style WM_MOUSEMOVE / WM_INPUT
+        # so Unity / Unreal windowed UI EventSystem always registers PointerEnter before click.
+        self._raw_move_relative(1, 0)
+        time.sleep(0.025)
+        self._raw_move_relative(-1, 0)
+        time.sleep(0.045)
         self._raw_down(button)
-        time.sleep(0.09)
+        time.sleep(0.10)
         self._raw_up(button)
 
     def aim_and_cast(

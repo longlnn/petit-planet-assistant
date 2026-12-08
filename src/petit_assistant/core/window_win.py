@@ -137,18 +137,23 @@ def enable_dpi_awareness() -> bool:
     if not IS_WINDOWS:
         return False
     try:
-        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-        return True
-    except Exception:
-        try:
-            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        fn = ctypes.windll.user32.SetProcessDpiAwarenessContext
+        fn.argtypes = [ctypes.c_void_p]
+        fn.restype = ctypes.c_bool
+        if bool(fn(ctypes.c_void_p(-4))):  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
             return True
-        except Exception:
-            try:
-                ctypes.windll.user32.SetProcessDPIAware()
-                return True
-            except Exception:
-                return False
+    except Exception:
+        pass
+    try:
+        res = int(ctypes.windll.shcore.SetProcessDpiAwareness(2))  # PROCESS_PER_MONITOR_DPI_AWARE
+        if res in (0, -2147024891):  # S_OK or E_ACCESSDENIED (already set)
+            return True
+    except Exception:
+        pass
+    try:
+        return bool(ctypes.windll.user32.SetProcessDPIAware())
+    except Exception:
+        return False
 
 
 def matches_game_title(
@@ -288,6 +293,21 @@ class WindowManager:
             pt = _POINT(0, 0)
             if user32.GetCursorPos(ctypes.byref(pt)):
                 return (int(pt.x), int(pt.y))
+        except Exception:
+            pass
+        return None
+
+    def get_window_outer_rect(self, hwnd: int) -> Rect | None:
+        """Return outer window rectangle (including titlebar & frame borders) via GetWindowRect."""
+        if not IS_WINDOWS or not hwnd:
+            return None
+        try:
+            rect = _RECT()
+            if user32.GetWindowRect(int(hwnd), ctypes.byref(rect)):
+                w = int(rect.right - rect.left)
+                h = int(rect.bottom - rect.top)
+                if w > 0 and h > 0:
+                    return Rect(int(rect.left), int(rect.top), w, h)
         except Exception:
             pass
         return None

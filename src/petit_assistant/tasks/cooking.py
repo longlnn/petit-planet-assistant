@@ -142,6 +142,7 @@ class CookingTask(BaseTask):
         self._kitchen_f_pressed = False
         self._dish_selected = False
         self._dish_reselect_tried = False
+        self._cook_click_retried = False
         self._esc_sent = False
         self._reward_dismiss_retries = 0
         self._pre_cook_frame = None
@@ -193,15 +194,19 @@ class CookingTask(BaseTask):
         if pt is None:
             return False
         x, y = int(pt[0]), int(pt[1])
+        sw = getattr(frame, "screen_width", 0) or frame.width
+        sh = getattr(frame, "screen_height", 0) or frame.height
         return (
-            (frame.origin_x + margin) <= x <= (frame.origin_x + frame.width - margin)
-            and (frame.origin_y + margin) <= y <= (frame.origin_y + frame.height - margin)
+            (frame.origin_x + margin) <= x <= (frame.origin_x + sw - margin)
+            and (frame.origin_y + margin) <= y <= (frame.origin_y + sh - margin)
         )
 
     @staticmethod
     def _clamp_to_frame(pt: tuple[int, int], frame: Frame, margin: int = 6) -> tuple[int, int]:
-        x = max(frame.origin_x + margin, min(frame.origin_x + frame.width - margin, int(pt[0])))
-        y = max(frame.origin_y + margin, min(frame.origin_y + frame.height - margin, int(pt[1])))
+        sw = getattr(frame, "screen_width", 0) or frame.width
+        sh = getattr(frame, "screen_height", 0) or frame.height
+        x = max(frame.origin_x + margin, min(frame.origin_x + sw - margin, int(pt[0])))
+        y = max(frame.origin_y + margin, min(frame.origin_y + sh - margin, int(pt[1])))
         return (x, y)
 
     def _check_empty_or_full_ocr(self, frame: Frame, ts: float) -> str | None:
@@ -493,12 +498,16 @@ class CookingTask(BaseTask):
         if hasattr(self.vision, "snapshot_cook_esc_baseline"):
             self._esc_baseline = self.vision.snapshot_cook_esc_baseline(frame)
         self._max_cook_motion = 0.0
+        self._cook_click_retried = False
         self.input_ctrl.click_at(safe_pt[0], safe_pt[1])
         if park_cursor and not self.input_ctrl.dry_run:
+            # Wait >=140ms after mouse-up so Unity/Unreal UI EventSystem commits OnPointerClick
+            # BEFORE cursor moves off the button (0ms move cancels clicks on 30-60 FPS windowed games!).
+            time.sleep(0.14)
             park_y = max(frame.origin_y + 20, safe_pt[1] - 65)
             self.input_ctrl._raw_move(safe_pt[0], park_y)
         self.metrics.actions_performed += 1
-        self.metrics.last_action = f"Nấu món #{self._dishes_cooked + 1} ({reason})"
+        self.metrics.last_action = f"Nấu món #{self._dishes_cooked + 1} ({reason}) tại {safe_pt}"
         self.log("info", self.metrics.last_action)
 
     def step(self, frame: Frame, now: float | None = None) -> str:
@@ -598,7 +607,7 @@ class CookingTask(BaseTask):
                         self.metrics.last_detection = f"🍲 Tìm thấy {explicit_dish} ({dish_btn.confidence:.2f})"
                         self._click_cook_point(
                             frame,
-                            (frame.origin_x + cx, frame.origin_y + cy),
+                            frame.to_screen(cx, cy),
                             reason=f"chọn món theo ảnh {explicit_dish} ({dish_btn.confidence:.2f})",
                             park_cursor=True,
                         )
@@ -627,8 +636,7 @@ class CookingTask(BaseTask):
                 # Step 2: Pure-pixel direct detection of the golden "Nấu Ăn" pill button (works on Dish #1 AND #2+!)
                 cook_btn = self._find_cook_button_any(frame, ts, thresh)
                 if cook_btn is not None and cook_btn.center is not None:
-                    bx = frame.origin_x + cook_btn.center[0]
-                    by = frame.origin_y + cook_btn.center[1]
+                    bx, by = frame.to_screen(cook_btn.center[0], cook_btn.center[1])
                     self._cook_btn_xy = self._clamp_to_frame((bx, by), frame)
                     self._dish_reselect_tried = False
                     desc = self._describe_cook_btn(cook_btn)
@@ -659,7 +667,7 @@ class CookingTask(BaseTask):
                         self.log("info", f"🍲 Chọn lại món '{explicit_dish}' để kiểm tra nút Nấu Ăn...")
                         self._click_cook_point(
                             frame,
-                            (frame.origin_x + cx, frame.origin_y + cy),
+                            frame.to_screen(cx, cy),
                             reason=f"chọn lại {explicit_dish} ({dish_btn.confidence:.2f})",
                             park_cursor=True,
                         )
@@ -712,7 +720,7 @@ class CookingTask(BaseTask):
                     self.metrics.last_detection = f"nút Nấu Ăn [{desc}]"
                     self._click_cook_point(
                         frame,
-                        (frame.origin_x + cx, frame.origin_y + cy),
+                        frame.to_screen(cx, cy),
                         reason=desc,
                         park_cursor=True,
                     )
@@ -761,8 +769,7 @@ class CookingTask(BaseTask):
 
             extra_btn = self._find_cook_button_any(frame, ts, thresh, force_ocr=True)
             if extra_btn is not None and extra_btn.center is not None:
-                bx = frame.origin_x + extra_btn.center[0]
-                by = frame.origin_y + extra_btn.center[1]
+                bx, by = frame.to_screen(extra_btn.center[0], extra_btn.center[1])
                 dist = (
                     math.hypot(bx - self._cook_xy[0], by - self._cook_xy[1])
                     if self._cook_xy is not None
@@ -775,12 +782,17 @@ class CookingTask(BaseTask):
                     if hasattr(self.vision, "snapshot_cook_esc_baseline"):
                         self._esc_baseline = self.vision.snapshot_cook_esc_baseline(frame)
                     self._max_cook_motion = 0.0
+                    self._cook_click_retried = False
                     self.input_ctrl.click_at(safe_btn[0], safe_btn[1])
                     if not self.input_ctrl.dry_run:
+                        time.sleep(0.14)
                         park_y = max(frame.origin_y + 20, safe_btn[1] - 65)
                         self.input_ctrl._raw_move(safe_btn[0], park_y)
                     self.metrics.actions_performed += 1
-                    self.metrics.last_action = f"🔥 Bấm nút Nấu Ăn ({self._describe_cook_btn(extra_btn)})"
+                    self.metrics.last_action = (
+                        f"🔥 Bấm nút Nấu Ăn ({self._describe_cook_btn(extra_btn)}) tại {safe_btn} "
+                        f"[client {extra_btn.center[0]},{extra_btn.center[1]}]"
+                    )
                     self.log("info", self.metrics.last_action)
                 self._transition("waiting_anim", ts)
                 self.prev_frame = frame
@@ -817,6 +829,28 @@ class CookingTask(BaseTask):
                 diff = self.vision.motion_score(self._pre_cook_frame, frame)
                 if diff > self._max_cook_motion:
                     self._max_cook_motion = diff
+                # If 1.2s after clicking "Nấu Ăn" the kitchen hasn't started animating AND the active
+                # button is STILL visible on screen, retry clicking it ONCE cleanly!
+                if elapsed >= 1.2 and self._max_cook_motion < 1.2 and not self._cook_click_retried:
+                    still_btn = self._find_cook_button_any(frame, ts, thresh)
+                    if still_btn is not None and still_btn.center is not None:
+                        self._cook_click_retried = True
+                        rx, ry = frame.to_screen(still_btn.center[0], still_btn.center[1])
+                        safe_retry = self._clamp_to_frame((rx, ry), frame)
+                        self._cook_btn_xy = safe_retry
+                        self._pre_cook_frame = frame
+                        self._max_cook_motion = 0.0
+                        self.input_ctrl.click_at(safe_retry[0], safe_retry[1])
+                        if not self.input_ctrl.dry_run:
+                            time.sleep(0.14)
+                            park_y = max(frame.origin_y + 20, safe_retry[1] - 65)
+                            self.input_ctrl._raw_move(safe_retry[0], park_y)
+                        self.metrics.actions_performed += 1
+                        self.metrics.last_action = f"🔁 Bấm lại nút Nấu Ăn tại {safe_retry} (chưa thấy bếp bắt đầu nấu)"
+                        self.log("info", self.metrics.last_action)
+                        self.state_entered_at = ts
+                        self.prev_frame = frame
+                        return self.state
 
             early_done = False
             early_reward_direct = False
@@ -931,13 +965,13 @@ class CookingTask(BaseTask):
 
             if found_rw and confirm_match is not None and confirm_match.center:
                 cx, cy = confirm_match.center
-                pt = self._clamp_to_frame((frame.origin_x + cx, frame.origin_y + cy), frame)
+                pt = self._clamp_to_frame(frame.to_screen(cx, cy), frame)
                 self.input_ctrl.click_at(pt[0], pt[1])
                 self.metrics.last_detection = f"{rw_src}"
             elif use_esc_click:
                 # Safe center-bottom click strictly inside the game window ("ấn bất kỳ vào màn hình để tiếp tục")
                 dismiss_pt = self._clamp_to_frame(
-                    (frame.origin_x + int(frame.width * 0.50), frame.origin_y + int(frame.height * 0.80)),
+                    frame.to_screen(frame.width * 0.50, frame.height * 0.80),
                     frame,
                 )
                 self.input_ctrl.click_at(dismiss_pt[0], dismiss_pt[1])
@@ -952,7 +986,7 @@ class CookingTask(BaseTask):
                 ocr_ok = self._find_confirm_button_ocr(frame)
                 if ocr_ok.found and ocr_ok.center:
                     cx, cy = ocr_ok.center
-                    pt = self._clamp_to_frame((frame.origin_x + cx, frame.origin_y + cy), frame)
+                    pt = self._clamp_to_frame(frame.to_screen(cx, cy), frame)
                     self.input_ctrl.click_at(pt[0], pt[1])
                     self.metrics.last_detection = f"{ocr_ok.template_name}: {ocr_ok.confidence:.2f}"
                 elif self._cook_xy is not None and self._is_inside_frame(self._cook_xy, frame):
