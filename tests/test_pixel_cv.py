@@ -632,6 +632,31 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual(ctask.step(Frame(width=1280, height=720, image=f_cook_dish), now=801.2), "waiting_anim")
         self.assertGreater(inp_c.history[-1]["x"], 950)
 
+        # 4b. User-captured `cook_button.png` at an arbitrary kitchen position (e.g. left-bottom x=150..310)
+        # MUST be found & clicked when colored/active, AND rejected when grayed-out (out of ingredients)!
+        f_custom_btn = base.copy()
+        cv2.rectangle(f_custom_btn, (150, 560), (310, 602), (65, 190, 240), -1)
+        cv2.putText(f_custom_btn, "Nau An", (180, 588), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (45, 40, 35), 2)
+        cfg_cb, vis_cb, inp_cb, logs_cb = self._make_env()
+        tdir_cb = Path(vis_cb.templates_dir)
+        tdir_cb.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(tdir_cb / "cook_button.png"), f_custom_btn[560:602, 150:310])
+        vis_cb.clear_cache()
+        cbtask = CookingTask(cfg_cb, vis_cb, inp_cb, lambda lv, t, m: logs_cb.append(m))
+        cbtask.reset()
+        hit_custom = cbtask._find_cook_button_any(Frame(width=1280, height=720, image=f_custom_btn), ts=900.0, thresh=0.68)
+        self.assertIsNotNone(hit_custom)
+        assert hit_custom is not None and hit_custom.center is not None
+        self.assertEqual(hit_custom.template_name, "cook_button.png")
+        self.assertLess(abs(hit_custom.center[0] - 230), 8)
+        self.assertLess(abs(hit_custom.center[1] - 581), 8)
+
+        # Same button turned gray (out of ingredients) MUST be rejected by `_is_cook_button_active`!
+        f_gray_btn = base.copy()
+        cv2.rectangle(f_gray_btn, (150, 560), (310, 602), (138, 138, 138), -1)
+        cv2.putText(f_gray_btn, "Nau An", (180, 588), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (65, 65, 65), 2)
+        self.assertIsNone(cbtask._find_cook_button_any(Frame(width=1280, height=720, image=f_gray_btn), ts=901.0, thresh=0.68))
+
         # 5. Top-right `[Esc] Bỏ qua ⏭` skip prompt
         f_esc = base.copy()
         cv2.rectangle(f_esc, (1102, 24), (1134, 42), (55, 58, 65), -1)
@@ -716,6 +741,43 @@ class TestPurePixelPipelines(unittest.TestCase):
         code, _, raw = AssistantWebApp._json_resp({"diag": diag, "np_int32": np.int32(42)})
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(raw.decode("utf-8"))["np_int32"], 42)
+
+    def test_cooking_custom_cook_button_template_mock(self) -> None:
+        """Captured `cook_button.png` template is matched first and clicked at its exact center."""
+        cfg, vision, inp, logs = self._make_env()
+        cfg.save_user_overrides(
+            {
+                "tasks": {
+                    "cooking": {
+                        "mode": "petit_loop",
+                        "open_kitchen_with_f": False,
+                        "target_dish_template": "dish_sup.png",
+                        "target_count": 1,
+                    }
+                }
+            }
+        )
+        task = CookingTask(cfg, vision, inp, lambda lv, t, m: logs.append(m))
+        task.reset()
+        t = 100.0
+        f_kitchen = Frame(
+            width=1280,
+            height=720,
+            mock_signals={
+                "templates": {
+                    "dish_sup.png": {"found": True, "confidence": 0.96, "rect": [200, 240, 40, 40]},
+                    "cook_button.png": {"found": True, "confidence": 0.94, "rect": [250, 590, 120, 40]},
+                }
+            },
+        )
+        # Step 1: finds & clicks dish_sup.png
+        self.assertEqual(task.step(f_kitchen, now=t), "post_select_cook")
+        self.assertEqual((inp.history[-1]["x"], inp.history[-1]["y"]), (220, 260))
+        # Step 2: after step delay, finds & clicks captured cook_button.png at (310, 610)
+        t += 0.45
+        self.assertEqual(task.step(f_kitchen, now=t), "waiting_anim")
+        self.assertEqual((inp.history[-1]["x"], inp.history[-1]["y"]), (310, 610))
+        self.assertTrue(any("ảnh mẫu nút Nấu Ăn" in m for m in logs))
 
 
 if __name__ == "__main__":

@@ -282,6 +282,38 @@ class CookingTask(BaseTask):
         )
         return float(np.mean(gold)) >= 0.18
 
+    @staticmethod
+    def _is_cook_button_active(frame: Frame, rect: Rect | None, pad_px: int = 4) -> bool:
+        """Verify a template-matched 'Nấu Ăn' button is active/colored (NOT grayed-out when out of ingredients)."""
+        if frame.image is None or rect is None:
+            return True
+        if CookingTask._is_patch_golden(frame, rect, pad_px=pad_px):
+            return True
+        try:
+            import cv2  # type: ignore
+            import numpy as np  # type: ignore
+        except Exception:
+            return True
+        fh, fw = frame.image.shape[:2]
+        x0 = max(0, rect.left - pad_px)
+        y0 = max(0, rect.top - pad_px)
+        x1 = min(fw, rect.right + pad_px)
+        y1 = min(fh, rect.bottom + pad_px)
+        if (x1 - x0) < 10 or (y1 - y0) < 8:
+            return False
+        patch = frame.image[y0:y1, x0:x1]
+        hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+        colored = (hsv[:, :, 1] >= 55) & (hsv[:, :, 2] >= 110)
+        return float(np.mean(colored)) >= 0.12
+
+    @staticmethod
+    def _describe_cook_btn(hit: MatchResult) -> str:
+        if hit.template_name == "cook_button.png":
+            return f"ảnh mẫu nút Nấu Ăn ({hit.confidence:.2f})"
+        if "ocr" in (hit.source or "").lower() or (hit.template_name or "").startswith("ocr"):
+            return f"OCR {hit.template_name} ({hit.confidence:.2f})"
+        return f"quét pixel ({hit.confidence:.2f})"
+
     def _step_delay_sec(self, frame: Frame) -> float:
         """Inter-step delay for game UI animations/lag (configurable via `step_delay_sec`)."""
         raw = float(self.cfg.get("step_delay_sec", 1.0))
@@ -290,19 +322,18 @@ class CookingTask(BaseTask):
         return max(0.2, min(6.0, raw))
 
     def _find_cook_button_any(self, frame: Frame, ts: float, thresh: float, force_ocr: bool = False) -> MatchResult | None:
-        """Find the golden-amber 'Nấu Ăn' / 'Cook' button via 3-layer detection (template -> pixel -> OCR + gold check)."""
-        lower_half = Rect(
-            x=int(frame.width * 0.20),
-            y=int(frame.height * 0.48),
-            width=int(frame.width * 0.78),
-            height=int(frame.height * 0.50),
-        )
-
-        # Layer 1: Bundled `cook_button.png` multi-scale match (exact position!) + yellow-color check (rejects grayed-out!)
-        if frame.image is not None and self._has_template(frame, "cook_button.png"):
-            matcher = getattr(self.vision, "match_template_scaled", self.vision.match_template)
-            tmpl_hit = matcher(frame, "cook_button.png", roi=lower_half, threshold=max(0.62, thresh - 0.02))
-            if tmpl_hit.found and tmpl_hit.center and self._is_patch_golden(frame, tmpl_hit.rect):
+        """Find the 'Nấu Ăn' / 'Cook' button via 3-layer detection (captured template -> pixel -> OCR + active check)."""
+        # Layer 1: User-captured or bundled `cook_button.png` multi-scale match (searches `cooking_area` first,
+        # then full-screen fallback so a button anywhere on screen is found!) + active-color check (rejects grayed-out!)
+        has_mock_tmpl = "cook_button.png" in frame.mock_signals.get("templates", {})
+        if (frame.image is not None or has_mock_tmpl) and self._has_template(frame, "cook_button.png"):
+            tmpl_hit = self._find_template_anywhere(
+                frame,
+                "cook_button.png",
+                "cooking_area",
+                max(0.60, thresh - 0.04),
+            )
+            if tmpl_hit.found and tmpl_hit.center and self._is_cook_button_active(frame, tmpl_hit.rect):
                 self._found_pixel_btn_once = True
                 return tmpl_hit
 
@@ -597,11 +628,12 @@ class CookingTask(BaseTask):
                     by = frame.origin_y + cook_btn.center[1]
                     self._cook_btn_xy = self._clamp_to_frame((bx, by), frame)
                     self._dish_reselect_tried = False
-                    self.metrics.last_detection = f"Nút Nấu Ăn pixel ({cook_btn.confidence:.2f})"
+                    desc = self._describe_cook_btn(cook_btn)
+                    self.metrics.last_detection = f"Nút Nấu Ăn [{desc}]"
                     self._click_cook_point(
                         frame,
                         self._cook_btn_xy,
-                        reason=f"nút Nấu Ăn pixel ({cook_btn.confidence:.2f})",
+                        reason=f"nút Nấu Ăn ({desc})",
                         park_cursor=True,
                         save_as_dish=False,
                     )
@@ -673,11 +705,12 @@ class CookingTask(BaseTask):
                 btn = self._find_cook_button_any(frame, ts, thresh)
                 if btn is not None and btn.found and btn.center:
                     cx, cy = btn.center
-                    self.metrics.last_detection = f"nút Nấu Ăn pixel: {btn.confidence:.2f}"
+                    desc = self._describe_cook_btn(btn)
+                    self.metrics.last_detection = f"nút Nấu Ăn [{desc}]"
                     self._click_cook_point(
                         frame,
                         (frame.origin_x + cx, frame.origin_y + cy),
-                        reason=f"pixel {btn.confidence:.2f}",
+                        reason=desc,
                         park_cursor=True,
                     )
                     self._transition("waiting_anim", ts)
@@ -744,7 +777,7 @@ class CookingTask(BaseTask):
                         park_y = max(frame.origin_y + 20, safe_btn[1] - 65)
                         self.input_ctrl._raw_move(safe_btn[0], park_y)
                     self.metrics.actions_performed += 1
-                    self.metrics.last_action = f"🔥 Bấm nút Nấu Ăn ({extra_btn.template_name})"
+                    self.metrics.last_action = f"🔥 Bấm nút Nấu Ăn ({self._describe_cook_btn(extra_btn)})"
                     self.log("info", self.metrics.last_action)
                 self._transition("waiting_anim", ts)
                 self.prev_frame = frame

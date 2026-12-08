@@ -28,7 +28,7 @@
           <input type="checkbox" id="dry-run-toggle" checked />
           <span id="dry-run-label">Dry-Run (An toàn)</span>
         </label>
-        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.33</button>
+        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.34</button>
         <button id="btn-theme-toggle" class="icon-btn" onclick="toggleTheme()" title="Chuyển giao diện Sáng / Tối">☀️</button>
         <button id="btn-hide-tray" class="icon-btn" onclick="hideToTray()" title="Ẩn bảng hệ thống xuống khay (nhấp chuột phải biểu tượng dưới khay -> Open để mở lại)">🗕 Ẩn khay</button>
         <button id="btn-shutdown" class="icon-btn icon-btn-danger" title="End Task toàn bộ ứng dụng, HUD và đóng cửa sổ app">⏻ Tắt hẳn</button>
@@ -166,16 +166,41 @@
                 </div>
                 <p class="desc">Bấm <code>F</code> vào bếp → <strong>tự tìm &amp; chọn đúng món ăn đã chụp ảnh</strong> → bấm nút <strong>Nấu Ăn</strong> → tự động skip <strong>Esc</strong> nếu xuất hiện → tự bấm vào màn hình đóng bảng nhận đồ → lặp lại đến khi <strong>hết nguyên liệu</strong> hoặc đủ <strong>số vòng lặp</strong>.</p>
 
-                <!-- DISH PHOTO PICKER + INLINE CAPTURE & CROPPER -->
+                <!-- DISH & COOK BUTTON PHOTO PICKER + INLINE CAPTURE & CROPPER -->
                 <div class="dish-picker-box">
                   <div class="dish-picker-head">
-                    <span>🍲 Ảnh món ăn đối chiếu <span id="cook-dish-active-badge" class="badge">Món đang chọn sẵn</span></span>
-                    <button class="btn btn-primary btn-sm" id="btn-open-dish-crop" onclick="toggleDishCropper()">📸 Chụp &amp; cắt ảnh món ăn</button>
+                    <span>🍲 Ảnh đối chiếu bếp <span id="cook-dish-active-badge" class="badge">Món đang chọn sẵn</span></span>
+                    <div class="btn-inline">
+                      <button class="btn btn-primary btn-sm" id="btn-open-dish-crop" onclick="openCookCropper('dish')">📸 Chụp ảnh món ăn</button>
+                      <button class="btn btn-secondary btn-sm" id="btn-open-cookbtn-crop" onclick="openCookCropper('cook_button')">🟡 Chụp nút Nấu Ăn</button>
+                    </div>
                   </div>
                   <div class="dish-gallery" id="cook-dish-gallery"></div>
 
+                  <div class="cook-btn-strip" id="cook-btn-preview-bar">
+                    <div class="cook-btn-strip-info">
+                      <img id="cook-btn-thumb" class="cook-btn-thumb hidden" alt="Ảnh nút Nấu Ăn" />
+                      <div>
+                        <div class="cook-btn-strip-title">
+                          🟡 Ảnh nút <strong>Nấu Ăn</strong>
+                          <span id="cook-btn-status-badge" class="badge">Đang kiểm tra...</span>
+                        </div>
+                        <div class="setting-sub">Chụp đúng nút Nấu Ăn màu vàng trên màn hình bạn để bot đối chiếu tìm chính xác 100% vị trí nút (tự dừng khi nút xám hết NL).</div>
+                      </div>
+                    </div>
+                    <div class="btn-inline">
+                      <button class="btn btn-primary btn-sm" onclick="openCookCropper('cook_button')">📸 Chụp nút Nấu Ăn</button>
+                      <button class="btn btn-secondary btn-sm hidden" id="btn-del-cookbtn" onclick="deleteCookButtonTemplate()" title="Xóa ảnh nút Nấu Ăn">🗑</button>
+                    </div>
+                  </div>
+
                   <div id="cook-cropper-box" class="dish-cropper-box hidden">
-                    <div class="dish-cropper-tip">
+                    <div class="dish-cropper-modes">
+                      <span class="muted">Đang chụp &amp; cắt cho:</span>
+                      <button class="btn btn-sm btn-primary" id="btn-crop-mode-dish" onclick="setCookCropMode('dish')">🍲 Món ăn cần nấu</button>
+                      <button class="btn btn-sm btn-secondary" id="btn-crop-mode-cookbtn" onclick="setCookCropMode('cook_button')">🟡 Nút Nấu Ăn</button>
+                    </div>
+                    <div class="dish-cropper-tip" id="cook-crop-tip">
                       1. Mở sẵn giao diện <strong>Bếp</strong> trong game → 2. Bấm <strong>Chụp màn hình game</strong> → 3. <strong>Kéo chuột</strong> khoanh ô món ăn muốn nấu → 4. Đặt tên &amp; bấm <strong>Lưu &amp; Chọn món</strong>.
                     </div>
                     <div class="dish-cropper-bar">

@@ -295,8 +295,9 @@ async function saveAndStartExplore() {
   }
 }
 
-// ---------- Cooking Dish Photo Picker & Inline Cropper ----------
+// ---------- Cooking Dish & Cook-Button Photo Picker + Inline Cropper ----------
 let cookCropState = {
+  targetMode: "dish", // "dish" | "cook_button"
   img: null,
   dragging: false,
   startX: 0,
@@ -346,6 +347,42 @@ function renderDishGallery() {
     `;
   }
   gallery.innerHTML = html;
+  renderCookButtonPreview();
+}
+
+function renderCookButtonPreview() {
+  const thumb = document.getElementById("cook-btn-thumb");
+  const badge = document.getElementById("cook-btn-status-badge");
+  const delBtn = document.getElementById("btn-del-cookbtn");
+  const hasBtn = (state.installedTemplates || []).includes("cook_button.png");
+  if (thumb) {
+    if (hasBtn) {
+      thumb.src = `/api/templates/cook_button.png?t=${Date.now()}`;
+      thumb.classList.remove("hidden");
+    } else {
+      thumb.classList.add("hidden");
+      thumb.removeAttribute("src");
+    }
+  }
+  if (badge) {
+    badge.textContent = hasBtn ? "✅ Đã có ảnh đối chiếu" : "Chưa có (dùng quét pixel)";
+    badge.className = hasBtn ? "badge badge-ready" : "badge";
+  }
+  if (delBtn) {
+    delBtn.classList.toggle("hidden", !hasBtn);
+  }
+}
+
+async function deleteCookButtonTemplate() {
+  if (!confirm("Xóa ảnh nút Nấu Ăn (cook_button.png)? Bot sẽ quay về quét pixel & OCR dự phòng.")) return;
+  try {
+    const res = await api("/api/templates/cook_button.png", { method: "DELETE" });
+    state.installedTemplates = res.templates || [];
+    renderDishGallery();
+    showToast("🗑 Đã xóa ảnh nút Nấu Ăn (cook_button.png).");
+  } catch (err) {
+    showToast("Lỗi xóa ảnh nút Nấu Ăn: " + err.message);
+  }
 }
 
 async function selectCookDish(templateName) {
@@ -398,7 +435,11 @@ function _redrawCookCropCanvas() {
     ctx.restore();
     const statusEl = document.getElementById("cook-crop-status");
     if (statusEl) {
-      statusEl.textContent = `✅ Đã khoanh vùng món ăn (${Math.round(rw)}×${Math.round(rh)} px) — nhập tên món rồi bấm "💾 Lưu & Chọn món".`;
+      if (cookCropState.targetMode === "cook_button") {
+        statusEl.textContent = `✅ Đã khoanh vùng nút Nấu Ăn (${Math.round(rw)}×${Math.round(rh)} px) — bấm "💾 Lưu ảnh nút Nấu Ăn" để áp dụng ngay.`;
+      } else {
+        statusEl.textContent = `✅ Đã khoanh vùng món ăn (${Math.round(rw)}×${Math.round(rh)} px) — nhập tên món rồi bấm "💾 Lưu & Chọn món".`;
+      }
     }
   }
 }
@@ -443,6 +484,58 @@ function _wireCookCropCanvas() {
   });
 }
 
+function setCookCropMode(mode = "dish") {
+  cookCropState.targetMode = mode === "cook_button" ? "cook_button" : "dish";
+  cookCropState.box = null;
+  const isBtn = cookCropState.targetMode === "cook_button";
+
+  const dishBtn = document.getElementById("btn-crop-mode-dish");
+  const cookBtn = document.getElementById("btn-crop-mode-cookbtn");
+  if (dishBtn) {
+    dishBtn.classList.toggle("btn-primary", !isBtn);
+    dishBtn.classList.toggle("btn-secondary", isBtn);
+  }
+  if (cookBtn) {
+    cookBtn.classList.toggle("btn-primary", isBtn);
+    cookBtn.classList.toggle("btn-secondary", !isBtn);
+  }
+
+  const nameInput = document.getElementById("cook-dish-name");
+  if (nameInput) nameInput.classList.toggle("hidden", isBtn);
+
+  const saveBtn = document.getElementById("btn-save-dish-crop");
+  if (saveBtn) {
+    saveBtn.textContent = isBtn ? "💾 Lưu ảnh nút Nấu Ăn" : "💾 Lưu & Chọn món";
+  }
+
+  const tipEl = document.getElementById("cook-crop-tip");
+  if (tipEl) {
+    tipEl.innerHTML = isBtn
+      ? `1. Mở sẵn giao diện <strong>Bếp</strong> đang sáng nút <strong>Nấu Ăn</strong> màu vàng → 2. Bấm <strong>Chụp màn hình game</strong> (hoặc dùng luôn ảnh vừa chụp) → 3. <strong>Kéo chuột</strong> khoanh gọn quanh nút <strong>Nấu Ăn</strong> → 4. Bấm <strong>Lưu ảnh nút Nấu Ăn</strong>.`
+      : `1. Mở sẵn giao diện <strong>Bếp</strong> trong game → 2. Bấm <strong>Chụp màn hình game</strong> → 3. <strong>Kéo chuột</strong> khoanh ô món ăn muốn nấu → 4. Đặt tên &amp; bấm <strong>Lưu &amp; Chọn món</strong>.`;
+  }
+
+  const statusEl = document.getElementById("cook-crop-status");
+  if (statusEl) {
+    if (cookCropState.img) {
+      statusEl.textContent = isBtn
+        ? `📸 Đã có ảnh bếp (${cookCropState.img.naturalWidth}×${cookCropState.img.naturalHeight}). Hãy KÉO CHUỘT khoanh quanh nút Nấu Ăn màu vàng!`
+        : `📸 Đã có ảnh bếp (${cookCropState.img.naturalWidth}×${cookCropState.img.naturalHeight}). Hãy KÉO CHUỘT khoanh quanh biểu tượng món ăn cần nấu!`;
+    } else {
+      statusEl.textContent = `Chưa chụp ảnh — bấm "📸 Chụp màn hình game" để lấy ảnh từ Petit Planet.`;
+    }
+  }
+  _redrawCookCropCanvas();
+}
+
+function openCookCropper(mode = "dish") {
+  const box = document.getElementById("cook-cropper-box");
+  if (!box) return;
+  box.classList.remove("hidden");
+  _wireCookCropCanvas();
+  setCookCropMode(mode);
+}
+
 function toggleDishCropper(forceOpen = null) {
   const box = document.getElementById("cook-cropper-box");
   if (!box) return;
@@ -450,6 +543,7 @@ function toggleDishCropper(forceOpen = null) {
   box.classList.toggle("hidden", !shouldOpen);
   if (shouldOpen) {
     _wireCookCropCanvas();
+    setCookCropMode(cookCropState.targetMode || "dish");
   }
 }
 
@@ -481,7 +575,9 @@ async function captureDishPreview(switchToGame = true) {
       cookCropState.box = null;
       _redrawCookCropCanvas();
       if (statusEl) {
-        statusEl.textContent = `📸 Đã chụp màn hình (${img.naturalWidth}×${img.naturalHeight}). Hãy KÉO CHUỘT khoanh quanh biểu tượng món ăn cần nấu!`;
+        statusEl.textContent = cookCropState.targetMode === "cook_button"
+          ? `📸 Đã chụp màn hình (${img.naturalWidth}×${img.naturalHeight}). Hãy KÉO CHUỘT khoanh quanh nút Nấu Ăn màu vàng!`
+          : `📸 Đã chụp màn hình (${img.naturalWidth}×${img.naturalHeight}). Hãy KÉO CHUỘT khoanh quanh biểu tượng món ăn cần nấu!`;
       }
     };
     img.onerror = () => {
@@ -496,24 +592,37 @@ async function captureDishPreview(switchToGame = true) {
 }
 
 async function saveDishCrop() {
+  const isBtn = cookCropState.targetMode === "cook_button";
   if (!cookCropState.img || !cookCropState.box) {
-    showToast("Hãy chụp màn hình game và kéo chuột khoanh vùng món ăn trước khi lưu!");
+    showToast(
+      isBtn
+        ? "Hãy chụp màn hình game và kéo chuột khoanh vùng nút Nấu Ăn trước khi lưu!"
+        : "Hãy chụp màn hình game và kéo chuột khoanh vùng món ăn trước khi lưu!"
+    );
     return;
   }
   const [nx, ny, nw, nh] = cookCropState.box;
   if (nw < 0.01 || nh < 0.01) {
-    showToast("Vùng khoanh món ăn quá nhỏ — hãy kéo khung lớn hơn quanh ô món ăn.");
+    showToast(
+      isBtn
+        ? "Vùng khoanh nút Nấu Ăn quá nhỏ — hãy kéo khung gọn quanh nút Nấu Ăn."
+        : "Vùng khoanh món ăn quá nhỏ — hãy kéo khung lớn hơn quanh ô món ăn."
+    );
     return;
   }
-  const rawName = (document.getElementById("cook-dish-name")?.value || "").trim();
-  const slug = rawName
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/gi, "d")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  const fname = `dish_${slug || ("mon_" + String(Date.now()).slice(-4))}.png`;
+
+  let fname = "cook_button.png";
+  if (!isBtn) {
+    const rawName = (document.getElementById("cook-dish-name")?.value || "").trim();
+    const slug = rawName
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/gi, "d")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "");
+    fname = `dish_${slug || ("mon_" + String(Date.now()).slice(-4))}.png`;
+  }
 
   try {
     const res = await api("/api/calibrate/crop", {
@@ -529,16 +638,24 @@ async function saveDishCrop() {
       }),
     });
     state.installedTemplates = res.templates || [];
-    state.selectedDishTemplate = res.saved || fname;
-    if (document.getElementById("cook-dish-name")) {
-      document.getElementById("cook-dish-name").value = "";
+    cookCropState.box = null;
+    if (isBtn) {
+      renderDishGallery();
+      _redrawCookCropCanvas();
+      toggleDishCropper(false);
+      showToast("✅ Đã lưu ảnh nút Nấu Ăn (cook_button.png) — bot sẽ đối chiếu tìm chính xác nút này!");
+    } else {
+      state.selectedDishTemplate = res.saved || fname;
+      if (document.getElementById("cook-dish-name")) {
+        document.getElementById("cook-dish-name").value = "";
+      }
+      renderDishGallery();
+      await saveCookingConfig(true);
+      toggleDishCropper(false);
+      showToast(`✅ Đã lưu & chọn ảnh món "${_prettyDishLabel(state.selectedDishTemplate)}"!`);
     }
-    renderDishGallery();
-    await saveCookingConfig(true);
-    toggleDishCropper(false);
-    showToast(`✅ Đã lưu & chọn ảnh món "${_prettyDishLabel(state.selectedDishTemplate)}"!`);
   } catch (err) {
-    showToast("Lỗi lưu ảnh món ăn: " + err.message);
+    showToast((isBtn ? "Lỗi lưu ảnh nút Nấu Ăn: " : "Lỗi lưu ảnh món ăn: ") + err.message);
   }
 }
 

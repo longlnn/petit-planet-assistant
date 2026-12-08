@@ -947,6 +947,50 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
   padding-top: 10px;
   border-top: 1px dashed var(--border);
 }
+.dish-cropper-modes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+.cook-btn-strip {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cook-btn-strip-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.cook-btn-strip-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.cook-btn-thumb {
+  height: 36px;
+  max-width: 118px;
+  border-radius: 6px;
+  border: 1px solid var(--accent-border);
+  object-fit: contain;
+  background: var(--input-bg);
+  flex-shrink: 0;
+}
 .dish-cropper-tip {
   font-size: 11.5px;
   color: var(--text-secondary);
