@@ -28,7 +28,7 @@
           <input type="checkbox" id="dry-run-toggle" checked />
           <span id="dry-run-label">Dry-Run (An toàn)</span>
         </label>
-        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.32</button>
+        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.33</button>
         <button id="btn-theme-toggle" class="icon-btn" onclick="toggleTheme()" title="Chuyển giao diện Sáng / Tối">☀️</button>
         <button id="btn-hide-tray" class="icon-btn" onclick="hideToTray()" title="Ẩn bảng hệ thống xuống khay (nhấp chuột phải biểu tượng dưới khay -> Open để mở lại)">🗕 Ẩn khay</button>
         <button id="btn-shutdown" class="icon-btn icon-btn-danger" title="End Task toàn bộ ứng dụng, HUD và đóng cửa sổ app">⏻ Tắt hẳn</button>
@@ -213,6 +213,15 @@
                     </div>
                     <div class="setting-ctrl">
                       <input type="number" id="cook-target" value="0" min="0" max="999" onchange="saveCookingConfig()" />
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>⏱️ Độ trễ giữa các bước (giây)</span>
+                      <span class="setting-sub">Tăng lên 1.2–2.0s nếu game lag/delay giữa bước chọn món → bấm Nấu Ăn → Esc → Tiếp tục</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="number" id="cook-step-delay" value="1.0" min="0.2" max="5.0" step="0.1" onchange="saveCookingConfig()" />
                     </div>
                   </div>
                   <div class="setting-row">

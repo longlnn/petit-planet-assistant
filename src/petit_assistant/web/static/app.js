@@ -548,6 +548,7 @@ async function saveCookingConfig(silent = false) {
     const rawTarget = Number(document.getElementById("cook-target").value);
     const targetCount = Number.isFinite(rawTarget) ? Math.max(0, Math.round(rawTarget)) : 0;
     const dishTmpl = String(state.selectedDishTemplate || "").trim();
+    const stepDelay = Number(document.getElementById("cook-step-delay")?.value);
     const res = await api("/api/config", {
       method: "POST",
       body: JSON.stringify({
@@ -556,12 +557,13 @@ async function saveCookingConfig(silent = false) {
             mode,
             target_dish_template: dishTmpl,
             target_count: targetCount,
+            step_delay_sec: Number.isFinite(stepDelay) ? Math.max(0.2, Math.min(5.0, stepDelay)) : 1.0,
             open_kitchen_with_f: document.getElementById("cook-open-f").checked,
-            open_kitchen_wait_sec: Number(document.getElementById("cook-open-wait").value) || 1.2,
+            open_kitchen_wait_sec: Number(document.getElementById("cook-open-wait").value) || 1.5,
             cook_anim_sec: Number(document.getElementById("cook-anim-sec").value) || 4.0,
-            esc_to_summary_sec: Number(document.getElementById("cook-esc-wait").value) || 0.9,
+            esc_to_summary_sec: Number(document.getElementById("cook-esc-wait").value) || 1.2,
             confirm_action: document.getElementById("cook-confirm-action").value,
-            confirm_wait_sec: Number(document.getElementById("cook-confirm-wait").value) || 1.0,
+            confirm_wait_sec: Number(document.getElementById("cook-confirm-wait").value) || 1.2,
             stop_on_ocr_empty: document.getElementById("cook-stop-ocr").checked,
             stop_on_static_screen: document.getElementById("cook-stop-static").checked,
           },
@@ -1024,13 +1026,16 @@ async function loadConfig() {
   if (document.getElementById("cook-mode")) {
     document.getElementById("cook-mode").value = ck.mode || "petit_loop";
     document.getElementById("cook-target").value = ck.target_count ?? 0;
+    if (document.getElementById("cook-step-delay")) {
+      document.getElementById("cook-step-delay").value = ck.step_delay_sec ?? 1.0;
+    }
     document.getElementById("cook-anim-sec").value = ck.cook_anim_sec || 4.0;
     document.getElementById("cook-confirm-action").value = ck.confirm_action || "esc_then_click";
     document.getElementById("cook-open-f").checked = ck.open_kitchen_with_f !== false;
     document.getElementById("cook-stop-ocr").checked = ck.stop_on_ocr_empty !== false;
-    document.getElementById("cook-open-wait").value = ck.open_kitchen_wait_sec ?? 1.2;
-    document.getElementById("cook-esc-wait").value = ck.esc_to_summary_sec ?? 0.9;
-    document.getElementById("cook-confirm-wait").value = ck.confirm_wait_sec ?? 1.0;
+    document.getElementById("cook-open-wait").value = ck.open_kitchen_wait_sec ?? 1.5;
+    document.getElementById("cook-esc-wait").value = ck.esc_to_summary_sec ?? 1.2;
+    document.getElementById("cook-confirm-wait").value = ck.confirm_wait_sec ?? 1.2;
     document.getElementById("cook-stop-static").checked = ck.stop_on_static_screen !== false;
   }
   renderDishGallery();

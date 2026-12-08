@@ -75,8 +75,8 @@ DIALOGUE_BUBBLE_ROI_720 = (360, 535, 560, 145)
 DIALOGUE_CHOICE_ROI_720 = (820, 60, 420, 430)
 DIALOGUE_DOTS_ROI_720 = (610, 666, 62, 22)
 
-# Cooking UI ROIs (calibrated 1280x720).
-COOK_BUTTON_ROI_720 = (540, 460, 725, 252)
+# Cooking UI ROIs (calibrated 1280x720; wide lower band covers both bottom-center and bottom-right buttons).
+COOK_BUTTON_ROI_720 = (320, 380, 940, 332)
 COOK_ESC_ROI_720 = (1030, 6, 245, 86)
 COOK_REWARD_TITLE_ROI_720 = (470, 105, 340, 112)
 COOK_REWARD_CONT_ROI_720 = (400, 602, 480, 108)
@@ -958,23 +958,25 @@ def detect_cook_button_pixel(
     g = crop[:, :, 1].astype(np.int16)
     r = crop[:, :, 2].astype(np.int16)
 
+    # Wide warm golden-yellow / amber range (NO upper saturation cap so vivid yellow buttons match too!)
     gold = (
-        (hsv[:, :, 0] >= 14)
-        & (hsv[:, :, 0] <= 28)
-        & (hsv[:, :, 1] >= 105)
-        & (hsv[:, :, 1] <= 238)
-        & (hsv[:, :, 2] >= 170)
-        & ((r - b) >= 70)
-        & ((g - b) >= 35)
+        (hsv[:, :, 0] >= 12)
+        & (hsv[:, :, 0] <= 35)
+        & (hsv[:, :, 1] >= 85)
+        & (hsv[:, :, 2] >= 155)
+        & ((r - b) >= 55)
+        & ((g - b) >= 28)
     ).astype(np.uint8)
-    # Close thin letter cutouts inside the pill button
-    closed = cv2.morphologyEx(gold, cv2.MORPH_CLOSE, np.ones((7, 13), dtype=np.uint8))
+    # Close thin letter cutouts inside the pill button (scales cleanly across 720p/1080p/1440p)
+    ky = max(5, int(round(7 * sy)) | 1)
+    kx = max(9, int(round(13 * sx)) | 1)
+    closed = cv2.morphologyEx(gold, cv2.MORPH_CLOSE, np.ones((ky, kx), dtype=np.uint8))
     num_lbl, _, stats, _ = cv2.connectedComponentsWithStats(closed)
 
-    min_w = max(65, int(round(88 * sx)))
-    max_w = max(210, int(round(320 * sx)))
-    min_h = max(18, int(round(24 * sy)))
-    max_h = max(48, int(round(72 * sy)))
+    min_w = max(55, int(round(68 * sx)))
+    max_w = max(260, int(round(420 * sx)))
+    min_h = max(16, int(round(20 * sy)))
+    max_h = max(56, int(round(92 * sy)))
 
     best_hit: PixelHit | None = None
     for lbl in range(1, num_lbl):
@@ -982,26 +984,34 @@ def detect_cook_button_pixel(
         if not (min_w <= bw <= max_w and min_h <= bh <= max_h):
             continue
         aspect = bw / float(max(1, bh))
-        if not (2.0 <= aspect <= 7.2):
+        if not (1.7 <= aspect <= 8.5):
             continue
         fill = area / float(max(1, bw * bh))
-        if fill < 0.65:
+        if fill < 0.55:
             continue
 
         raw_gold_ratio = float(np.mean(gold[by : by + bh, bx : bx + bw] > 0))
-        if raw_gold_ratio < 0.55:
+        if raw_gold_ratio < 0.45:
             continue
 
         # Verify crisp text strokes inside button (white or dark brown text over amber fill)
         patch = crop[by : by + bh, bx : bx + bw]
         non_gold_ratio = 1.0 - raw_gold_ratio
         gray_std = float(cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY).std())
-        if non_gold_ratio < 0.015 and gray_std < 10.0:
+        if non_gold_ratio < 0.015 and gray_std < 9.0:
             continue
 
-        # Prefer lower-right horizontal pill matching Petit Planet's ~4:1 aspect ratio
-        aspect_score = max(0.0, 1.0 - abs(aspect - 4.1) / 3.5)
-        conf = min(0.99, 0.50 * min(1.0, raw_gold_ratio / 0.80) + 0.30 * fill + 0.20 * aspect_score)
+        # Prefer lower-screen horizontal pill matching Petit Planet's bottom "Nấu Ăn" button (~4:1 aspect)
+        cy_norm = (ry + by + bh * 0.5) / float(max(1, fh))
+        y_score = max(0.0, min(1.0, (cy_norm - 0.50) / 0.40))
+        aspect_score = max(0.0, 1.0 - abs(aspect - 4.1) / 4.2)
+        conf = min(
+            0.99,
+            0.40 * min(1.0, raw_gold_ratio / 0.78)
+            + 0.24 * fill
+            + 0.16 * aspect_score
+            + 0.20 * y_score,
+        )
         rect = Rect(x=rx + bx, y=ry + by, width=bw, height=bh)
         cand = PixelHit(
             found=True,
@@ -1009,7 +1019,7 @@ def detect_cook_button_pixel(
             center=rect.center,
             rect=rect,
             source="pixel_cook_btn",
-            detail=f"gold={raw_gold_ratio:.2f}, {bw}x{bh}",
+            detail=f"gold={raw_gold_ratio:.2f}, y={cy_norm:.2f}, {bw}x{bh}",
         )
         if best_hit is None or cand.confidence > best_hit.confidence:
             best_hit = cand

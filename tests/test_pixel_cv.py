@@ -346,7 +346,7 @@ class TestPurePixelPipelines(unittest.TestCase):
         t += 0.1
         st = task.step(Frame(width=1280, height=720, mock_signals={"pixel_cook_reward": True}), now=t)
         self.assertEqual(st, "cooldown")
-        t += 1.2
+        t += 1.25
         st = task.step(Frame(width=1280, height=720), now=t)
         self.assertEqual(st, "completed")
         self.assertEqual(task.metrics.extra["dishes_cooked"], 1)
@@ -574,14 +574,30 @@ class TestPurePixelPipelines(unittest.TestCase):
         cv2.putText(f_choice, "Option 1", (880, 380), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (240, 240, 240), 2)
         self.assertEqual(pixel_cv.detect_dialogue_state_pixel(f_choice).action, "choice")
 
-        # 4. Golden-amber "Nấu Ăn" button + real OpenCV captured dish template match & out-of-ingredients stop!
+        # 4. Golden-amber "Nấu Ăn" button (synthetic + vivid yellow + REAL `cook_button.png` at 720p & 1080p!)
         f_cook = base.copy()
         cv2.rectangle(f_cook, (960, 610), (1128, 651), (82, 183, 227), -1)
         cv2.putText(f_cook, "Nau An", (995, 638), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (55, 45, 35), 2)
         hit_cook = pixel_cv.detect_cook_button_pixel(f_cook)
         self.assertTrue(hit_cook.found)
 
-        # Draw a unique dish icon in recipe list (left panel), save as `dish_banh_mi.png`, verify CookingTask finds & clicks it!
+        # Real `templates_builtin/cook_button.png` pasted at bottom-center & bottom-right on 1920x1080 MUST match!
+        real_cook_path = Path(__file__).resolve().parents[1] / "templates_builtin" / "cook_button.png"
+        if real_cook_path.is_file():
+            real_cook = cv2.imread(str(real_cook_path))
+            if real_cook is not None:
+                ch_r, cw_r = real_cook.shape[:2]
+                f_1080_cook = np.full((1080, 1920, 3), (65, 68, 74), dtype=np.uint8)
+                # Also draw a decoy golden bar higher up -> bottom "Nấu Ăn" button MUST win!
+                cv2.rectangle(f_1080_cook, (1250, 560), (1440, 602), (65, 195, 240), -1)
+                cv2.putText(f_1080_cook, "Tab", (1310, 588), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (45, 40, 35), 2)
+                f_1080_cook[920 : 920 + ch_r, 876 : 876 + cw_r] = real_cook
+                hit_1080 = pixel_cv.detect_cook_button_pixel(f_1080_cook)
+                self.assertTrue(hit_1080.found)
+                self.assertGreater(hit_1080.center[1], 880)
+
+        # Draw a unique dish icon in recipe list (left panel), save as `dish_banh_mi.png`, verify CookingTask
+        # respects `step_delay_sec=1.0`, clicks dish first, waits 1.0s, then clicks golden Nấu Ăn!
         f_cook_dish = f_cook.copy()
         cv2.rectangle(f_cook_dish, (180, 220), (260, 284), (210, 232, 245), -1)
         cv2.circle(f_cook_dish, (220, 252), 20, (45, 130, 215), -1)
@@ -592,16 +608,28 @@ class TestPurePixelPipelines(unittest.TestCase):
         cv2.imwrite(str(tdir_c / "dish_banh_mi.png"), f_cook_dish[220:284, 180:260])
         vis_c.clear_cache()
         cfg_c.save_user_overrides(
-            {"tasks": {"cooking": {"mode": "petit_loop", "target_dish_template": "dish_banh_mi.png", "open_kitchen_with_f": True}}}
+            {
+                "tasks": {
+                    "cooking": {
+                        "mode": "petit_loop",
+                        "target_dish_template": "dish_banh_mi.png",
+                        "open_kitchen_with_f": True,
+                        "step_delay_sec": 1.0,
+                    }
+                }
+            }
         )
         ctask = CookingTask(cfg_c, vis_c, inp_c, lambda lv, t, m: logs_c.append(m))
         ctask.reset()
-        # Kitchen already open with captured dish visible -> skips F, clicks dish at ~(220, 252), then clicks golden Nấu Ăn!
+        # Kitchen already open with captured dish visible -> skips F, clicks dish at ~(220, 252)
         self.assertEqual(ctask.step(Frame(width=1280, height=720, image=f_cook_dish), now=800.0), "clicking_cook")
         self.assertEqual(ctask.step(Frame(width=1280, height=720, image=f_cook_dish), now=800.1), "post_select_cook")
         self.assertLess(abs(inp_c.history[-1]["x"] - 220), 8)
         self.assertLess(abs(inp_c.history[-1]["y"] - 252), 8)
-        self.assertEqual(ctask.step(Frame(width=1280, height=720, image=f_cook_dish), now=800.6), "waiting_anim")
+        # At +0.5s (< step_delay_sec=1.0s): still waiting patiently for game UI delay!
+        self.assertEqual(ctask.step(Frame(width=1280, height=720, image=f_cook_dish), now=800.6), "post_select_cook")
+        # At +1.1s (>= step_delay_sec=1.0s): clicks golden Nấu Ăn button!
+        self.assertEqual(ctask.step(Frame(width=1280, height=720, image=f_cook_dish), now=801.2), "waiting_anim")
         self.assertGreater(inp_c.history[-1]["x"], 950)
 
         # 5. Top-right `[Esc] Bỏ qua ⏭` skip prompt

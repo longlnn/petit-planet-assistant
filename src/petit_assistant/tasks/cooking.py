@@ -250,22 +250,81 @@ class CookingTask(BaseTask):
         )
         return self.vision.find_text_box(frame, COOK_BUTTON_OCR_KEYWORDS, roi=bottom_half)
 
+    @staticmethod
+    def _is_patch_golden(frame: Frame, rect: Rect | None, pad_px: int = 8) -> bool:
+        """Verify a candidate 'Nấu Ăn' button patch is genuinely golden/yellow (NOT grayed out!)."""
+        if frame.image is None or rect is None:
+            return True
+        try:
+            import cv2  # type: ignore
+            import numpy as np  # type: ignore
+        except Exception:
+            return True
+        fh, fw = frame.image.shape[:2]
+        x0 = max(0, rect.left - pad_px)
+        y0 = max(0, rect.top - pad_px)
+        x1 = min(fw, rect.right + pad_px)
+        y1 = min(fh, rect.bottom + pad_px)
+        if (x1 - x0) < 10 or (y1 - y0) < 8:
+            return False
+        patch = frame.image[y0:y1, x0:x1]
+        hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+        b = patch[:, :, 0].astype(np.int16)
+        g = patch[:, :, 1].astype(np.int16)
+        r = patch[:, :, 2].astype(np.int16)
+        gold = (
+            (hsv[:, :, 0] >= 12)
+            & (hsv[:, :, 0] <= 35)
+            & (hsv[:, :, 1] >= 80)
+            & (hsv[:, :, 2] >= 150)
+            & ((r - b) >= 50)
+            & ((g - b) >= 24)
+        )
+        return float(np.mean(gold)) >= 0.18
+
+    def _step_delay_sec(self, frame: Frame) -> float:
+        """Inter-step delay for game UI animations/lag (configurable via `step_delay_sec`)."""
+        raw = float(self.cfg.get("step_delay_sec", 1.0))
+        if frame.image is None and "step_delay_sec" not in self.cfg:
+            return 0.35
+        return max(0.2, min(6.0, raw))
+
     def _find_cook_button_any(self, frame: Frame, ts: float, thresh: float, force_ocr: bool = False) -> MatchResult | None:
-        """Find the golden-amber 'Nấu Ăn' / 'Cook' pill button via <0.4ms pure-pixel CV (ZERO templates!)."""
+        """Find the golden-amber 'Nấu Ăn' / 'Cook' button via 3-layer detection (template -> pixel -> OCR + gold check)."""
+        lower_half = Rect(
+            x=int(frame.width * 0.20),
+            y=int(frame.height * 0.48),
+            width=int(frame.width * 0.78),
+            height=int(frame.height * 0.50),
+        )
+
+        # Layer 1: Bundled `cook_button.png` multi-scale match (exact position!) + yellow-color check (rejects grayed-out!)
+        if frame.image is not None and self._has_template(frame, "cook_button.png"):
+            matcher = getattr(self.vision, "match_template_scaled", self.vision.match_template)
+            tmpl_hit = matcher(frame, "cook_button.png", roi=lower_half, threshold=max(0.62, thresh - 0.02))
+            if tmpl_hit.found and tmpl_hit.center and self._is_patch_golden(frame, tmpl_hit.rect):
+                self._found_pixel_btn_once = True
+                return tmpl_hit
+
+        # Layer 2: Fast (<0.4ms) upgraded pure-pixel yellow/amber pill detector (bottom-screen prioritized!)
         if hasattr(self.vision, "detect_cook_button_pixel"):
             pix = self.vision.detect_cook_button_pixel(frame, roi=self.roi("cooking_area", frame))
             if pix.found and pix.center:
                 self._found_pixel_btn_once = True
                 return pix
-            # Full lower-half pure-pixel fallback if user has a custom narrow cooking_area ROI
+            # Wide bottom-half pure-pixel fallback (covers bottom-center AND bottom-right layouts!)
             pix_wide = self.vision.detect_cook_button_pixel(frame, roi=None)
             if pix_wide.found and pix_wide.center:
                 self._found_pixel_btn_once = True
                 return pix_wide
-        if "ocr_boxes" in frame.mock_signals:
+
+        # Layer 3: RapidOCR "Nấu Ăn" / "Cook" text finder on lower half + yellow-color check (immune to button shape changes!)
+        if "ocr_boxes" in frame.mock_signals or (frame.image is not None and self.vision.has_ocr):
             cand = self._find_cook_button_ocr(frame, ts, force=force_ocr)
             if cand.found and cand.center:
-                return cand
+                if frame.image is None or self._is_patch_golden(frame, cand.rect, pad_px=14):
+                    self._found_pixel_btn_once = True
+                    return cand
         return None
 
     def _detect_esc_prompt(self, frame: Frame, ts: float, thresh: float) -> tuple[bool, str]:
@@ -466,7 +525,9 @@ class CookingTask(BaseTask):
                 self.prev_frame = frame
                 return self.state
 
-            open_wait = max(0.3, float(cfg.get("open_kitchen_wait_sec", 1.2)))
+            open_wait = max(0.3, float(cfg.get("open_kitchen_wait_sec", 1.5)))
+            if frame.image is not None:
+                open_wait = max(open_wait, self._step_delay_sec(frame))
             if elapsed >= open_wait:
                 self._transition("clicking_cook", ts)
             self.prev_frame = frame
@@ -656,7 +717,9 @@ class CookingTask(BaseTask):
 
         # -------------------- 1C. POST-SELECT: CLICK "NẤU ĂN" BUTTON --------------------
         if self.state == "post_select_cook":
-            if elapsed < 0.35:
+            step_wait = self._step_delay_sec(frame) if frame.image is not None else 0.35
+            if elapsed < step_wait:
+                self.metrics.last_detection = f"⏳ Chờ game tải nút Nấu Ăn ({elapsed:.1f}/{step_wait:.1f}s)..."
                 self.prev_frame = frame
                 return self.state
 
@@ -687,12 +750,13 @@ class CookingTask(BaseTask):
                 self.prev_frame = frame
                 return self.state
 
-            # When a captured dish was selected on a real frame, wait up to 2.2s for golden "Nấu Ăn" button;
+            # When a captured dish was selected on a real frame, wait up to step_wait + 2.5s for golden "Nấu Ăn" button;
             # if it stays gray (missing), ingredients are insufficient -> stop safely!
             explicit_dish = str(cfg.get("target_dish_template", "")).strip()
             if explicit_dish and frame.image is not None:
-                self.metrics.last_detection = f"Đợi nút Nấu Ăn sáng vàng cho '{explicit_dish}' ({elapsed:.1f}/2.2s)..."
-                if elapsed >= 2.2:
+                max_btn_wait = step_wait + 2.5
+                self.metrics.last_detection = f"Đợi nút Nấu Ăn sáng vàng cho '{explicit_dish}' ({elapsed:.1f}/{max_btn_wait:.1f}s)..."
+                if elapsed >= max_btn_wait:
                     self.log(
                         "warning",
                         f"🚫 Món '{explicit_dish}' không đủ nguyên liệu (nút Nấu Ăn không sáng vàng) -> tự dừng an toàn sau {self._dishes_cooked} món!",
@@ -799,6 +863,8 @@ class CookingTask(BaseTask):
                 return self.state
 
             esc_wait = max(0.3, float(cfg.get("esc_to_summary_sec", 1.2)))
+            if frame.image is not None:
+                esc_wait = max(esc_wait, self._step_delay_sec(frame))
             max_reward_wait = max(esc_wait, 3.5) if self.vision.has_ocr else esc_wait
             has_mock_reward = (
                 "cook_confirm.png" in frame.mock_signals.get("templates", {})
@@ -872,7 +938,9 @@ class CookingTask(BaseTask):
 
         # -------------------- 4. COOLDOWN BEFORE LOOPING BACK TO "NẤU ĂN" --------------------
         if self.state == "cooldown":
-            wait_sec = max(0.3, float(cfg.get("confirm_wait_sec", 1.0)))
+            wait_sec = max(0.3, float(cfg.get("confirm_wait_sec", 1.2)))
+            if frame.image is not None:
+                wait_sec = max(wait_sec, self._step_delay_sec(frame))
             if elapsed >= wait_sec:
                 # If the reward "ấn bất kỳ để tiếp tục" banner is STILL up (click happened during fade-in), click once more
                 if self._uses_esc_then_click() and self._reward_dismiss_retries < 2:
