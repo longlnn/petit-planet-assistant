@@ -940,7 +940,40 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
   border: 1px solid var(--border);
   background: #0e1015;
 }
-#calib-canvas { width: 100%; height: auto; display: block; cursor: crosshair; }
+#calib-canvas, #cook-crop-canvas { width: 100%; height: auto; display: block; cursor: crosshair; }
+
+.dish-cropper-box {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+.dish-cropper-tip {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+.dish-cropper-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.dish-cropper-bar input[type="text"] {
+  flex: 1 1 160px;
+  min-width: 140px;
+}
+.dish-cropper-meta {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.btn-ok {
+  background: var(--ok);
+  color: #0b1610;
+  border-color: transparent;
+  font-weight: 700;
+}
+.btn-ok:hover { filter: brightness(1.08); }
 
 /* Dish Image Picker Gallery */
 .dish-picker-box {

@@ -351,6 +351,7 @@ class AssistantWebApp:
 
             self.config_manager.save_user_overrides(overrides)
             self.orchestrator.vision.set_reference_size(frame.width, frame.height)
+            self.orchestrator.vision.clear_cache()
             return self._json_resp(
                 {
                     "saved": saved.name,

@@ -28,7 +28,7 @@
           <input type="checkbox" id="dry-run-toggle" checked />
           <span id="dry-run-label">Dry-Run (An toàn)</span>
         </label>
-        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.30</button>
+        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.31</button>
         <button id="btn-theme-toggle" class="icon-btn" onclick="toggleTheme()" title="Chuyển giao diện Sáng / Tối">☀️</button>
         <button id="btn-hide-tray" class="icon-btn" onclick="hideToTray()" title="Ẩn bảng hệ thống xuống khay (nhấp chuột phải biểu tượng dưới khay -> Open để mở lại)">🗕 Ẩn khay</button>
         <button id="btn-shutdown" class="icon-btn icon-btn-danger" title="End Task toàn bộ ứng dụng, HUD và đóng cửa sổ app">⏻ Tắt hẳn</button>
@@ -162,19 +162,45 @@
               <div class="card task-card" data-task="cooking">
                 <div class="card-head">
                   <h3>🍳 Tự động Nấu ăn hàng loạt</h3>
-                  <span class="hint-tag">100% Quét Pixel · 0 ảnh mẫu · Tự dừng khi hết NL</span>
+                  <span class="hint-tag">Ảnh món đối chiếu · Tự skip Esc · Dừng khi hết NL / đủ vòng</span>
                 </div>
-                <p class="desc">Bấm <code>F</code> vào bếp → tự quét pixel nút <strong>Nấu Ăn</strong> màu vàng cam (&lt;0.4ms) → quét pixel nút <strong>Esc Bỏ qua</strong> góc trên phải → đóng bảng <strong>Nhận vật phẩm</strong> → tự dừng an toàn ngay khi nút Nấu chuyển xám (hết nguyên liệu).</p>
+                <p class="desc">Bấm <code>F</code> vào bếp → <strong>tự tìm &amp; chọn đúng món ăn đã chụp ảnh</strong> → bấm nút <strong>Nấu Ăn</strong> → tự động skip <strong>Esc</strong> nếu xuất hiện → tự bấm vào màn hình đóng bảng nhận đồ → lặp lại đến khi <strong>hết nguyên liệu</strong> hoặc đủ <strong>số vòng lặp</strong>.</p>
 
-                <div class="setting-list">
+                <!-- DISH PHOTO PICKER + INLINE CAPTURE & CROPPER -->
+                <div class="dish-picker-box">
+                  <div class="dish-picker-head">
+                    <span>🍲 Ảnh món ăn đối chiếu <span id="cook-dish-active-badge" class="badge">Món đang chọn sẵn</span></span>
+                    <button class="btn btn-primary btn-sm" id="btn-open-dish-crop" onclick="toggleDishCropper()">📸 Chụp &amp; cắt ảnh món ăn</button>
+                  </div>
+                  <div class="dish-gallery" id="cook-dish-gallery"></div>
+
+                  <div id="cook-cropper-box" class="dish-cropper-box hidden">
+                    <div class="dish-cropper-tip">
+                      1. Mở sẵn giao diện <strong>Bếp</strong> trong game → 2. Bấm <strong>Chụp màn hình game</strong> → 3. <strong>Kéo chuột</strong> khoanh ô món ăn muốn nấu → 4. Đặt tên &amp; bấm <strong>Lưu &amp; Chọn món</strong>.
+                    </div>
+                    <div class="dish-cropper-bar">
+                      <button class="btn btn-primary btn-sm" onclick="captureDishPreview(true)">📸 Chụp màn hình game</button>
+                      <button class="btn btn-secondary btn-sm" onclick="captureDishPreview(false)">📷 Chụp không chuyển cửa sổ</button>
+                      <input type="text" id="cook-dish-name" placeholder="Tên món (vd: banh_mi, sup_nam)" />
+                      <button class="btn btn-ok btn-sm" id="btn-save-dish-crop" onclick="saveDishCrop()">💾 Lưu &amp; Chọn món</button>
+                      <button class="btn btn-secondary btn-sm" onclick="toggleDishCropper(false)">✖ Đóng</button>
+                    </div>
+                    <div class="dish-cropper-meta" id="cook-crop-status">Chưa chụp ảnh — bấm "📸 Chụp màn hình game" để lấy ảnh từ Petit Planet.</div>
+                    <div class="canvas-wrap mt-8">
+                      <canvas id="cook-crop-canvas" width="960" height="540"></canvas>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="setting-list mt-10">
                   <div class="setting-row">
                     <div class="setting-label">
                       <span>Chế độ nấu</span>
-                      <span class="setting-sub">Quét pixel trực tiếp nút Nấu Ăn vàng cam (chọn sẵn 1 món trong bếp là chạy ngay)</span>
+                      <span class="setting-sub">Chuẩn Petit Planet: F vào bếp → tìm ảnh món → bấm Nấu Ăn → tự skip Esc → bấm tiếp tục</span>
                     </div>
                     <div class="setting-ctrl">
-                      <select id="cook-mode">
-                        <option value="petit_loop">⚡ Quét Pixel chuẩn (F → Nấu Ăn → Esc → Click)</option>
+                      <select id="cook-mode" onchange="saveCookingConfig()">
+                        <option value="petit_loop">⚡ Chuẩn (Vào bếp → Tìm món đã chụp → Nấu → Esc → Tiếp tục)</option>
                         <option value="smart_auto">🤖 Tự động quét nút Nấu Ăn (kèm khóa chuột dự phòng)</option>
                         <option value="cursor_click">🖱️ Bấm tại vị trí con trỏ chuột</option>
                       </select>
@@ -182,19 +208,20 @@
                   </div>
                   <div class="setting-row">
                     <div class="setting-label">
-                      <span>Số món cần nấu</span>
-                      <span class="setting-sub">Nhập 0 để nấu liên tục đến khi hết nguyên liệu</span>
+                      <span>🔁 Số vòng lặp nấu (số món)</span>
+                      <span class="setting-sub">Nhập 0 = nấu liên tục đến khi hết nguyên liệu; nhập số &gt; 0 (vd: 10, 50) = dừng khi đủ vòng</span>
                     </div>
                     <div class="setting-ctrl">
-                      <input type="number" id="cook-target" value="0" min="0" max="500" />
+                      <input type="number" id="cook-target" value="0" min="0" max="999" onchange="saveCookingConfig()" />
                     </div>
                   </div>
                   <div class="setting-row">
                     <div class="setting-label">
-                      <span>Thời gian nấu 1 món (giây)</span>
+                      <span>Thời gian chờ tối đa 1 lượt nấu (giây)</span>
+                      <span class="setting-sub">Bot tự skip Esc hoặc bấm tiếp tục ngay khi thấy dấu hiệu, không cần chờ hết giờ</span>
                     </div>
                     <div class="setting-ctrl">
-                      <input type="number" id="cook-anim-sec" value="3.5" min="1.0" max="15.0" step="0.5" />
+                      <input type="number" id="cook-anim-sec" value="4.0" min="1.0" max="15.0" step="0.5" onchange="saveCookingConfig()" />
                     </div>
                   </div>
                   <div class="setting-row">
@@ -202,8 +229,8 @@
                       <span>Thao tác khi nấu xong</span>
                     </div>
                     <div class="setting-ctrl">
-                      <select id="cook-confirm-action">
-                        <option value="esc_then_click">Bấm Esc → Click đóng tổng kết (Chuẩn)</option>
+                      <select id="cook-confirm-action" onchange="saveCookingConfig()">
+                        <option value="esc_then_click">Tự skip Esc (nếu có) → Click màn hình tiếp tục (Chuẩn)</option>
                         <option value="click_same">Click chuột đóng bảng</option>
                         <option value="space">Nhấn Space</option>
                         <option value="f">Nhấn F</option>
@@ -216,7 +243,7 @@
                       <span>Tự bấm <code>F</code> vào bếp lúc bắt đầu</span>
                     </div>
                     <div class="setting-ctrl">
-                      <label class="mp-switch"><input type="checkbox" id="cook-open-f" checked /></label>
+                      <label class="mp-switch"><input type="checkbox" id="cook-open-f" checked onchange="saveCookingConfig()" /></label>
                     </div>
                   </div>
                   <div class="setting-row">
@@ -224,7 +251,7 @@
                       <span>Tự dừng khi hết nguyên liệu / đầy túi</span>
                     </div>
                     <div class="setting-ctrl">
-                      <label class="mp-switch"><input type="checkbox" id="cook-stop-ocr" checked /></label>
+                      <label class="mp-switch"><input type="checkbox" id="cook-stop-ocr" checked onchange="saveCookingConfig()" /></label>
                     </div>
                   </div>
                 </div>
@@ -233,16 +260,16 @@
                   <summary>⚙️ Nhịp thời gian bếp nâng cao (chờ F / chờ Esc→Click)</summary>
                   <div class="form-grid mt-10">
                     <label>Chờ giao diện bếp mở sau bấm F (giây)
-                      <input type="number" id="cook-open-wait" value="1.2" min="0.3" max="5.0" step="0.1" />
+                      <input type="number" id="cook-open-wait" value="1.2" min="0.3" max="5.0" step="0.1" onchange="saveCookingConfig()" />
                     </label>
                     <label>Chờ giữa Esc &amp; Click đóng tổng kết (giây)
-                      <input type="number" id="cook-esc-wait" value="0.9" min="0.3" max="5.0" step="0.1" />
+                      <input type="number" id="cook-esc-wait" value="0.9" min="0.3" max="5.0" step="0.1" onchange="saveCookingConfig()" />
                     </label>
                     <label>Nghỉ về màn hình bếp trước món tiếp (giây)
-                      <input type="number" id="cook-confirm-wait" value="1.0" min="0.3" max="5.0" step="0.1" />
+                      <input type="number" id="cook-confirm-wait" value="1.0" min="0.3" max="5.0" step="0.1" onchange="saveCookingConfig()" />
                     </label>
                     <label class="checkbox-inline" style="align-self:end;padding-bottom:6px;">
-                      <input type="checkbox" id="cook-stop-static" checked /> Tự dừng nếu màn hình bếp đứng im 2 lượt
+                      <input type="checkbox" id="cook-stop-static" checked onchange="saveCookingConfig()" /> Tự dừng nếu màn hình bếp đứng im 2 lượt
                     </label>
                   </div>
                 </details>
