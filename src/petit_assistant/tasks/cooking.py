@@ -283,11 +283,9 @@ class CookingTask(BaseTask):
         return float(np.mean(gold)) >= 0.18
 
     @staticmethod
-    def _is_cook_button_active(frame: Frame, rect: Rect | None, pad_px: int = 4) -> bool:
-        """Verify a template-matched 'Nấu Ăn' button is active/colored (NOT grayed-out when out of ingredients)."""
+    def _is_cook_button_active(frame: Frame, rect: Rect | None) -> bool:
+        """Verify a template-matched 'Nấu Ăn' button interior is active/colored (NOT grayed-out)."""
         if frame.image is None or rect is None:
-            return True
-        if CookingTask._is_patch_golden(frame, rect, pad_px=pad_px):
             return True
         try:
             import cv2  # type: ignore
@@ -295,16 +293,21 @@ class CookingTask(BaseTask):
         except Exception:
             return True
         fh, fw = frame.image.shape[:2]
-        x0 = max(0, rect.left - pad_px)
-        y0 = max(0, rect.top - pad_px)
-        x1 = min(fw, rect.right + pad_px)
-        y1 = min(fh, rect.bottom + pad_px)
-        if (x1 - x0) < 10 or (y1 - y0) < 8:
+        inset_x = min(4, max(0, rect.width // 10))
+        inset_y = min(3, max(0, rect.height // 10))
+        x0 = max(0, rect.left + inset_x)
+        y0 = max(0, rect.top + inset_y)
+        x1 = min(fw, rect.right - inset_x)
+        y1 = min(fh, rect.bottom - inset_y)
+        if (x1 - x0) < 8 or (y1 - y0) < 6:
             return False
+        inner_rect = Rect(x=x0, y=y0, width=x1 - x0, height=y1 - y0)
+        if CookingTask._is_patch_golden(frame, inner_rect, pad_px=0):
+            return True
         patch = frame.image[y0:y1, x0:x1]
         hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
         colored = (hsv[:, :, 1] >= 55) & (hsv[:, :, 2] >= 110)
-        return float(np.mean(colored)) >= 0.12
+        return float(np.mean(colored)) >= 0.25
 
     @staticmethod
     def _describe_cook_btn(hit: MatchResult) -> str:
