@@ -1143,6 +1143,43 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
   margin-right: 5px;
 }
 
+/* MaaPetit Offline Workbenches (N-P-K Compost & Reverse Recipe Finder) */
+.wb-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wb-chip {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.wb-chip:hover { border-color: var(--accent); color: var(--text); }
+.wb-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.wb-sol-row {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+.wb-sol-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
 /* Toast & Utilities */
 .toast {
   position: fixed;

@@ -156,6 +156,8 @@ class CookingTask(BaseTask):
         self._last_reward_scan_ts = 0.0
         self._last_confirm_scan_ts = 0.0
         self._last_diag_ts = 0.0
+        self._last_multiscale_ts: dict[str, float] = {}
+        self._rare_slot_streak = 0
         self._cook_xy = None
         self._cook_btn_xy = None
         self._cook_locked = False
@@ -213,7 +215,7 @@ class CookingTask(BaseTask):
         if not bool(self.cfg.get("stop_on_ocr_empty", True)):
             return None
         has_mock = "ocr_text" in frame.mock_signals
-        if not has_mock and (not self.vision.has_ocr or (ts - self._last_ocr_ts) < 0.9):
+        if not has_mock and (not self.vision.has_ocr or (ts - self._last_ocr_ts) < 2.5):
             return None
         self._last_ocr_ts = ts
         # Check center modal first, then bottom-right cooking area (where "Nguyên liệu không đủ" often appears!)
@@ -230,18 +232,72 @@ class CookingTask(BaseTask):
                     return kw
         return None
 
-    def _find_template_anywhere(self, frame: Frame, tmpl_name: str, primary_roi_name: str, thresh: float) -> MatchResult:
-        """Resolution-agnostic multi-scale search: primary ROI first, then full game window."""
+    def _check_rare_ingredient_guard(self, frame: Frame) -> str | None:
+        """MaaPetit Safe Cooking: dual-frame Epic Purple / Legendary Gold ingredient protection (<0.3ms)."""
+        if not bool(self.cfg.get("protect_rare_ingredients", False)):
+            self._rare_slot_streak = 0
+            return None
+        if not hasattr(self.vision, "detect_rare_ingredient_slot_pixel"):
+            return None
+        hit = self.vision.detect_rare_ingredient_slot_pixel(frame)
+        if hit.found:
+            self._rare_slot_streak += 1
+            needed = 1 if "pixel_rare_ingredient" in frame.mock_signals else 2
+            if self._rare_slot_streak >= needed:
+                return hit.template_name or "nguyên liệu hiếm Tím/Vàng"
+            return "pending"
+        self._rare_slot_streak = 0
+        return None
+
+    def _find_template_anywhere(
+        self,
+        frame: Frame,
+        tmpl_name: str,
+        primary_roi_name: str,
+        thresh: float,
+        ts: float = 0.0,
+    ) -> MatchResult:
+        """Ultra-fast (<4ms) scale-locked template search: primary ROI -> full screen -> throttled multi-scale."""
         matcher = getattr(self.vision, "match_template_scaled", self.vision.match_template)
-        res = matcher(frame, tmpl_name, roi=self.roi(primary_roi_name, frame), threshold=thresh)
+        primary_roi = self.roi(primary_roi_name, frame)
+
+        # Pass 1: Fast single/locked-scale pass (~1-4ms — 50x faster than sweeping 24 scales every tick!)
+        try:
+            res = matcher(frame, tmpl_name, roi=primary_roi, threshold=thresh, fast_mode=True)
+        except TypeError:
+            res = matcher(frame, tmpl_name, roi=primary_roi, threshold=thresh)
         if res.found or res.source == "missing_template":
             return res
-        full_res = matcher(frame, tmpl_name, roi=None, threshold=thresh)
-        return full_res if full_res.confidence >= res.confidence else res
+
+        try:
+            full_fast = matcher(frame, tmpl_name, roi=None, threshold=thresh, fast_mode=True)
+        except TypeError:
+            full_fast = matcher(frame, tmpl_name, roi=None, threshold=thresh)
+        if full_fast.found:
+            return full_fast
+
+        best = full_fast if full_fast.confidence >= res.confidence else res
+
+        # Pass 2: Heavy 12-scale fallback ONLY once every 1.2s (or first call) so resolution scaling still works
+        # seamlessly without stalling the 40 FPS scan loop!
+        now_ts = ts if ts > 0.0 else time.monotonic()
+        last_ms = self._last_multiscale_ts.get(tmpl_name, 0.0)
+        if (now_ts - last_ms) >= 1.2:
+            self._last_multiscale_ts[tmpl_name] = now_ts
+            ms_roi = matcher(frame, tmpl_name, roi=primary_roi, threshold=thresh)
+            if ms_roi.found:
+                return ms_roi
+            ms_full = matcher(frame, tmpl_name, roi=None, threshold=thresh)
+            if ms_full.found:
+                return ms_full
+            for cand in (ms_roi, ms_full):
+                if cand.confidence > best.confidence:
+                    best = cand
+        return best
 
     def _find_cook_button_ocr(self, frame: Frame, ts: float, force: bool = False) -> MatchResult:
         has_mock = "ocr_boxes" in frame.mock_signals
-        if not has_mock and (not self.vision.has_ocr or (not force and (ts - self._last_btn_ocr_ts) < 0.45)):
+        if not has_mock and (not self.vision.has_ocr or (not force and (ts - self._last_btn_ocr_ts) < 0.75)):
             return MatchResult(found=False, confidence=0.0, template_name="ocr_cook", source="throttled")
         self._last_btn_ocr_ts = ts
         res = self.vision.find_text_box(frame, COOK_BUTTON_OCR_KEYWORDS, roi=self.roi("cooking_area", frame))
@@ -324,15 +380,15 @@ class CookingTask(BaseTask):
 
     def _step_delay_sec(self, frame: Frame) -> float:
         """Inter-step delay for game UI animations/lag (configurable via `step_delay_sec`)."""
-        raw = float(self.cfg.get("step_delay_sec", 1.0))
+        raw = float(self.cfg.get("step_delay_sec", 0.35))
         if frame.image is None and "step_delay_sec" not in self.cfg:
             return 0.35
-        return max(0.2, min(6.0, raw))
+        return max(0.10, min(6.0, raw))
 
     def _find_cook_button_any(self, frame: Frame, ts: float, thresh: float, force_ocr: bool = False) -> MatchResult | None:
         """Find the 'Nấu Ăn' / 'Cook' button via 3-layer detection (captured template -> pixel -> OCR + active check)."""
-        # Layer 1: User-captured or bundled `cook_button.png` multi-scale match (searches `cooking_area` first,
-        # then full-screen fallback so a button anywhere on screen is found!) + active-color check (rejects grayed-out!)
+        # Layer 1: User-captured or bundled `cook_button.png` fast scale-locked match (<4ms!)
+        # + active-color interior check (rejects grayed-out button when out of ingredients!)
         has_mock_tmpl = "cook_button.png" in frame.mock_signals.get("templates", {})
         if (frame.image is not None or has_mock_tmpl) and self._has_template(frame, "cook_button.png"):
             tmpl_hit = self._find_template_anywhere(
@@ -340,6 +396,7 @@ class CookingTask(BaseTask):
                 "cook_button.png",
                 "cooking_area",
                 max(0.60, thresh - 0.04),
+                ts=ts,
             )
             if tmpl_hit.found and tmpl_hit.center and self._is_cook_button_active(frame, tmpl_hit.rect):
                 self._found_pixel_btn_once = True
@@ -499,11 +556,14 @@ class CookingTask(BaseTask):
             self._esc_baseline = self.vision.snapshot_cook_esc_baseline(frame)
         self._max_cook_motion = 0.0
         self._cook_click_retried = False
-        self.input_ctrl.click_at(safe_pt[0], safe_pt[1])
+        try:
+            self.input_ctrl.click_at(safe_pt[0], safe_pt[1], fast=True)
+        except TypeError:
+            self.input_ctrl.click_at(safe_pt[0], safe_pt[1])
         if park_cursor and not self.input_ctrl.dry_run:
-            # Wait >=140ms after mouse-up so Unity/Unreal UI EventSystem commits OnPointerClick
-            # BEFORE cursor moves off the button (0ms move cancels clicks on 30-60 FPS windowed games!).
-            time.sleep(0.14)
+            # Wait 70ms (4+ frames at 60 FPS) after mouse-up so Unity UI commits OnPointerClick
+            # before cursor moves off the button!
+            time.sleep(0.07)
             park_y = max(frame.origin_y + 20, safe_pt[1] - 65)
             self.input_ctrl._raw_move(safe_pt[0], park_y)
         self.metrics.actions_performed += 1
@@ -525,41 +585,41 @@ class CookingTask(BaseTask):
         thresh = float(cfg.get("template_threshold", 0.65))
         miss_timeout = max(3.0, float(cfg.get("miss_timeout_sec", 8.0)))
 
-        # Safety stop if OCR reports insufficient ingredients or full bag (skip during fast Esc/Reward pixel phases!)
-        stop_kw = (
-            self._check_empty_or_full_ocr(frame, ts)
-            if (self.state in ("clicking_cook", "opening_kitchen") or "ocr_text" in frame.mock_signals)
-            else None
-        )
-        if stop_kw:
-            self.log("warning", f"Phát hiện thông báo '{stop_kw}' -> tự dừng nấu ăn an toàn ({self._dishes_cooked} món).")
-            self.metrics.last_detection = f"dừng: {stop_kw}"
-            self.state = "completed"
-            self.metrics.state = self.state
-            self.prev_frame = frame
-            return "completed"
+        # Safety stop if mock OCR reports insufficient ingredients or full bag immediately
+        # (On live frames, defer slow CPU RapidOCR until after fast <4ms template/pixel scans miss!)
+        if "ocr_text" in frame.mock_signals:
+            stop_kw = self._check_empty_or_full_ocr(frame, ts)
+            if stop_kw:
+                self.log("warning", f"Phát hiện thông báo '{stop_kw}' -> tự dừng nấu ăn an toàn ({self._dishes_cooked} món).")
+                self.metrics.last_detection = f"dừng: {stop_kw}"
+                self.state = "completed"
+                self.metrics.state = self.state
+                self.prev_frame = frame
+                return "completed"
 
         # -------------------- 0. OPEN KITCHEN WITH [F] --------------------
         if self.state == "opening_kitchen":
-            # Check if kitchen UI is ALREADY open (captured dish image OR golden "Nấu Ăn" button already visible)
+            # Check if kitchen UI is ALREADY open (or just finished opening after pressing F!)
             explicit_dish = str(cfg.get("target_dish_template", "")).strip()
             dish_thresh = max(0.55, thresh - 0.05)
-            if explicit_dish and self._has_template(frame, explicit_dish):
-                if self._find_template_anywhere(frame, explicit_dish, "cooking_recipe_area", dish_thresh).found:
-                    self.log("info", f"🍳 Giao diện bếp đã mở sẵn (thấy ảnh món '{explicit_dish}') -> chọn món ngay.")
+            can_scan_ready = (not self._kitchen_f_pressed) or (frame.image is not None and elapsed >= 0.20)
+            if can_scan_ready:
+                if explicit_dish and self._has_template(frame, explicit_dish):
+                    if self._find_template_anywhere(frame, explicit_dish, "cooking_recipe_area", dish_thresh, ts=ts).found:
+                        self.log("info", f"🍳 Giao diện bếp đã sẵn sàng (thấy ảnh món '{explicit_dish}') -> chọn món ngay.")
+                        self._transition("clicking_cook", ts)
+                        self.prev_frame = frame
+                        return self.state
+
+                if self._find_cook_button_any(frame, ts, thresh) is not None:
+                    self.log("info", "🍳 Giao diện bếp đã sẵn sàng (thấy nút Nấu Ăn) -> bắt đầu tìm món & nấu ngay.")
                     self._transition("clicking_cook", ts)
                     self.prev_frame = frame
                     return self.state
 
-            if self._find_cook_button_any(frame, ts, thresh) is not None:
-                self.log("info", "🍳 Giao diện bếp đã mở sẵn (thấy nút Nấu Ăn) -> bắt đầu tìm món & nấu ngay.")
-                self._transition("clicking_cook", ts)
-                self.prev_frame = frame
-                return self.state
-
             if not self._kitchen_f_pressed:
                 interact_key = str(self.keybinds.get("interact", "f"))
-                self.input_ctrl.press(interact_key, hold_ms=80)
+                self.input_ctrl.press(interact_key, hold_ms=65)
                 self._kitchen_f_pressed = True
                 self.metrics.actions_performed += 1
                 self.metrics.last_action = f"Nhấn [{interact_key.upper()}] vào bếp nấu ăn..."
@@ -568,7 +628,7 @@ class CookingTask(BaseTask):
                 self.prev_frame = frame
                 return self.state
 
-            open_wait = max(0.3, float(cfg.get("open_kitchen_wait_sec", 1.5)))
+            open_wait = max(0.3, float(cfg.get("open_kitchen_wait_sec", 0.8)))
             if frame.image is not None:
                 open_wait = max(open_wait, self._step_delay_sec(frame))
             if elapsed >= open_wait:
@@ -599,7 +659,7 @@ class CookingTask(BaseTask):
                         self.prev_frame = frame
                         return "completed"
 
-                    dish_btn = self._find_template_anywhere(frame, explicit_dish, "cooking_recipe_area", dish_thresh)
+                    dish_btn = self._find_template_anywhere(frame, explicit_dish, "cooking_recipe_area", dish_thresh, ts=ts)
                     if dish_btn.found and dish_btn.center:
                         cx, cy = dish_btn.center
                         self._dish_selected = True
@@ -609,7 +669,7 @@ class CookingTask(BaseTask):
                             frame,
                             frame.to_screen(cx, cy),
                             reason=f"chọn món theo ảnh {explicit_dish} ({dish_btn.confidence:.2f})",
-                            park_cursor=True,
+                            park_cursor=False,
                         )
                         self._transition("post_select_cook", ts)
                         self.prev_frame = frame
@@ -633,7 +693,22 @@ class CookingTask(BaseTask):
                     self.prev_frame = frame
                     return self.state
 
-                # Step 2: Pure-pixel direct detection of the golden "Nấu Ăn" pill button (works on Dish #1 AND #2+!)
+                # Step 2: MaaPetit Rare Ingredient Guard + Direct detection of active "Nấu Ăn" button!
+                rare_hit = self._check_rare_ingredient_guard(frame)
+                if rare_hit == "pending":
+                    self.prev_frame = frame
+                    return self.state
+                if rare_hit:
+                    self.log(
+                        "warning",
+                        f"🛡️ [MaaPetit Bảo vệ] Phát hiện {rare_hit} trong ô nấu -> tự dừng an toàn tránh đốt nguyên liệu hiếm ({self._dishes_cooked} món)!",
+                    )
+                    self.metrics.last_detection = f"🛡️ Chặn: {rare_hit}"
+                    self.state = "completed"
+                    self.metrics.state = self.state
+                    self.prev_frame = frame
+                    return "completed"
+
                 cook_btn = self._find_cook_button_any(frame, ts, thresh)
                 if cook_btn is not None and cook_btn.center is not None:
                     bx, by = frame.to_screen(cook_btn.center[0], cook_btn.center[1])
@@ -652,16 +727,26 @@ class CookingTask(BaseTask):
                     self.prev_frame = frame
                     return self.state
 
+                # Deferred live OCR check (only when fast scan missed -> zero latency impact on fast clicks!)
+                stop_kw = self._check_empty_or_full_ocr(frame, ts)
+                if stop_kw:
+                    self.log("warning", f"Phát hiện thông báo '{stop_kw}' -> tự dừng nấu ăn an toàn ({self._dishes_cooked} món).")
+                    self.metrics.last_detection = f"dừng: {stop_kw}"
+                    self.state = "completed"
+                    self.metrics.state = self.state
+                    self.prev_frame = frame
+                    return "completed"
+
                 # If a captured dish was selected and golden "Nấu Ăn" isn't showing on Loop #2+, try re-selecting the dish once
                 if (
                     explicit_dish
                     and self._dishes_cooked >= 1
                     and not self._dish_reselect_tried
-                    and elapsed >= 0.8
+                    and elapsed >= 0.45
                     and self._has_template(frame, explicit_dish)
                 ):
                     self._dish_reselect_tried = True
-                    dish_btn = self._find_template_anywhere(frame, explicit_dish, "cooking_recipe_area", dish_thresh)
+                    dish_btn = self._find_template_anywhere(frame, explicit_dish, "cooking_recipe_area", dish_thresh, ts=ts)
                     if dish_btn.found and dish_btn.center:
                         cx, cy = dish_btn.center
                         self.log("info", f"🍲 Chọn lại món '{explicit_dish}' để kiểm tra nút Nấu Ăn...")
@@ -669,7 +754,7 @@ class CookingTask(BaseTask):
                             frame,
                             frame.to_screen(cx, cy),
                             reason=f"chọn lại {explicit_dish} ({dish_btn.confidence:.2f})",
-                            park_cursor=True,
+                            park_cursor=False,
                         )
                         self._transition("post_select_cook", ts)
                         self.prev_frame = frame
@@ -767,7 +852,23 @@ class CookingTask(BaseTask):
                 self.prev_frame = frame
                 return self.state
 
-            extra_btn = self._find_cook_button_any(frame, ts, thresh, force_ocr=True)
+            # MaaPetit Rare Ingredient Guard before clicking "Nấu Ăn"
+            rare_hit = self._check_rare_ingredient_guard(frame)
+            if rare_hit == "pending":
+                self.prev_frame = frame
+                return self.state
+            if rare_hit:
+                self.log(
+                    "warning",
+                    f"🛡️ [MaaPetit Bảo vệ] Phát hiện {rare_hit} sau khi chọn món -> tự dừng an toàn tránh đốt nguyên liệu hiếm!",
+                )
+                self.metrics.last_detection = f"🛡️ Chặn: {rare_hit}"
+                self.state = "completed"
+                self.metrics.state = self.state
+                self.prev_frame = frame
+                return "completed"
+
+            extra_btn = self._find_cook_button_any(frame, ts, thresh, force_ocr=False)
             if extra_btn is not None and extra_btn.center is not None:
                 bx, by = frame.to_screen(extra_btn.center[0], extra_btn.center[1])
                 dist = (
@@ -783,9 +884,12 @@ class CookingTask(BaseTask):
                         self._esc_baseline = self.vision.snapshot_cook_esc_baseline(frame)
                     self._max_cook_motion = 0.0
                     self._cook_click_retried = False
-                    self.input_ctrl.click_at(safe_btn[0], safe_btn[1])
+                    try:
+                        self.input_ctrl.click_at(safe_btn[0], safe_btn[1], fast=True)
+                    except TypeError:
+                        self.input_ctrl.click_at(safe_btn[0], safe_btn[1])
                     if not self.input_ctrl.dry_run:
-                        time.sleep(0.14)
+                        time.sleep(0.07)
                         park_y = max(frame.origin_y + 20, safe_btn[1] - 65)
                         self.input_ctrl._raw_move(safe_btn[0], park_y)
                     self.metrics.actions_performed += 1
@@ -831,7 +935,7 @@ class CookingTask(BaseTask):
                     self._max_cook_motion = diff
                 # If 1.2s after clicking "Nấu Ăn" the kitchen hasn't started animating AND the active
                 # button is STILL visible on screen, retry clicking it ONCE cleanly!
-                if elapsed >= 1.2 and self._max_cook_motion < 1.2 and not self._cook_click_retried:
+                if elapsed >= 0.85 and self._max_cook_motion < 1.2 and not self._cook_click_retried:
                     still_btn = self._find_cook_button_any(frame, ts, thresh)
                     if still_btn is not None and still_btn.center is not None:
                         self._cook_click_retried = True
@@ -840,9 +944,12 @@ class CookingTask(BaseTask):
                         self._cook_btn_xy = safe_retry
                         self._pre_cook_frame = frame
                         self._max_cook_motion = 0.0
-                        self.input_ctrl.click_at(safe_retry[0], safe_retry[1])
+                        try:
+                            self.input_ctrl.click_at(safe_retry[0], safe_retry[1], fast=True)
+                        except TypeError:
+                            self.input_ctrl.click_at(safe_retry[0], safe_retry[1])
                         if not self.input_ctrl.dry_run:
-                            time.sleep(0.14)
+                            time.sleep(0.07)
                             park_y = max(frame.origin_y + 20, safe_retry[1] - 65)
                             self.input_ctrl._raw_move(safe_retry[0], park_y)
                         self.metrics.actions_performed += 1
@@ -862,14 +969,14 @@ class CookingTask(BaseTask):
                     or "ocr_text" in frame.mock_signals
                     or "ocr_boxes" in frame.mock_signals
                 )
-                if has_mock_esc or elapsed >= 0.65:
+                if has_mock_esc or elapsed >= 0.20:
                     found_esc, esc_src = self._detect_esc_prompt(frame, ts, thresh)
                     if found_esc:
                         early_done = True
                         early_reason = esc_src
                 # If the "Nhận vật phẩm / Ấn bất kỳ vào màn hình để tiếp tục" banner appears directly WITHOUT Esc,
                 # jump straight to confirming (click screen to continue) without pressing Esc unnecessarily!
-                if not early_done and (elapsed >= 0.9 or "pixel_cook_reward" in frame.mock_signals):
+                if not early_done and (elapsed >= 0.40 or "pixel_cook_reward" in frame.mock_signals):
                     found_rw, _, rw_src = self._detect_reward_banner(frame, ts, thresh)
                     if found_rw:
                         early_done = True
@@ -923,7 +1030,10 @@ class CookingTask(BaseTask):
         # -------------------- 3A. PRESS [ESC] & SCAN FOR REWARD / CONTINUE MODAL --------------------
         if self.state == "pressing_esc":
             if not self._esc_sent:
-                self.input_ctrl.press("escape", hold_ms=85)
+                if hasattr(self.input_ctrl, "fast_tap"):
+                    self.input_ctrl.fast_tap("escape", hold_ms=65, count=1)
+                else:
+                    self.input_ctrl.press("escape", hold_ms=65)
                 self._esc_sent = True
                 self.metrics.actions_performed += 1
                 self.metrics.last_action = f"Đã nhấn Esc (món #{self._dishes_cooked + 1}) -> đang quét bảng Nhận vật phẩm..."
@@ -932,10 +1042,10 @@ class CookingTask(BaseTask):
                 self.prev_frame = frame
                 return self.state
 
-            esc_wait = max(0.3, float(cfg.get("esc_to_summary_sec", 1.2)))
+            esc_wait = max(0.25, float(cfg.get("esc_to_summary_sec", 0.5)))
             if frame.image is not None:
                 esc_wait = max(esc_wait, self._step_delay_sec(frame))
-            max_reward_wait = max(esc_wait, 3.5) if self.vision.has_ocr else esc_wait
+            max_reward_wait = max(esc_wait, 1.6) if self.vision.has_ocr else esc_wait
             has_mock_reward = (
                 "cook_confirm.png" in frame.mock_signals.get("templates", {})
                 or "ocr_text" in frame.mock_signals
@@ -943,7 +1053,7 @@ class CookingTask(BaseTask):
             )
             summary_ready = False
             reward_reason = ""
-            if has_mock_reward or elapsed >= 0.35:
+            if has_mock_reward or elapsed >= 0.12:
                 found_rw, _, rw_src = self._detect_reward_banner(frame, ts, thresh)
                 if found_rw:
                     summary_ready = True
@@ -966,7 +1076,10 @@ class CookingTask(BaseTask):
             if found_rw and confirm_match is not None and confirm_match.center:
                 cx, cy = confirm_match.center
                 pt = self._clamp_to_frame(frame.to_screen(cx, cy), frame)
-                self.input_ctrl.click_at(pt[0], pt[1])
+                try:
+                    self.input_ctrl.click_at(pt[0], pt[1], fast=True)
+                except TypeError:
+                    self.input_ctrl.click_at(pt[0], pt[1])
                 self.metrics.last_detection = f"{rw_src}"
             elif use_esc_click:
                 # Safe center-bottom click strictly inside the game window ("ấn bất kỳ vào màn hình để tiếp tục")
@@ -974,7 +1087,10 @@ class CookingTask(BaseTask):
                     frame.to_screen(frame.width * 0.50, frame.height * 0.80),
                     frame,
                 )
-                self.input_ctrl.click_at(dismiss_pt[0], dismiss_pt[1])
+                try:
+                    self.input_ctrl.click_at(dismiss_pt[0], dismiss_pt[1], fast=True)
+                except TypeError:
+                    self.input_ctrl.click_at(dismiss_pt[0], dismiss_pt[1])
                 self.metrics.last_detection = f"Click màn hình tiếp tục tại {dismiss_pt}"
             elif confirm_action == "space":
                 self.input_ctrl.press("space", hold_ms=75)
@@ -1008,20 +1124,31 @@ class CookingTask(BaseTask):
 
         # -------------------- 4. COOLDOWN BEFORE LOOPING BACK TO "NẤU ĂN" --------------------
         if self.state == "cooldown":
-            wait_sec = max(0.3, float(cfg.get("confirm_wait_sec", 1.2)))
+            wait_sec = max(0.25, float(cfg.get("confirm_wait_sec", 0.5)))
             if frame.image is not None:
                 wait_sec = max(wait_sec, self._step_delay_sec(frame))
-            if elapsed >= wait_sec:
+            # Fast-path on live frames: as soon as reward banner is gone AND the kitchen "Nấu Ăn" button
+            # is already visible again (>= 0.25s), immediately loop to the next dish!
+            early_kitchen_ready = False
+            if frame.image is not None and elapsed >= 0.25:
+                still_rw, _, _ = self._detect_reward_banner(frame, ts, thresh)
+                if not still_rw and self._find_cook_button_any(frame, ts, thresh) is not None:
+                    early_kitchen_ready = True
+
+            if early_kitchen_ready or elapsed >= wait_sec:
                 # If the reward "ấn bất kỳ để tiếp tục" banner is STILL up (click happened during fade-in), click once more
-                if self._uses_esc_then_click() and self._reward_dismiss_retries < 2:
+                if not early_kitchen_ready and self._uses_esc_then_click() and self._reward_dismiss_retries < 2:
                     still_up, _, rw_src = self._detect_reward_banner(frame, ts, thresh)
                     if still_up:
                         self._reward_dismiss_retries += 1
                         dismiss_pt = self._clamp_to_frame(
-                            (frame.origin_x + int(frame.width * 0.50), frame.origin_y + int(frame.height * 0.80)),
+                            frame.to_screen(frame.width * 0.50, frame.height * 0.80),
                             frame,
                         )
-                        self.input_ctrl.click_at(dismiss_pt[0], dismiss_pt[1])
+                        try:
+                            self.input_ctrl.click_at(dismiss_pt[0], dismiss_pt[1], fast=True)
+                        except TypeError:
+                            self.input_ctrl.click_at(dismiss_pt[0], dismiss_pt[1])
                         self.log("info", f"Bảng nhận vật phẩm ({rw_src}) vẫn đang mở -> click thêm 1 lần để về bếp.")
                         self.state_entered_at = ts
                         self.prev_frame = frame

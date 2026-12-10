@@ -1392,6 +1392,7 @@ def run_pixel_diagnostics(frame_bgr: Any) -> dict[str, Any]:
     _bench("cook_btn", "🍳 Nút Nấu Ăn (pill vàng cam)", lambda: detect_cook_button_pixel(frame_bgr))
     _bench("cook_esc", "🍳 Nút bỏ qua Esc (góc trên phải)", lambda: detect_cook_esc_pixel(frame_bgr))
     _bench("cook_reward", "🍳 Bảng nhận món ăn", lambda: detect_cook_reward_pixel(frame_bgr))
+    _bench("cook_rare", "🛡️ Nguyên liệu hiếm Tím/Vàng (MaaPetit)", lambda: detect_rare_ingredient_slot_pixel(frame_bgr))
     _bench("hunger_zero", "🍱 Số 0 cam đói", lambda: detect_hunger_zero_pixel(frame_bgr))
     _bench("stamina_toast", "🍱 Thanh báo hết thể lực", lambda: detect_low_stamina_toast_pixel(frame_bgr))
     _bench("food_empty", "🍱 Ô thức ăn [Z] trống", lambda: detect_food_slot_empty_pixel(frame_bgr))
@@ -1403,3 +1404,62 @@ def run_pixel_diagnostics(frame_bgr: Any) -> dict[str, Any]:
         "total_ms": round(total_ms, 2),
         "checks": checks,
     }
+
+
+# MaaPetit Safe Auto-Cooking: right-panel ingredient slots strip on 1280x720 reference
+COOK_INGREDIENT_SLOTS_ROI_720 = (680, 320, 560, 250)
+
+
+def detect_rare_ingredient_slot_pixel(frame_bgr: Any) -> PixelHit:
+    """Detect Epic Purple or Legendary Gold ingredient card frames in the kitchen panel (<0.3ms).
+
+    Inspired by MaaPetit's dual-frame rare ingredient protection: flags high-saturation
+    purple (`H in [126..156]`) or vivid metallic gold/orange (`H in [14..26], S >= 165, V >= 200`)
+    ingredient slot cards so batch cooking never accidentally burns rare purple/gold ingredients.
+    """
+    if not _valid_bgr(frame_bgr):
+        return PixelHit(found=False, source="pixel_rare_ingredient")
+
+    fh, fw = frame_bgr.shape[:2]
+    rx, ry, rw, rh = _scale_roi(COOK_INGREDIENT_SLOTS_ROI_720, fw, fh)
+    crop = frame_bgr[ry : ry + rh, rx : rx + rw]
+    if crop.size == 0:
+        return PixelHit(found=False, source="pixel_rare_ingredient")
+
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+
+    purple = (h >= 126) & (h <= 156) & (s >= 95) & (v >= 110)
+    legend_gold = (h >= 14) & (h <= 26) & (s >= 165) & (v >= 200)
+
+    sx = fw / REF_W
+    sy = fh / REF_H
+    min_area = max(350, int(round(650 * sx * sy)))
+
+    for label, mask in (("tím (Đặc biệt)", purple), ("vàng (Hiếm)", legend_gold)):
+        closed = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), dtype=np.uint8))
+        num_lbl, _, stats, _ = cv2.connectedComponentsWithStats(closed)
+        for lbl in range(1, num_lbl):
+            bx, by, bw, bh, area = (
+                int(stats[lbl, 0]),
+                int(stats[lbl, 1]),
+                int(stats[lbl, 2]),
+                int(stats[lbl, 3]),
+                int(stats[lbl, 4]),
+            )
+            if area < min_area or bw < int(24 * sx) or bh < int(24 * sy):
+                continue
+            aspect = bw / float(max(1, bh))
+            # Square-ish ingredient slot card (rejects wide horizontal "Nấu Ăn" pill buttons!)
+            if 0.55 <= aspect <= 1.65:
+                rect = Rect(x=rx + bx, y=ry + by, width=bw, height=bh)
+                return PixelHit(
+                    found=True,
+                    confidence=0.92,
+                    center=rect.center,
+                    rect=rect,
+                    source="pixel_rare_ingredient",
+                    detail=f"nguyên liệu hiếm {label} ({bw}x{bh}px)",
+                )
+
+    return PixelHit(found=False, source="pixel_rare_ingredient")

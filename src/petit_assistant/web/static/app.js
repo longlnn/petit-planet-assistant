@@ -252,6 +252,7 @@ async function saveExploreConfig(silent = false) {
         .filter(Boolean);
     const autoDialogue = document.getElementById("exp-auto-dialogue").checked;
     const pickupOcr = document.getElementById("exp-pickup-ocr").checked;
+    const autoHook = document.getElementById("exp-auto-hook")?.checked !== false;
     const res = await api("/api/config", {
       method: "POST",
       body: JSON.stringify({
@@ -265,6 +266,7 @@ async function saveExploreConfig(silent = false) {
             pickup_all: document.getElementById("exp-pickup-all").checked,
             pickup_ocr_enabled: pickupOcr,
             auto_dialogue: autoDialogue,
+            auto_hook_bite: autoHook,
             auto_eat_stamina: document.getElementById("exp-auto-eat").checked,
             route_loop: document.getElementById("exp-route-loop").checked,
             food_hotkey: document.getElementById("exp-food-key").value.trim() || "z",
@@ -674,15 +676,16 @@ async function saveCookingConfig(silent = false) {
             mode,
             target_dish_template: dishTmpl,
             target_count: targetCount,
-            step_delay_sec: Number.isFinite(stepDelay) ? Math.max(0.2, Math.min(5.0, stepDelay)) : 1.0,
+            step_delay_sec: Number.isFinite(stepDelay) ? Math.max(0.1, Math.min(5.0, stepDelay)) : 0.35,
             open_kitchen_with_f: document.getElementById("cook-open-f").checked,
-            open_kitchen_wait_sec: Number(document.getElementById("cook-open-wait").value) || 1.5,
+            open_kitchen_wait_sec: Number(document.getElementById("cook-open-wait").value) || 0.8,
             cook_anim_sec: Number(document.getElementById("cook-anim-sec").value) || 4.0,
-            esc_to_summary_sec: Number(document.getElementById("cook-esc-wait").value) || 1.2,
+            esc_to_summary_sec: Number(document.getElementById("cook-esc-wait").value) || 0.5,
             confirm_action: document.getElementById("cook-confirm-action").value,
-            confirm_wait_sec: Number(document.getElementById("cook-confirm-wait").value) || 1.2,
+            confirm_wait_sec: Number(document.getElementById("cook-confirm-wait").value) || 0.5,
             stop_on_ocr_empty: document.getElementById("cook-stop-ocr").checked,
             stop_on_static_screen: document.getElementById("cook-stop-static").checked,
+            protect_rare_ingredients: Boolean(document.getElementById("cook-protect-rare")?.checked),
           },
         },
       }),
@@ -1135,6 +1138,9 @@ async function loadConfig() {
     document.getElementById("exp-pickup-all").checked = ex.pickup_all !== false;
     document.getElementById("exp-pickup-ocr").checked = ex.pickup_ocr_enabled !== false;
     document.getElementById("exp-auto-dialogue").checked = ex.auto_dialogue !== false;
+    if (document.getElementById("exp-auto-hook")) {
+      document.getElementById("exp-auto-hook").checked = ex.auto_hook_bite !== false;
+    }
     document.getElementById("exp-auto-eat").checked = Boolean(ex.auto_eat_stamina);
     document.getElementById("exp-route-loop").checked = Boolean(ex.route_loop);
   }
@@ -1144,15 +1150,18 @@ async function loadConfig() {
     document.getElementById("cook-mode").value = ck.mode || "petit_loop";
     document.getElementById("cook-target").value = ck.target_count ?? 0;
     if (document.getElementById("cook-step-delay")) {
-      document.getElementById("cook-step-delay").value = ck.step_delay_sec ?? 1.0;
+      document.getElementById("cook-step-delay").value = ck.step_delay_sec ?? 0.35;
     }
     document.getElementById("cook-anim-sec").value = ck.cook_anim_sec || 4.0;
     document.getElementById("cook-confirm-action").value = ck.confirm_action || "esc_then_click";
     document.getElementById("cook-open-f").checked = ck.open_kitchen_with_f !== false;
     document.getElementById("cook-stop-ocr").checked = ck.stop_on_ocr_empty !== false;
-    document.getElementById("cook-open-wait").value = ck.open_kitchen_wait_sec ?? 1.5;
-    document.getElementById("cook-esc-wait").value = ck.esc_to_summary_sec ?? 1.2;
-    document.getElementById("cook-confirm-wait").value = ck.confirm_wait_sec ?? 1.2;
+    if (document.getElementById("cook-protect-rare")) {
+      document.getElementById("cook-protect-rare").checked = Boolean(ck.protect_rare_ingredients);
+    }
+    document.getElementById("cook-open-wait").value = ck.open_kitchen_wait_sec ?? 0.8;
+    document.getElementById("cook-esc-wait").value = ck.esc_to_summary_sec ?? 0.5;
+    document.getElementById("cook-confirm-wait").value = ck.confirm_wait_sec ?? 0.5;
     document.getElementById("cook-stop-static").checked = ck.stop_on_static_screen !== false;
   }
   renderDishGallery();
@@ -1743,6 +1752,147 @@ async function handleTopUpdateClick() {
   }
 }
 
+// ---------- MaaPetit Offline Planning Workbenches (N-P-K Compost + Reverse Recipe Finder) ----------
+const wbState = {
+  catalog: null,
+  ownedIngredients: new Set(["wheat", "butter", "egg", "milk", "mushroom", "salt"]),
+};
+
+async function loadWorkbenches() {
+  try {
+    const cat = await api("/api/workbenches/catalog");
+    wbState.catalog = cat;
+    const presetBox = document.getElementById("compost-presets");
+    if (presetBox && Array.isArray(cat.compost_presets)) {
+      presetBox.innerHTML = cat.compost_presets
+        .map(
+          (p) =>
+            `<button class="wb-chip" onclick="applyCompostPreset(${p.n}, ${p.p}, ${p.k}, ${p.max_items})">${escapeHtml(p.name)}</button>`
+        )
+        .join("");
+    }
+    renderWorkbenchIngredients();
+    await Promise.all([solveCompostNow(), searchWorkbenchRecipes()]);
+  } catch (_) {}
+}
+
+function applyCompostPreset(n, p, k, maxItems) {
+  const elN = document.getElementById("wb-npk-n");
+  const elP = document.getElementById("wb-npk-p");
+  const elK = document.getElementById("wb-npk-k");
+  const elM = document.getElementById("wb-npk-max");
+  if (elN) elN.value = n;
+  if (elP) elP.value = p;
+  if (elK) elK.value = k;
+  if (elM) elM.value = maxItems;
+  solveCompostNow();
+}
+
+async function solveCompostNow() {
+  const box = document.getElementById("compost-solutions");
+  if (!box) return;
+  try {
+    const res = await api("/api/workbenches/compost", {
+      method: "POST",
+      body: JSON.stringify({
+        n: Number(document.getElementById("wb-npk-n")?.value || 6),
+        p: Number(document.getElementById("wb-npk-p")?.value || 6),
+        k: Number(document.getElementById("wb-npk-k")?.value || 6),
+        max_items: Number(document.getElementById("wb-npk-max")?.value || 6),
+      }),
+    });
+    const sols = res.solutions || [];
+    if (!sols.length) {
+      box.innerHTML = `<div class="muted small">Không có tổ hợp nào đạt [${res.target_npk.join("-")}] trong tối đa ${res.max_items} món — hãy tăng số món tối đa.</div>`;
+      return;
+    }
+    box.innerHTML = sols
+      .map((s, idx) => {
+        const itemsTxt = s.items.map((it) => `<strong>${it.qty}×</strong> ${escapeHtml(it.name)}`).join(" + ");
+        const badge = s.zero_overflow
+          ? `<span class="badge badge-ready">✅ 0 tràn</span>`
+          : `<span class="badge">Tràn +${s.overflow}</span>`;
+        return `
+          <div class="wb-sol-row">
+            <div>
+              <div class="wb-sol-head">#${idx + 1} · N-P-K: <code>${s.result_npk.join("-")}</code> (${s.total_items} món) ${badge}</div>
+              <div class="small">${itemsTxt}</div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  } catch (err) {
+    box.innerHTML = `<div class="muted small">Lỗi tính phân bón: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function renderWorkbenchIngredients() {
+  const box = document.getElementById("wb-ingredient-chips");
+  if (!box || !wbState.catalog) return;
+  box.innerHTML = (wbState.catalog.ingredients || [])
+    .map((ing) => {
+      const on = wbState.ownedIngredients.has(ing.id);
+      return `<button class="wb-chip ${on ? "active" : ""}" onclick="toggleWorkbenchIngredient('${escapeHtml(ing.id)}')">${on ? "✓ " : ""}${escapeHtml(ing.name)}</button>`;
+    })
+    .join("");
+}
+
+function toggleWorkbenchIngredient(id) {
+  if (wbState.ownedIngredients.has(id)) wbState.ownedIngredients.delete(id);
+  else wbState.ownedIngredients.add(id);
+  renderWorkbenchIngredients();
+  searchWorkbenchRecipes();
+}
+
+function clearWorkbenchIngredients() {
+  wbState.ownedIngredients.clear();
+  renderWorkbenchIngredients();
+  searchWorkbenchRecipes();
+}
+
+async function searchWorkbenchRecipes() {
+  const box = document.getElementById("wb-recipe-results");
+  const badge = document.getElementById("wb-recipe-summary");
+  if (!box) return;
+  try {
+    const res = await api("/api/workbenches/recipes", {
+      method: "POST",
+      body: JSON.stringify({
+        owned_ids: Array.from(wbState.ownedIngredients),
+        buff_filter: document.getElementById("wb-recipe-buff")?.value || "all",
+        query: document.getElementById("wb-recipe-query")?.value || "",
+      }),
+    });
+    const nowList = res.craftable_now || [];
+    const nearList = res.missing_one || [];
+    if (badge) {
+      badge.textContent = `✅ ${nowList.length} nấu ngay · 🟡 ${nearList.length} thiếu 1`;
+      badge.className = nowList.length > 0 ? "badge badge-ready" : "badge";
+    }
+    const renderCard = (rec, isReady) => `
+      <div class="wb-sol-row">
+        <div>
+          <div class="wb-sol-head">
+            <strong>${escapeHtml(rec.name)}</strong>
+            <span class="badge ${isReady ? "badge-ready" : ""}">${isReady ? "✅ Nấu ngay" : "🟡 Thiếu: " + escapeHtml(rec.missing.join(", "))}</span>
+          </div>
+          <div class="small muted">${escapeHtml(rec.station)} · ${escapeHtml(rec.buff_label)} · Cần: ${escapeHtml(rec.requires_labels.join(" + "))}</div>
+        </div>
+      </div>
+    `;
+    let html = "";
+    if (nowList.length) html += nowList.map((r) => renderCard(r, true)).join("");
+    if (nearList.length) html += nearList.map((r) => renderCard(r, false)).join("");
+    if (!html) {
+      html = `<div class="muted small">Hãy chọn thêm nguyên liệu phía trên để xem các món có thể nấu ngay hoặc chỉ thiếu 1 nguyên liệu.</div>`;
+    }
+    box.innerHTML = html;
+  } catch (err) {
+    box.innerHTML = `<div class="muted small">Lỗi tra cứu công thức: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
 // ---------- Polling & Init ----------
 async function pollStatus() {
   try {
@@ -1754,7 +1904,7 @@ async function pollStatus() {
 async function init() {
   drawCalibCanvas();
   renderLiveCountdowns();
-  await Promise.all([pollStatus(), loadConfig(), loadCompanion(), loadFlowerWorkbench(), refreshWindowsList(), pollUpdateStatus()]);
+  await Promise.all([pollStatus(), loadConfig(), loadCompanion(), loadFlowerWorkbench(), loadWorkbenches(), refreshWindowsList(), pollUpdateStatus()]);
   // Silently check GitHub Releases for a newer version 2.5s after app opens
   setTimeout(() => checkForUpdates(false), 2500);
   window.__pollTimer = setInterval(pollStatus, 1500);

@@ -19,6 +19,11 @@ from ..companion.flowers import (
     find_recipes_for,
     generate_optimal_layout,
 )
+from ..companion.workbenches import (
+    get_workbench_catalog,
+    search_recipes_by_ingredients,
+    solve_compost_npk,
+)
 from ..config import BUNDLE_ROOT, IS_FROZEN, ConfigManager, seed_builtin_templates
 from ..core.updater import AppUpdater
 from ..tasks.runner import TaskOrchestrator
@@ -147,6 +152,8 @@ class AssistantWebApp:
                     "timers": compute_live_timers(),
                 }
             )
+        if path == "/api/workbenches/catalog":
+            return self._json_resp(get_workbench_catalog())
         if path == "/api/update/status":
             return self._json_resp(self.updater.get_status())
         if path == "/api/pixel/diagnostics":
@@ -181,6 +188,24 @@ class AssistantWebApp:
             if jpg is None:
                 return self._json_resp({"error": err or "Không thể chụp màn hình game."}, HTTPStatus.NOT_FOUND)
             return int(HTTPStatus.OK), "image/jpeg", jpg
+        # --- MaaPetit Offline Planning Workbenches ---
+        if path == "/api/workbenches/compost":
+            res = solve_compost_npk(
+                target_n=int(body.get("n", 6)),
+                target_p=int(body.get("p", 6)),
+                target_k=int(body.get("k", 6)),
+                max_items=int(body.get("max_items", 6)),
+                allowed_ids=body.get("allowed_ids"),
+            )
+            return self._json_resp(res)
+        if path == "/api/workbenches/recipes":
+            res = search_recipes_by_ingredients(
+                owned_ids=body.get("owned_ids") or [],
+                buff_filter=str(body.get("buff_filter", "all")),
+                query=str(body.get("query", "")),
+            )
+            return self._json_resp(res)
+
         return self._json_resp({"error": "Unknown endpoint"}, HTTPStatus.NOT_FOUND)
 
     def _handle_post(self, path: str, body: dict[str, Any]) -> tuple[int, str, bytes]:
@@ -468,6 +493,24 @@ class AssistantWebApp:
         if path == "/api/flowers/toggle":
             fid = str(body.get("flower_id", "")).strip()
             res = self.db.toggle_flower_collected(fid, collected=body.get("collected"))
+            return self._json_resp(res)
+
+        # --- MaaPetit Offline Planning Workbenches ---
+        if path == "/api/workbenches/compost":
+            res = solve_compost_npk(
+                target_n=int(body.get("n", 6)),
+                target_p=int(body.get("p", 6)),
+                target_k=int(body.get("k", 6)),
+                max_items=int(body.get("max_items", 6)),
+                allowed_ids=body.get("allowed_ids"),
+            )
+            return self._json_resp(res)
+        if path == "/api/workbenches/recipes":
+            res = search_recipes_by_ingredients(
+                owned_ids=body.get("owned_ids") or [],
+                buff_filter=str(body.get("buff_filter", "all")),
+                query=str(body.get("query", "")),
+            )
             return self._json_resp(res)
 
         return self._json_resp({"error": "Unknown endpoint"}, HTTPStatus.NOT_FOUND)

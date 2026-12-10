@@ -657,6 +657,15 @@ class TestPurePixelPipelines(unittest.TestCase):
         cv2.putText(f_gray_btn, "Nau An", (180, 588), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (65, 65, 65), 2)
         self.assertIsNone(cbtask._find_cook_button_any(Frame(width=1280, height=720, image=f_gray_btn), ts=901.0, thresh=0.68))
 
+        # 4c. MaaPetit Safe Cooking: purple/gold rare ingredient card in right-side ingredient panel!
+        self.assertFalse(pixel_cv.detect_rare_ingredient_slot_pixel(base).found)
+        f_rare = base.copy()
+        # Epic purple card (BGR 215, 70, 175 => HSV H~142, S~172, V~215)
+        cv2.rectangle(f_rare, (820, 380), (888, 448), (215, 70, 175), -1)
+        hit_rare = pixel_cv.detect_rare_ingredient_slot_pixel(f_rare)
+        self.assertTrue(hit_rare.found)
+        self.assertIn("tím", hit_rare.detail)
+
         # 5. Top-right `[Esc] Bỏ qua ⏭` skip prompt
         f_esc = base.copy()
         cv2.rectangle(f_esc, (1102, 24), (1134, 42), (55, 58, 65), -1)
@@ -778,6 +787,57 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual(task.step(f_kitchen, now=t), "waiting_anim")
         self.assertEqual((inp.history[-1]["x"], inp.history[-1]["y"]), (310, 610))
         self.assertTrue(any("ảnh mẫu nút Nấu Ăn" in m for m in logs))
+
+    def test_maapetit_rare_guard_resident_hook_and_workbenches(self) -> None:
+        """MaaPetit Safe Cooking rare guard, Resident Assist auto-hook, and N-P-K/Recipe workbenches."""
+        from petit_assistant.companion.workbenches import search_recipes_by_ingredients, solve_compost_npk
+
+        # 1. Cooking rare ingredient guard halts safely before clicking "Nấu Ăn"
+        cfg, vision, inp, logs = self._make_env()
+        cfg.save_user_overrides(
+            {
+                "tasks": {
+                    "cooking": {
+                        "mode": "petit_loop",
+                        "open_kitchen_with_f": False,
+                        "protect_rare_ingredients": True,
+                    }
+                }
+            }
+        )
+        ctask = CookingTask(cfg, vision, inp, lambda lv, t, m: logs.append(m))
+        ctask.reset()
+        f_rare = Frame(
+            width=1280,
+            height=720,
+            mock_signals={
+                "pixel_rare_ingredient": "nguyên liệu hiếm tím (Đặc biệt)",
+                "pixel_cook_btn": True,
+            },
+        )
+        self.assertEqual(ctask.step(f_rare, now=10.0), "completed")
+        self.assertEqual(len(inp.history), 0)
+        self.assertTrue(any("MaaPetit Bảo vệ" in m for m in logs))
+
+        # 2. Explore Assist Resident Auto-Hook Bite triggers reel automatically on bite badge
+        cfg_e, vis_e, inp_e, logs_e = self._make_env()
+        cfg_e.save_user_overrides({"tasks": {"explore_assist": {"auto_hook_bite": True}}})
+        etask = ExploreAssistTask(cfg_e, vis_e, inp_e, lambda lv, t, m: logs_e.append(m))
+        etask.reset()
+        f_bite = Frame(width=1280, height=720, mock_signals={"pixel_bite": True})
+        self.assertEqual(etask.step(f_bite, now=20.0), "hooked_bite")
+        self.assertEqual(etask.metrics.extra["bites_hooked"], 1)
+
+        # 3. MaaPetit N-P-K Zero-Overflow Compost Solver & Reverse Recipe Finder (parent category inference!)
+        comp = solve_compost_npk(target_n=6, target_p=6, target_k=6, max_items=6)
+        self.assertGreaterEqual(len(comp["solutions"]), 1)
+        self.assertTrue(comp["solutions"][0]["zero_overflow"])
+        self.assertEqual(comp["solutions"][0]["result_npk"], [6, 6, 6])
+
+        rec = search_recipes_by_ingredients(["river_fish", "salt", "herb", "wheat", "butter"])
+        ready_ids = {r["id"] for r in rec["craftable_now"]}
+        self.assertIn("baked_bread", ready_ids)
+        self.assertIn("grilled_fish", ready_ids)  # Inferred cat:fish from river_fish!
 
 
 if __name__ == "__main__":

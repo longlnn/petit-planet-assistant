@@ -717,9 +717,9 @@ class TaskOrchestrator:
                     self.add_log("error", self.active_task_name or "system", err_txt)
                     self._stop_event.set()
                 break
-            # High-speed tick: 45 FPS during fishing reeling (instant red-pixel release/resume!) & 40 FPS explore pickup!
+            # High-speed 40-45 FPS tick: instant response for cooking, explore pickup & fishing!
             wait_sec = self.tick_interval_sec
-            if self.active_task_name == "explore_assist":
+            if self.active_task_name in ("explore_assist", "cooking"):
                 wait_sec = 0.025
             elif self.active_task_name == "fishing":
                 fstate = getattr(self.tasks["fishing"], "state", "")

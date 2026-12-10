@@ -200,16 +200,17 @@
       "target_dish_template": "",
       "target_count": 0,
       "open_kitchen_with_f": true,
-      "open_kitchen_wait_sec": 1.5,
-      "step_delay_sec": 1.0,
-      "cook_anim_sec": 6.0,
-      "esc_to_summary_sec": 1.2,
+      "open_kitchen_wait_sec": 0.8,
+      "step_delay_sec": 0.35,
+      "cook_anim_sec": 4.0,
+      "esc_to_summary_sec": 0.5,
       "confirm_action": "esc_then_click",
-      "confirm_wait_sec": 1.2,
+      "confirm_wait_sec": 0.5,
       "template_threshold": 0.65,
       "miss_timeout_sec": 8.0,
       "stop_on_ocr_empty": true,
-      "stop_on_static_screen": true
+      "stop_on_static_screen": true,
+      "protect_rare_ingredients": false
     },
     "explore_assist": {
       "enabled": true,
@@ -217,6 +218,7 @@
       "auto_pickup": true,
       "pickup_all": true,
       "pickup_ocr_enabled": true,
+      "auto_hook_bite": true,
       "pickup_keywords": [
         "nhặt",
         "nhat",

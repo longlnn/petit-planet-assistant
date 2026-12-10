@@ -36,6 +36,7 @@ from .pixel_cv import (
     detect_hunger_zero_pixel as _px_detect_hunger_zero,
     detect_interact_pickup_pixel as _px_detect_interact_pickup,
     detect_low_stamina_toast_pixel as _px_detect_low_stamina_toast,
+    detect_rare_ingredient_slot_pixel as _px_detect_rare_ingredient_slot,
     detect_red_struggle_pixel as _px_detect_red_struggle,
     detect_rod_action_pixel as _px_detect_rod_action,
     detect_wheel_slot_highlighted_pixel as _px_detect_wheel_slot_highlighted,
@@ -1697,6 +1698,25 @@ class VisionEngine:
             return MatchResult(found=False, confidence=0.0, template_name="pixel_cook_btn", source="unavailable")
         hit = _px_detect_cook_button(frame.image, roi=roi)
         return self._pixel_hit_to_match(hit, "pixel_cook_btn")
+
+    def detect_rare_ingredient_slot_pixel(self, frame: Frame) -> MatchResult:
+        """MaaPetit Safe Cooking (<0.3ms): detect Epic Purple / Legendary Gold ingredient cards."""
+        if "pixel_rare_ingredient" in frame.mock_signals:
+            val = frame.mock_signals["pixel_rare_ingredient"]
+            if not val:
+                return MatchResult(found=False, confidence=0.0, template_name="pixel_rare_ingredient", source="mock")
+            detail = str(val) if isinstance(val, str) else "nguyên liệu hiếm Tím/Vàng"
+            return MatchResult(
+                found=True,
+                confidence=0.92,
+                rect=Rect(820, 400, 64, 64),
+                template_name=detail,
+                source="mock",
+            )
+        if not self.has_opencv or frame.image is None:
+            return MatchResult(found=False, confidence=0.0, template_name="pixel_rare_ingredient", source="unavailable")
+        hit = _px_detect_rare_ingredient_slot(frame.image)
+        return self._pixel_hit_to_match(hit, hit.detail or "pixel_rare_ingredient")
 
     def snapshot_cook_esc_baseline(self, frame: Frame) -> Any:
         if not self.has_opencv or frame.image is None:

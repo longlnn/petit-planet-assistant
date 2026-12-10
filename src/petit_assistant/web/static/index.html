@@ -19,6 +19,7 @@
           <button class="tab active" data-tab="automation">🤖 Tự động</button>
           <button class="tab" data-tab="calibration">⚙️ Cài đặt</button>
           <button class="tab" data-tab="flowers">🌸 Lai tạo Hoa</button>
+          <button class="tab" data-tab="workbenches">🧪 Bàn tính</button>
           <button class="tab" data-tab="daily">🌱 Hằng ngày</button>
         </nav>
       </div>
@@ -28,7 +29,7 @@
           <input type="checkbox" id="dry-run-toggle" checked />
           <span id="dry-run-label">Dry-Run (An toàn)</span>
         </label>
-        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.36</button>
+        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.37</button>
         <button id="btn-theme-toggle" class="icon-btn" onclick="toggleTheme()" title="Chuyển giao diện Sáng / Tối">☀️</button>
         <button id="btn-hide-tray" class="icon-btn" onclick="hideToTray()" title="Ẩn bảng hệ thống xuống khay (nhấp chuột phải biểu tượng dưới khay -> Open để mở lại)">🗕 Ẩn khay</button>
         <button id="btn-shutdown" class="icon-btn icon-btn-danger" title="End Task toàn bộ ứng dụng, HUD và đóng cửa sổ app">⏻ Tắt hẳn</button>
@@ -243,10 +244,10 @@
                   <div class="setting-row">
                     <div class="setting-label">
                       <span>⏱️ Độ trễ giữa các bước (giây)</span>
-                      <span class="setting-sub">Tăng lên 1.2–2.0s nếu game lag/delay giữa bước chọn món → bấm Nấu Ăn → Esc → Tiếp tục</span>
+                      <span class="setting-sub">Mặc định siêu nhanh 0.35s (40 FPS); tăng lên 0.8–1.5s nếu máy/game lag</span>
                     </div>
                     <div class="setting-ctrl">
-                      <input type="number" id="cook-step-delay" value="1.0" min="0.2" max="5.0" step="0.1" onchange="saveCookingConfig()" />
+                      <input type="number" id="cook-step-delay" value="0.35" min="0.1" max="5.0" step="0.05" onchange="saveCookingConfig()" />
                     </div>
                   </div>
                   <div class="setting-row">
@@ -288,19 +289,28 @@
                       <label class="mp-switch"><input type="checkbox" id="cook-stop-ocr" checked onchange="saveCookingConfig()" /></label>
                     </div>
                   </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🛡️ Bảo vệ nguyên liệu hiếm Tím / Vàng (MaaPetit)</span>
+                      <span class="setting-sub">Kiểm tra 2 khung hình liên tiếp — tự dừng ngay nếu ô nấu xuất hiện nguyên liệu Tím/Vàng hiếm</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <label class="mp-switch"><input type="checkbox" id="cook-protect-rare" onchange="saveCookingConfig()" /></label>
+                    </div>
+                  </div>
                 </div>
 
                 <details class="adv-box">
                   <summary>⚙️ Nhịp thời gian bếp nâng cao (chờ F / chờ Esc→Click)</summary>
                   <div class="form-grid mt-10">
                     <label>Chờ giao diện bếp mở sau bấm F (giây)
-                      <input type="number" id="cook-open-wait" value="1.2" min="0.3" max="5.0" step="0.1" onchange="saveCookingConfig()" />
+                      <input type="number" id="cook-open-wait" value="0.8" min="0.2" max="5.0" step="0.1" onchange="saveCookingConfig()" />
                     </label>
                     <label>Chờ giữa Esc &amp; Click đóng tổng kết (giây)
-                      <input type="number" id="cook-esc-wait" value="0.9" min="0.3" max="5.0" step="0.1" onchange="saveCookingConfig()" />
+                      <input type="number" id="cook-esc-wait" value="0.5" min="0.2" max="5.0" step="0.1" onchange="saveCookingConfig()" />
                     </label>
                     <label>Nghỉ về màn hình bếp trước món tiếp (giây)
-                      <input type="number" id="cook-confirm-wait" value="1.0" min="0.3" max="5.0" step="0.1" onchange="saveCookingConfig()" />
+                      <input type="number" id="cook-confirm-wait" value="0.5" min="0.2" max="5.0" step="0.1" onchange="saveCookingConfig()" />
                     </label>
                     <label class="checkbox-inline" style="align-self:end;padding-bottom:6px;">
                       <input type="checkbox" id="cook-stop-static" checked onchange="saveCookingConfig()" /> Tự dừng nếu màn hình bếp đứng im 2 lượt
@@ -367,6 +377,13 @@
                       <span class="setting-sub">Tắt đi nếu bạn muốn tự đọc thoại; lưu ngay lập tức kể cả khi bật bằng Mouse4 / F9</span>
                     </div>
                     <div class="setting-ctrl"><label class="mp-switch"><input type="checkbox" id="exp-auto-dialogue" checked onchange="saveExploreConfig()" /></label></div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🎣 Tự giật cần khi câu thủ công (MaaPetit Resident)</span>
+                      <span class="setting-sub">Trong lúc đang chạy Thám hiểm, nếu bạn tự quăng cần câu mà cá cắn sẽ tự giật ngay (&lt;0.3ms)</span>
+                    </div>
+                    <div class="setting-ctrl"><label class="mp-switch"><input type="checkbox" id="exp-auto-hook" checked onchange="saveExploreConfig()" /></label></div>
                   </div>
                 </div>
 
@@ -549,6 +566,62 @@
           </section>
 
           <!-- =========================================================
+               TAB 3B: MAAPETIT OFFLINE WORKBENCHES (COMPOST N-P-K + RECIPE FINDER)
+               ========================================================= -->
+          <section id="tab-workbenches" class="tab-panel">
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-head">
+                  <h3>🧪 Máy tính Phân bón N-P-K (MaaPetit)</h3>
+                  <span class="hint-tag">Zero-Overflow · Offline</span>
+                </div>
+                <p class="desc">Tính tổ hợp nguyên liệu ủ phân đạt đúng chỉ số <strong>N - P - K</strong> với <strong>0 tràn lãng phí</strong> cho từng mục tiêu trồng trọt &amp; đột biến quả Vua.</p>
+                <div id="compost-presets" class="wb-chip-row mt-8"></div>
+                <div class="form-grid mt-10">
+                  <label>Đạm (N)
+                    <input type="number" id="wb-npk-n" value="6" min="0" max="30" onchange="solveCompostNow()" />
+                  </label>
+                  <label>Lân (P)
+                    <input type="number" id="wb-npk-p" value="6" min="0" max="30" onchange="solveCompostNow()" />
+                  </label>
+                  <label>Kali (K)
+                    <input type="number" id="wb-npk-k" value="6" min="0" max="30" onchange="solveCompostNow()" />
+                  </label>
+                  <label>Tối đa số món trong thùng
+                    <input type="number" id="wb-npk-max" value="6" min="1" max="10" onchange="solveCompostNow()" />
+                  </label>
+                </div>
+                <div class="mt-10">
+                  <button class="btn btn-primary btn-sm" onclick="solveCompostNow()">🧮 Tính công thức tối ưu</button>
+                </div>
+                <div id="compost-solutions" class="list-stack mt-12"></div>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <h3>📖 Tra cứu Món ăn từ Nguyên liệu (MaaPetit)</h3>
+                  <span id="wb-recipe-summary" class="badge">0 món nấu ngay</span>
+                </div>
+                <p class="desc">Tick các nguyên liệu bạn đang có trong túi — tự động suy luận nhóm cha (<code>Bất kỳ Cá</code>, <code>Bất kỳ Nấm</code>, <code>Bất kỳ Trái cây</code>) và báo món <strong>nấu được ngay</strong> hoặc <strong>chỉ thiếu 1 món</strong>.</p>
+                <div class="form-inline mt-8">
+                  <input type="text" id="wb-recipe-query" placeholder="Tìm tên món hoặc buff..." oninput="searchWorkbenchRecipes()" />
+                  <select id="wb-recipe-buff" onchange="searchWorkbenchRecipes()">
+                    <option value="all">Tất cả Buff</option>
+                    <option value="stamina">⚡ Hồi thể lực</option>
+                    <option value="fishing">🎣 Câu cá</option>
+                    <option value="gather">🧭 Thám hiểm / Nhặt</option>
+                    <option value="speed">🏃 Tốc độ chạy</option>
+                    <option value="gift">🎁 Quà hàng xóm</option>
+                  </select>
+                  <button class="btn btn-secondary btn-sm" onclick="clearWorkbenchIngredients()">Xóa chọn</button>
+                </div>
+                <div id="wb-ingredient-chips" class="wb-chip-row mt-10"></div>
+                <div id="wb-recipe-results" class="list-stack mt-12"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- =========================================================
                TAB 4: DAILY & CROPS
                ========================================================= -->
           <section id="tab-daily" class="tab-panel">
@@ -627,6 +700,10 @@
             <button class="quick-tile" onclick="switchMainTab('flowers')">
               <span>🌸 Lai tạo Hoa</span>
               <span class="quick-tile-sub">Công thức · Sơ đồ</span>
+            </button>
+            <button class="quick-tile" onclick="switchMainTab('workbenches')">
+              <span>🧪 Bàn tính MaaPetit</span>
+              <span class="quick-tile-sub">Phân N-P-K · Tra món</span>
             </button>
             <button class="quick-tile" onclick="switchMainTab('calibration')">
               <span>⚙️ Cài đặt &amp; Pixel</span>

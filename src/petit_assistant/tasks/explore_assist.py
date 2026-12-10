@@ -70,6 +70,7 @@ class ExploreAssistTask(BaseTask):
         self._hot_roi: Rect | None = None
         self.last_dialogue_ts: float = 0.0
         self.last_eat_ts: float = 0.0
+        self.last_hook_ts: float = 0.0
         self._route_steps: list[dict[str, Any]] = []
         self._route_index: int = 0
         self._route_round: int = 0
@@ -84,6 +85,7 @@ class ExploreAssistTask(BaseTask):
         self._hot_roi = None
         self.last_dialogue_ts = 0.0
         self.last_eat_ts = 0.0
+        self.last_hook_ts = 0.0
         self._route_steps = []
         self._route_index = 0
         self._route_round = 0
@@ -96,6 +98,7 @@ class ExploreAssistTask(BaseTask):
             "picked_up": 0,
             "skipped_blacklist": 0,
             "dialogues_advanced": 0,
+            "bites_hooked": 0,
             "foods_eaten": 0,
             "stamina_pct": None,
             "route_steps": len(self._route_steps),
@@ -246,6 +249,27 @@ class ExploreAssistTask(BaseTask):
                         self.metrics.state = self.state
                         self.prev_frame = frame
                         return self.state
+
+        # 2b. MaaPetit Resident Assist: Auto-Hook Fish Bite while manually fishing during exploration (<0.3ms!)
+        if bool(cfg.get("auto_hook_bite", True)) and not dialogue_open and (ts - self.last_hook_ts) >= 0.35:
+            if hasattr(self.vision, "detect_bite_pixel"):
+                bite_hit = self.vision.detect_bite_pixel(frame)
+                if bite_hit.found:
+                    rkey = self.keybinds.get("reel", "mouse_left")
+                    if hasattr(self.input_ctrl, "fast_tap"):
+                        self.input_ctrl.fast_tap(rkey, hold_ms=42, count=2, gap_ms=35)
+                    else:
+                        self.input_ctrl.press(rkey, hold_ms=42)
+                    self.last_hook_ts = ts
+                    self.metrics.actions_performed += 1
+                    self.metrics.extra["bites_hooked"] = self.metrics.extra.get("bites_hooked", 0) + 1
+                    self.metrics.last_detection = f"🎣 Cá cắn câu ({bite_hit.confidence:.2f})"
+                    self.metrics.last_action = f"🎣 Tự giật cần ({rkey})"
+                    self.log("info", self.metrics.last_action)
+                    self.state = "hooked_bite"
+                    self.metrics.state = self.state
+                    self.prev_frame = frame
+                    return self.state
 
         # 3. Pure-Pixel Auto-Dialogue Advance (pauses automatically on choice pills & 3-dot waiting wave!)
         if bool(cfg.get("auto_dialogue", True)) and (ts - self.last_dialogue_ts) >= 0.45:

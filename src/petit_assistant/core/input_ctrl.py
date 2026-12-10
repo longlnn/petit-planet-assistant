@@ -200,22 +200,35 @@ class InputController(ABC):
         if not self.dry_run:
             self._raw_up(binding)
 
-    def click_at(self, screen_x: int, screen_y: int, button: str = "mouse_left") -> None:
+    def click_at(
+        self,
+        screen_x: int,
+        screen_y: int,
+        button: str = "mouse_left",
+        *,
+        fast: bool = False,
+    ) -> None:
         ix, iy = int(screen_x), int(screen_y)
-        self._pace()
+        if fast:
+            elapsed = time.monotonic() - self._last_action_ts
+            if elapsed < 0.045:
+                time.sleep(0.045 - elapsed)
+            self._last_action_ts = time.monotonic()
+        else:
+            self._pace()
         self._record("click_at", button, x=ix, y=iy)
         if self.dry_run:
             return
         self._raw_move(ix, iy)
-        time.sleep(0.05)
+        time.sleep(0.025 if fast else 0.045)
         # Micro relative mouse nudge triggers a real hardware-style WM_MOUSEMOVE / WM_INPUT
         # so Unity / Unreal windowed UI EventSystem always registers PointerEnter before click.
         self._raw_move_relative(1, 0)
-        time.sleep(0.025)
+        time.sleep(0.015 if fast else 0.025)
         self._raw_move_relative(-1, 0)
-        time.sleep(0.045)
+        time.sleep(0.020 if fast else 0.040)
         self._raw_down(button)
-        time.sleep(0.10)
+        time.sleep(0.060 if fast else 0.095)
         self._raw_up(button)
 
     def aim_and_cast(
