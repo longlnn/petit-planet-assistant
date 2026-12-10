@@ -1030,9 +1030,9 @@ class CookingTask(BaseTask):
         # -------------------- 3A. PRESS [ESC] & SCAN FOR REWARD / CONTINUE MODAL --------------------
         if self.state == "pressing_esc":
             if not self._esc_sent:
-                if hasattr(self.input_ctrl, "fast_tap"):
-                    self.input_ctrl.fast_tap("escape", hold_ms=65, count=1)
-                else:
+                try:
+                    self.input_ctrl.press("escape", hold_ms=65, fast=True)
+                except TypeError:
                     self.input_ctrl.press("escape", hold_ms=65)
                 self._esc_sent = True
                 self.metrics.actions_performed += 1

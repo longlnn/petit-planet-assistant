@@ -118,9 +118,12 @@ class InputController(ABC):
         if len(self.history) > 300:
             self.history = self.history[-300:]
 
-    def press(self, binding: str, hold_ms: int = 75) -> None:
+    def press(self, binding: str, hold_ms: int = 75, *, fast: bool = False) -> None:
         """Press and release a keyboard key or mouse button ('mouse_left', 'mouse_right')."""
-        self._pace()
+        if fast:
+            self._last_action_ts = time.monotonic()
+        else:
+            self._pace()
         self._record("press", binding, hold_ms=hold_ms)
         if self.dry_run:
             return
