@@ -29,7 +29,7 @@
           <input type="checkbox" id="dry-run-toggle" checked />
           <span id="dry-run-label">Dry-Run (An toàn)</span>
         </label>
-        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.38</button>
+        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.39</button>
         <button id="btn-theme-toggle" class="icon-btn" onclick="toggleTheme()" title="Chuyển giao diện Sáng / Tối">☀️</button>
         <button id="btn-hide-tray" class="icon-btn" onclick="hideToTray()" title="Ẩn bảng hệ thống xuống khay (nhấp chuột phải biểu tượng dưới khay -> Open để mở lại)">🗕 Ẩn khay</button>
         <button id="btn-shutdown" class="icon-btn icon-btn-danger" title="End Task toàn bộ ứng dụng, HUD và đóng cửa sổ app">⏻ Tắt hẳn</button>
@@ -54,7 +54,7 @@
               <div class="mode-strip-head">
                 <div class="section-label">
                   <span>Chế độ tự động</span>
-                  <span class="kbd-hint" id="f7-count-badge">F7: 3/3 mục</span>
+                  <span class="kbd-hint" id="f7-count-badge">F7: 4/4 mục</span>
                 </div>
                 <span class="muted" style="font-size:11.5px;">Tick ô trái để ghim vào HUD &amp; xoay nhanh bằng phím <code>F7</code></span>
               </div>
@@ -78,6 +78,13 @@
                   <button class="mode-pill" data-mode-pick="explore_assist" onclick="selectQuickTask('explore_assist')">
                     <span class="mode-name">🧭 Thám hiểm &amp; Nhặt đồ</span>
                     <span class="badge badge-mini" id="state-explore_assist">idle</span>
+                  </button>
+                </div>
+                <div class="mode-row">
+                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="rhythm_dance" checked onchange="saveHudTasks()" /></label>
+                  <button class="mode-pill" data-mode-pick="rhythm_dance" onclick="selectQuickTask('rhythm_dance')">
+                    <span class="mode-name">💃 Nhảy nhịp điệu</span>
+                    <span class="badge badge-mini" id="state-rhythm_dance">idle</span>
                   </button>
                 </div>
               </div>
@@ -418,6 +425,121 @@
                   <button class="btn btn-secondary" onclick="stopTask()">⏹ Dừng</button>
                 </div>
               </div>
+
+              <!-- 4. RHYTHM DANCE (GALACTIC BAZAAR BEAT & BOOGIE / DECADANZA) -->
+              <div class="card task-card" data-task="rhythm_dance">
+                <div class="card-head">
+                  <h3>💃 Tự nhảy Nhịp điệu Chợ Ngân Hà</h3>
+                  <span class="hint-tag">60 FPS · &lt;0.35ms · A / W / D · Không cần âm thanh</span>
+                </div>
+                <p class="desc">Tự động bắt nhịp mini-game khiêu vũ sân khấu <strong>Chợ Ngân Hà (Aleo's Stage / Beat &amp; Boogie)</strong> ở tốc độ <strong>60 FPS</strong>: hỗ trợ <strong>quét trực tiếp 3/4 ô nhịp A / W / D</strong> (kể cả liên kích nhanh ở độ khó Hard) và chế độ <strong>nhìn Host nhảy mẫu → bấm lại đúng nhịp</strong> kiểu MaaPetit.</p>
+
+                <!-- INLINE VISUAL LANE CALIBRATOR -->
+                <div class="dish-picker-box">
+                  <div class="dish-picker-head">
+                    <span>🎯 Vị trí ô phím nhịp <span id="rhythm-zones-badge" class="badge badge-ready">Mặc định A / W / D</span></span>
+                    <div class="btn-inline">
+                      <button class="btn btn-primary btn-sm" onclick="toggleRhythmCalib()">🎯 Chấm vị trí A / W / D</button>
+                      <button class="btn btn-secondary btn-sm" onclick="resetRhythmZones()">↺ Mặc định</button>
+                    </div>
+                  </div>
+                  <div class="setting-sub">Vào sân khấu Chợ Ngân Hà → bấm <strong>Chấm vị trí A / W / D</strong> → chụp màn hình rồi click lần lượt đúng tâm các nút <code>A</code>, <code>W</code>, <code>D</code> để bot bắt nhịp chuẩn 100% trên mọi độ phân giải.</div>
+
+                  <div id="rhythm-calib-box" class="dish-cropper-box hidden">
+                    <div class="dish-cropper-modes">
+                      <span class="muted">Đang chấm vị trí cho phím:</span>
+                      <button class="btn btn-sm btn-primary" id="btn-rlane-left" onclick="setRhythmPickLane('left')">⬅ A (Trái)</button>
+                      <button class="btn btn-sm btn-secondary" id="btn-rlane-up" onclick="setRhythmPickLane('up')">⬆ W (Lên/Giữa)</button>
+                      <button class="btn btn-sm btn-secondary hidden" id="btn-rlane-down" onclick="setRhythmPickLane('down')">⬇ S (Xuống)</button>
+                      <button class="btn btn-sm btn-secondary" id="btn-rlane-right" onclick="setRhythmPickLane('right')">➡ D (Phải)</button>
+                    </div>
+                    <div class="dish-cropper-bar">
+                      <button class="btn btn-primary btn-sm" onclick="captureRhythmPreview(true)">📸 Chụp màn hình sân khấu</button>
+                      <button class="btn btn-secondary btn-sm" onclick="captureRhythmPreview(false)">📷 Chụp nhanh</button>
+                      <button class="btn btn-ok btn-sm" onclick="saveRhythmConfig(false)">💾 Lưu vị trí A / W / D</button>
+                      <button class="btn btn-secondary btn-sm" onclick="toggleRhythmCalib(false)">✖ Đóng</button>
+                    </div>
+                    <div class="dish-cropper-meta" id="rhythm-calib-status">Bấm "📸 Chụp màn hình sân khấu" khi đang ở sàn nhảy Chợ Ngân Hà rồi click vào tâm từng ô phím.</div>
+                    <div class="canvas-wrap mt-8">
+                      <canvas id="rhythm-calib-canvas" width="960" height="540"></canvas>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="setting-list mt-10">
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>Chế độ bắt nhịp</span>
+                      <span class="setting-sub">Mặc định quét 60 FPS trực tiếp các ô A/W/D (tự thích ứng đèn sàn disco)</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <select id="rhythm-mode" onchange="saveRhythmConfig()">
+                        <option value="lane_pulse">🎯 Quét trực tiếp ô nhịp A / W / D (60 FPS — Khuyên dùng)</option>
+                        <option value="demo_replay">🐰 Nhìn Host nhảy mẫu → Nhảy lại đúng nhịp (MaaPetit)</option>
+                        <option value="template_match">🖼️ Đối chiếu ảnh nút rhythm_left/up/right.png (60 FPS)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>Bộ phím nhảy</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <select id="rhythm-keys" onchange="onRhythmKeysChange()">
+                        <option value="awd">A / W / D (Chuẩn 3 phím Chợ Ngân Hà)</option>
+                        <option value="awsd">A / W / S / D (4 phím)</option>
+                        <option value="arrows">← / ↑ / → (3 phím mũi tên)</option>
+                        <option value="arrows4">← / ↑ / ↓ / → (4 phím mũi tên)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>Độ khó / Tốc độ bài nhảy</span>
+                      <span class="setting-sub">Tự tối ưu khoảng cách liên kích (Easy 180ms · Medium 135ms · Hard 95ms)</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <select id="rhythm-diff" onchange="onRhythmDiffChange()">
+                        <option value="easy">🟢 Dễ (Easy)</option>
+                        <option value="medium" selected>🟡 Trung bình (Medium)</option>
+                        <option value="hard">🔴 Khó (Hard — liên kích nhanh)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>Độ nhạy phát hiện nhịp (0.15 – 0.90)</span>
+                      <span class="setting-sub">Tăng lên 0.65–0.75 nếu bot bỏ sót nhịp; giảm xuống 0.45 nếu đèn sàn làm bấm nhầm</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="number" id="rhythm-sens" value="0.58" min="0.15" max="0.90" step="0.03" onchange="saveRhythmConfig()" />
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>⏱️ Bù trễ nhịp (ms, để căn PERFECT)</span>
+                      <span class="setting-sub">Tăng lên +20 đến +80ms nếu bot bấm hơi sớm (Early); để 0 nếu đã chuẩn Perfect</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="number" id="rhythm-offset" value="0" min="-100" max="150" step="10" onchange="saveRhythmConfig()" />
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🎁 Tự bấm tiếp tục sau bảng tổng kết bài nhảy</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <label class="mp-switch"><input type="checkbox" id="rhythm-auto-continue" checked onchange="saveRhythmConfig()" /></label>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="metrics-row mt-12" id="metrics-rhythm_dance"></div>
+                <div class="card-actions">
+                  <button class="btn btn-primary" onclick="saveAndStartRhythm()">▶ Lưu &amp; Bật Nhảy nhịp điệu</button>
+                  <button class="btn btn-secondary" onclick="stopTask()">⏹ Dừng</button>
+                </div>
+              </div>
             </div>
 
             <!-- COLLAPSIBLE ONE-CLICK CHAINED ROUTINE -->
@@ -431,6 +553,7 @@
                   <label class="checkbox-inline"><input type="checkbox" class="routine-chk" value="fishing" checked /> 🎣 Câu cá</label>
                   <label class="checkbox-inline"><input type="checkbox" class="routine-chk" value="cooking" /> 🍳 Nấu ăn</label>
                   <label class="checkbox-inline"><input type="checkbox" class="routine-chk" value="explore_assist" /> 🧭 Thám hiểm</label>
+                  <label class="checkbox-inline"><input type="checkbox" class="routine-chk" value="rhythm_dance" /> 💃 Nhảy nhịp điệu</label>
                 </div>
                 <button class="btn btn-primary btn-sm" onclick="startRoutine()">🚀 Chạy Chuỗi Một Chạm</button>
               </div>

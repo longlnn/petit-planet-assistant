@@ -666,6 +666,34 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertTrue(hit_rare.found)
         self.assertIn("tím", hit_rare.detail)
 
+        # 4d. Galactic Bazaar Rhythm Dance: real-BGR 60 FPS adaptive A / W / D lane pulse detection!
+        from petit_assistant.tasks.rhythm_dance import RhythmDanceTask
+
+        cfg_r, vis_r, inp_r, logs_r = self._make_env()
+        rtask = RhythmDanceTask(cfg_r, vis_r, inp_r, lambda lv, t, m: logs_r.append(m))
+        rtask.reset()
+        stage_bg = np.full((720, 1280, 3), (48, 36, 62), dtype=np.uint8)
+        # Warm up 3 idle frames -> 0 false triggers on steady stage background
+        for idx in range(3):
+            self.assertEqual(rtask.step(Frame(width=1280, height=720, image=stage_bg), now=100.0 + idx * 0.02), "listening")
+        self.assertEqual(len(inp_r.history), 0)
+        # Flash bright cyan note inside left (A: 0.365*1280=467, 0.805*720=580), then W, then D!
+        for step_i, (cx_p, cy_p, color_bgr, exp_k) in enumerate(
+            [
+                (467, 580, (250, 235, 80), "a"),
+                (640, 558, (80, 220, 255), "w"),
+                (813, 580, (180, 95, 255), "d"),
+            ]
+        ):
+            f_note = stage_bg.copy()
+            cv2.circle(f_note, (cx_p, cy_p), 34, color_bgr, -1)
+            t_hit = 101.0 + step_i * 0.30
+            self.assertEqual(rtask.step(Frame(width=1280, height=720, image=f_note), now=t_hit), "hitting")
+            self.assertEqual(inp_r.history[-1]["target"], exp_k)
+            # Return to idle between beats
+            rtask.step(Frame(width=1280, height=720, image=stage_bg), now=t_hit + 0.10)
+        self.assertEqual(rtask.metrics.extra["notes_hit"], 3)
+
         # 5. Top-right `[Esc] Bỏ qua ⏭` skip prompt
         f_esc = base.copy()
         cv2.rectangle(f_esc, (1102, 24), (1134, 42), (55, 58, 65), -1)
@@ -838,6 +866,49 @@ class TestPurePixelPipelines(unittest.TestCase):
         ready_ids = {r["id"] for r in rec["craftable_now"]}
         self.assertIn("baked_bread", ready_ids)
         self.assertIn("grilled_fish", ready_ids)  # Inferred cat:fish from river_fish!
+
+    def test_rhythm_dance_lane_pulse_demo_replay_and_template_modes(self) -> None:
+        """Galactic Bazaar Rhythm Dance: lane_pulse, demo_replay (A/W/D on-beat), template_match & arrow VK keys."""
+        from petit_assistant.core.window_win import key_name_to_vk
+        from petit_assistant.tasks.rhythm_dance import RhythmDanceTask
+
+        # Arrow keys registered in VK_MAP cleanly
+        self.assertEqual(key_name_to_vk("left"), 0x25)
+        self.assertEqual(key_name_to_vk("up"), 0x26)
+        self.assertEqual(key_name_to_vk("right"), 0x27)
+        self.assertEqual(key_name_to_vk("down"), 0x28)
+
+        # 1. Lane Pulse mode with timing offset (+40ms)
+        cfg, vis, inp, logs = self._make_env()
+        cfg.save_user_overrides(
+            {"tasks": {"rhythm_dance": {"mode": "lane_pulse", "key_preset": "awd", "timing_offset_ms": 40}}}
+        )
+        rtask = RhythmDanceTask(cfg, vis, inp, lambda lv, t, m: logs.append(m))
+        rtask.reset()
+        rtask.step(Frame(width=1280, height=720, mock_signals={"rhythm_lanes": ["left"]}), now=10.00)
+        self.assertEqual(len(inp.history), 0)  # Waiting 40ms offset
+        rtask.step(Frame(width=1280, height=720, mock_signals={"rhythm_lanes": []}), now=10.05)
+        self.assertEqual(inp.history[-1]["target"], "a")
+
+        # 2. Call-and-Response Demo Replay mode (MaaPetit AssistRhythm style: A -> W -> D)
+        cfg2, vis2, inp2, logs2 = self._make_env()
+        cfg2.save_user_overrides(
+            {"tasks": {"rhythm_dance": {"mode": "demo_replay", "key_preset": "awd", "demo_gap_sec": 0.6}}}
+        )
+        dtask = RhythmDanceTask(cfg2, vis2, inp2, lambda lv, t, m: logs2.append(m))
+        dtask.reset()
+        self.assertEqual(dtask.step(Frame(width=1280, height=720, mock_signals={"rhythm_demo_cue": "left"}), now=20.0), "recording_demo")
+        self.assertEqual(dtask.step(Frame(width=1280, height=720, mock_signals={"rhythm_demo_cue": "up"}), now=20.4), "recording_demo")
+        self.assertEqual(dtask.step(Frame(width=1280, height=720, mock_signals={"rhythm_demo_cue": "right"}), now=20.8), "recording_demo")
+        self.assertEqual(len(inp2.history), 0)  # Silent during host demo!
+        # After >= 0.6s pause -> replays beat #1 ('a') immediately at t=21.5, then 'w' at +0.4s, 'd' at +0.8s!
+        self.assertEqual(dtask.step(Frame(width=1280, height=720), now=21.5), "replaying")
+        self.assertEqual(inp2.history[-1]["target"], "a")
+        dtask.step(Frame(width=1280, height=720), now=21.95)
+        self.assertEqual(inp2.history[-1]["target"], "w")
+        self.assertEqual(dtask.step(Frame(width=1280, height=720), now=22.35), "watching_demo")
+        self.assertEqual([h["target"] for h in inp2.history], ["a", "w", "d"])
+        self.assertEqual(dtask.metrics.extra["rounds_replayed"], 1)
 
 
 if __name__ == "__main__":

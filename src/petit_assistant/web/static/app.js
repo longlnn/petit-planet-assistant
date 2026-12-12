@@ -222,6 +222,7 @@ async function startSelectedTask() {
   if (selectedQuickTask === "fishing") return saveAndStartFishing();
   if (selectedQuickTask === "cooking") return saveAndStartCooking();
   if (selectedQuickTask === "explore_assist") return saveAndStartExplore();
+  if (selectedQuickTask === "rhythm_dance") return saveAndStartRhythm();
   return startTask(selectedQuickTask || "fishing");
 }
 
@@ -294,6 +295,258 @@ async function saveAndStartExplore() {
     await startTask("explore_assist");
   } catch (err) {
     showToast("Không thể bật Trợ lý Thám hiểm: " + err.message);
+  }
+}
+
+// ---------- Rhythm Dance (Galactic Bazaar Beat & Boogie) Config & Inline Visual Zone Picker ----------
+const RHYTHM_DEFAULTS_3 = {
+  left: [0.365, 0.805, 0.052],
+  up: [0.500, 0.775, 0.052],
+  right: [0.635, 0.805, 0.052],
+};
+const RHYTHM_DEFAULTS_4 = {
+  left: [0.340, 0.805, 0.048],
+  up: [0.447, 0.805, 0.048],
+  down: [0.553, 0.805, 0.048],
+  right: [0.660, 0.805, 0.048],
+};
+const RHYTHM_DIFF_MAP = {
+  easy: { min_gap_ms: 180, hold_ms: 48, sensitivity: 0.52 },
+  medium: { min_gap_ms: 135, hold_ms: 38, sensitivity: 0.58 },
+  hard: { min_gap_ms: 95, hold_ms: 28, sensitivity: 0.64 },
+};
+const RHYTHM_LANE_COLORS = {
+  left: { stroke: "#4cc9f0", label: "A" },
+  up: { stroke: "#ffd154", label: "W" },
+  down: { stroke: "#72efdd", label: "S" },
+  right: { stroke: "#ff6b9d", label: "D" },
+};
+
+const rhythmCalibState = {
+  img: null,
+  pickLane: "left",
+  zones: { left: [...RHYTHM_DEFAULTS_3.left], up: [...RHYTHM_DEFAULTS_3.up], right: [...RHYTHM_DEFAULTS_3.right] },
+  wired: false,
+};
+
+function _rhythmIs4Key() {
+  const k = document.getElementById("rhythm-keys")?.value || "awd";
+  return k === "awsd" || k === "arrows4";
+}
+
+function _rhythmActiveLaneIds() {
+  return _rhythmIs4Key() ? ["left", "up", "down", "right"] : ["left", "up", "right"];
+}
+
+function _syncRhythmZoneButtons() {
+  const is4 = _rhythmIs4Key();
+  const downBtn = document.getElementById("btn-rlane-down");
+  if (downBtn) downBtn.classList.toggle("hidden", !is4);
+  for (const id of ["left", "up", "down", "right"]) {
+    const b = document.getElementById(`btn-rlane-${id}`);
+    if (!b) continue;
+    const active = rhythmCalibState.pickLane === id;
+    b.classList.toggle("btn-primary", active);
+    b.classList.toggle("btn-secondary", !active);
+  }
+  const badge = document.getElementById("rhythm-zones-badge");
+  if (badge) {
+    const ids = _rhythmActiveLaneIds();
+    badge.textContent = ids.map((k) => RHYTHM_LANE_COLORS[k].label).join(" / ") + " sẵn sàng";
+  }
+}
+
+function setRhythmPickLane(laneId) {
+  rhythmCalibState.pickLane = laneId;
+  _syncRhythmZoneButtons();
+  _redrawRhythmCanvas();
+}
+
+function _redrawRhythmCanvas() {
+  const canvas = document.getElementById("rhythm-calib-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (rhythmCalibState.img) {
+    canvas.width = rhythmCalibState.img.naturalWidth || 960;
+    canvas.height = rhythmCalibState.img.naturalHeight || 540;
+    ctx.drawImage(rhythmCalibState.img, 0, 0, canvas.width, canvas.height);
+  } else {
+    canvas.width = 960;
+    canvas.height = 540;
+    ctx.fillStyle = "#111522";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  const ids = _rhythmActiveLaneIds();
+  for (const id of ids) {
+    const spec = rhythmCalibState.zones[id] || (_rhythmIs4Key() ? RHYTHM_DEFAULTS_4[id] : RHYTHM_DEFAULTS_3[id]);
+    if (!spec) continue;
+    const cx = spec[0] * canvas.width;
+    const cy = spec[1] * canvas.height;
+    const rad = (spec[2] || 0.052) * canvas.width;
+    const meta = RHYTHM_LANE_COLORS[id];
+    const isPick = rhythmCalibState.pickLane === id;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.fillStyle = isPick ? "rgba(255, 209, 84, 0.22)" : "rgba(255, 255, 255, 0.10)";
+    ctx.fill();
+    ctx.lineWidth = isPick ? 4 : 2.5;
+    ctx.strokeStyle = meta.stroke;
+    ctx.stroke();
+    ctx.font = `bold ${Math.max(16, Math.round(rad * 0.65))}px sans-serif`;
+    ctx.fillStyle = meta.stroke;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(meta.label, cx, cy);
+    ctx.restore();
+  }
+}
+
+function _wireRhythmCanvas() {
+  const canvas = document.getElementById("rhythm-calib-canvas");
+  if (!canvas || rhythmCalibState.wired) return;
+  rhythmCalibState.wired = true;
+  canvas.addEventListener("click", (ev) => {
+    const rect = canvas.getBoundingClientRect();
+    const nx = Math.max(0.03, Math.min(0.97, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+    const ny = Math.max(0.03, Math.min(0.97, (ev.clientY - rect.top) / Math.max(1, rect.height)));
+    const lane = rhythmCalibState.pickLane || "left";
+    const oldRad = (rhythmCalibState.zones[lane] && rhythmCalibState.zones[lane][2]) || 0.052;
+    rhythmCalibState.zones[lane] = [Number(nx.toFixed(4)), Number(ny.toFixed(4)), Number(oldRad.toFixed(4))];
+
+    const ids = _rhythmActiveLaneIds();
+    const curIdx = ids.indexOf(lane);
+    const nextLane = curIdx >= 0 && curIdx < ids.length - 1 ? ids[curIdx + 1] : ids[0];
+    const statusEl = document.getElementById("rhythm-calib-status");
+    if (statusEl) {
+      statusEl.textContent = `✅ Đã chấm ô ${RHYTHM_LANE_COLORS[lane].label} tại (${(nx * 100).toFixed(1)}%, ${(ny * 100).toFixed(1)}%). Tiếp theo click ô ${RHYTHM_LANE_COLORS[nextLane].label} hoặc bấm "💾 Lưu vị trí A / W / D".`;
+    }
+    rhythmCalibState.pickLane = nextLane;
+    _syncRhythmZoneButtons();
+    _redrawRhythmCanvas();
+  });
+}
+
+function toggleRhythmCalib(forceOpen = null) {
+  const box = document.getElementById("rhythm-calib-box");
+  if (!box) return;
+  const open = forceOpen === null ? box.classList.contains("hidden") : Boolean(forceOpen);
+  box.classList.toggle("hidden", !open);
+  if (open) {
+    _wireRhythmCanvas();
+    _syncRhythmZoneButtons();
+    _redrawRhythmCanvas();
+  }
+}
+
+async function captureRhythmPreview(switchToGame = true) {
+  const statusEl = document.getElementById("rhythm-calib-status");
+  if (statusEl) {
+    statusEl.textContent = switchToGame
+      ? "⏳ Đang chuyển sang Petit Planet để chụp sân khấu Chợ Ngân Hà..."
+      : "⏳ Đang chụp nhanh cửa sổ game...";
+  }
+  _wireRhythmCanvas();
+  try {
+    const resp = await fetch(`/api/preview.jpg?switch=${switchToGame ? 1 : 0}&delay=${switchToGame ? 0.35 : 0}&t=${Date.now()}`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    const objUrl = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(objUrl);
+      rhythmCalibState.img = img;
+      rhythmCalibState.pickLane = "left";
+      _syncRhythmZoneButtons();
+      _redrawRhythmCanvas();
+      if (statusEl) {
+        statusEl.textContent = `📸 Đã chụp sân khấu (${img.naturalWidth}×${img.naturalHeight}). Click lần lượt vào tâm ô A → W → D rồi bấm "💾 Lưu vị trí A / W / D"!`;
+      }
+    };
+    img.src = objUrl;
+  } catch (err) {
+    if (statusEl) statusEl.textContent = "❌ Chụp thất bại: " + err.message;
+    showToast("Lỗi chụp màn hình sân khấu: " + err.message);
+  }
+}
+
+async function resetRhythmZones() {
+  const defs = _rhythmIs4Key() ? RHYTHM_DEFAULTS_4 : RHYTHM_DEFAULTS_3;
+  rhythmCalibState.zones = {};
+  for (const [k, v] of Object.entries(defs)) rhythmCalibState.zones[k] = [...v];
+  _syncRhythmZoneButtons();
+  _redrawRhythmCanvas();
+  await saveRhythmConfig(false);
+}
+
+function onRhythmKeysChange() {
+  if (_rhythmIs4Key() && !rhythmCalibState.zones.down) {
+    rhythmCalibState.zones.down = [...RHYTHM_DEFAULTS_4.down];
+  }
+  _syncRhythmZoneButtons();
+  _redrawRhythmCanvas();
+  saveRhythmConfig(false);
+}
+
+function onRhythmDiffChange() {
+  const diff = document.getElementById("rhythm-diff")?.value || "medium";
+  const prof = RHYTHM_DIFF_MAP[diff] || RHYTHM_DIFF_MAP.medium;
+  const sensEl = document.getElementById("rhythm-sens");
+  if (sensEl) sensEl.value = prof.sensitivity;
+  saveRhythmConfig(false);
+}
+
+async function saveRhythmConfig(silent = false) {
+  try {
+    const mode = document.getElementById("rhythm-mode")?.value || "lane_pulse";
+    const keyPreset = document.getElementById("rhythm-keys")?.value || "awd";
+    const diff = document.getElementById("rhythm-diff")?.value || "medium";
+    const prof = RHYTHM_DIFF_MAP[diff] || RHYTHM_DIFF_MAP.medium;
+    const sens = Number(document.getElementById("rhythm-sens")?.value);
+    const offsetMs = Number(document.getElementById("rhythm-offset")?.value);
+    const autoCont = document.getElementById("rhythm-auto-continue")?.checked !== false;
+    const zonesPayload = {};
+    for (const id of _rhythmActiveLaneIds()) {
+      const defs = _rhythmIs4Key() ? RHYTHM_DEFAULTS_4 : RHYTHM_DEFAULTS_3;
+      zonesPayload[id] = rhythmCalibState.zones[id] || defs[id];
+    }
+    const res = await api("/api/config", {
+      method: "POST",
+      body: JSON.stringify({
+        tasks: {
+          rhythm_dance: {
+            mode,
+            key_preset: keyPreset,
+            difficulty: diff,
+            sensitivity: Number.isFinite(sens) ? Math.max(0.15, Math.min(0.92, sens)) : prof.sensitivity,
+            min_gap_ms: prof.min_gap_ms,
+            hold_ms: prof.hold_ms,
+            timing_offset_ms: Number.isFinite(offsetMs) ? Math.max(-100, Math.min(150, Math.round(offsetMs))) : 0,
+            auto_continue: autoCont,
+            lane_zones: zonesPayload,
+          },
+        },
+      }),
+    });
+    if (res && res.config) state.config = res.config;
+    _syncRhythmZoneButtons();
+    if (!silent) {
+      showToast(`✅ Đã lưu Nhảy nhịp điệu (${keyPreset.toUpperCase()} · ${diff})`);
+    }
+    return true;
+  } catch (err) {
+    if (!silent) showToast("Lỗi lưu Nhảy nhịp điệu: " + err.message);
+    else throw err;
+    return false;
+  }
+}
+
+async function saveAndStartRhythm() {
+  try {
+    await saveRhythmConfig(true);
+    await startTask("rhythm_dance");
+  } catch (err) {
+    showToast("Không thể bật Nhảy nhịp điệu: " + err.message);
   }
 }
 
@@ -1165,6 +1418,24 @@ async function loadConfig() {
     document.getElementById("cook-stop-static").checked = ck.stop_on_static_screen !== false;
   }
   renderDishGallery();
+  // Sync Rhythm Dance (Galactic Bazaar) controls & calibrated lane zones
+  const rd = state.config.tasks?.rhythm_dance || {};
+  if (document.getElementById("rhythm-mode")) {
+    document.getElementById("rhythm-mode").value = rd.mode || "lane_pulse";
+    document.getElementById("rhythm-keys").value = rd.key_preset || "awd";
+    document.getElementById("rhythm-diff").value = rd.difficulty || "medium";
+    document.getElementById("rhythm-sens").value = rd.sensitivity ?? 0.58;
+    document.getElementById("rhythm-offset").value = rd.timing_offset_ms ?? 0;
+    document.getElementById("rhythm-auto-continue").checked = rd.auto_continue !== false;
+    const savedZones = rd.lane_zones && typeof rd.lane_zones === "object" ? rd.lane_zones : null;
+    if (savedZones) {
+      rhythmCalibState.zones = {};
+      for (const [k, v] of Object.entries(savedZones)) {
+        if (Array.isArray(v) && v.length >= 2) rhythmCalibState.zones[k] = v.map(Number);
+      }
+    }
+    _syncRhythmZoneButtons();
+  }
   // Sync MaaFramework Engine controls
   const mf = state.config.maafw || {};
   if (document.getElementById("maafw-screencap-method")) {

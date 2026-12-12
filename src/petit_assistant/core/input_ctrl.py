@@ -423,9 +423,10 @@ class WindowsSendInputController(InputController):
             return
         vk = key_name_to_vk(b)
         scan = _user32.MapVirtualKeyW(vk, 0)
+        flags = KEYEVENTF_SCANCODE | (KEYEVENTF_EXTENDEDKEY if b in ("left", "up", "right", "down", "insert") else 0)
         inp = _INPUT(
             type=INPUT_KEYBOARD,
-            union=_INPUT_UNION(ki=_KEYBDINPUT(wVk=0, wScan=scan, dwFlags=KEYEVENTF_SCANCODE)),
+            union=_INPUT_UNION(ki=_KEYBDINPUT(wVk=0, wScan=scan, dwFlags=flags)),
         )
         self._send_input(inp)
 
@@ -441,11 +442,12 @@ class WindowsSendInputController(InputController):
             return
         vk = key_name_to_vk(b)
         scan = _user32.MapVirtualKeyW(vk, 0)
+        flags = KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP | (
+            KEYEVENTF_EXTENDEDKEY if b in ("left", "up", "right", "down", "insert") else 0
+        )
         inp = _INPUT(
             type=INPUT_KEYBOARD,
-            union=_INPUT_UNION(
-                ki=_KEYBDINPUT(wVk=0, wScan=scan, dwFlags=KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP)
-            ),
+            union=_INPUT_UNION(ki=_KEYBDINPUT(wVk=0, wScan=scan, dwFlags=flags)),
         )
         self._send_input(inp)
 

@@ -19,7 +19,7 @@
     "hud_corner": "top-center",
     "sound_enabled": true,
     "hide_to_tray_on_close": true,
-    "hud_tasks": ["fishing", "cooking", "explore_assist"]
+    "hud_tasks": ["fishing", "cooking", "explore_assist", "rhythm_dance"]
   },
   "auto_eat": {
     "enabled": true,
@@ -242,6 +242,24 @@
       "template_threshold": 0.60,
       "pickup_cooldown_sec": 0.09,
       "route_loop": false
+    },
+    "rhythm_dance": {
+      "enabled": true,
+      "mode": "lane_pulse",
+      "difficulty": "medium",
+      "key_preset": "awd",
+      "sensitivity": 0.58,
+      "min_gap_ms": 135,
+      "hold_ms": 38,
+      "timing_offset_ms": 0,
+      "demo_gap_sec": 0.75,
+      "template_threshold": 0.72,
+      "auto_continue": true,
+      "lane_zones": {
+        "left": [0.365, 0.805, 0.052],
+        "up": [0.500, 0.775, 0.052],
+        "right": [0.635, 0.805, 0.052]
+      }
     }
   }
 }

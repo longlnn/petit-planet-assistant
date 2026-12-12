@@ -63,6 +63,10 @@ VK_MAP: dict[str, int] = {
     "prtsc": 0x2C,
     "insert": 0x2D,
     "pause": 0x13,
+    "left": 0x25,
+    "up": 0x26,
+    "right": 0x27,
+    "down": 0x28,
 }
 for _ch in "abcdefghijklmnopqrstuvwxyz":
     VK_MAP[_ch] = ord(_ch.upper())
