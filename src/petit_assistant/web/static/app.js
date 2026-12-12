@@ -769,7 +769,8 @@ async function saveUnoConfig(silent = false) {
     const autoPlay = document.getElementById("uno-autoplay")?.checked !== false;
     const allowStack = document.getElementById("uno-stack")?.checked !== false;
     const autoShout = document.getElementById("uno-shout")?.checked !== false;
-    const dblClick = Boolean(document.getElementById("uno-dblclick")?.checked);
+    const playGesture = document.getElementById("uno-play-gesture")?.value || "drag_to_discard";
+    const dragMs = Number(document.getElementById("uno-drag-ms")?.value);
     const delay = Number(document.getElementById("uno-delay")?.value);
     const res = await api("/api/config", {
       method: "POST",
@@ -782,7 +783,9 @@ async function saveUnoConfig(silent = false) {
             auto_play: autoPlay,
             allow_stack_draw: allowStack,
             auto_shout_uno: autoShout,
-            double_click_play: dblClick,
+            play_gesture: playGesture,
+            drag_duration_ms: Number.isFinite(dragMs) ? Math.max(140, Math.min(900, Math.round(dragMs))) : 340,
+            double_click_play: playGesture === "double_click",
             turn_delay_sec: Number.isFinite(delay) ? Math.max(0.4, Math.min(4.0, delay)) : 1.2,
             table_points: unoCalibState.points,
           },
@@ -1740,7 +1743,13 @@ async function loadConfig() {
     document.getElementById("uno-autoplay").checked = un.auto_play !== false;
     document.getElementById("uno-stack").checked = un.allow_stack_draw !== false;
     document.getElementById("uno-shout").checked = un.auto_shout_uno !== false;
-    document.getElementById("uno-dblclick").checked = Boolean(un.double_click_play);
+    const gestureVal = un.play_gesture || (un.double_click_play ? "double_click" : "drag_to_discard");
+    if (document.getElementById("uno-play-gesture")) {
+      document.getElementById("uno-play-gesture").value = gestureVal;
+    }
+    if (document.getElementById("uno-drag-ms")) {
+      document.getElementById("uno-drag-ms").value = un.drag_duration_ms ?? 340;
+    }
     document.getElementById("uno-delay").value = un.turn_delay_sec ?? 1.2;
     if (un.table_points && typeof un.table_points === "object") {
       for (const k of UNO_PT_ORDER) {

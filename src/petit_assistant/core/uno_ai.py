@@ -64,7 +64,7 @@ DEFAULT_UNO_POINTS: dict[str, list[float]] = {
     "color_green": [0.445, 0.540],  # Wild picker Green quadrant
     "color_blue": [0.555, 0.540],   # Wild picker Blue quadrant
 }
-DEFAULT_HAND_ROI: list[float] = [0.16, 0.72, 0.68, 0.25]
+DEFAULT_HAND_ROI: list[float] = [0.12, 0.68, 0.76, 0.31]
 
 
 @dataclass

@@ -234,6 +234,67 @@ class InputController(ABC):
         time.sleep(0.060 if fast else 0.095)
         self._raw_up(button)
 
+    def drag_from_to(
+        self,
+        start_x: int,
+        start_y: int,
+        end_x: int,
+        end_y: int,
+        button: str = "mouse_left",
+        *,
+        duration_ms: int = 340,
+        steps: int = 16,
+        park_after: tuple[int, int] | None = None,
+    ) -> None:
+        """Smoothly grab at (start_x, start_y), drag to (end_x, end_y), and release (Unity UI drag-friendly)."""
+        sx, sy = int(start_x), int(start_y)
+        ex, ey = int(end_x), int(end_y)
+        dur_ms = max(120, min(1200, int(duration_ms)))
+        n_steps = max(4, min(40, int(steps)))
+        self._last_action_ts = time.monotonic()
+        self._record(
+            "drag_from_to",
+            button,
+            x=sx,
+            y=sy,
+            end_x=ex,
+            end_y=ey,
+            duration_ms=dur_ms,
+            steps=n_steps,
+        )
+        if self.dry_run:
+            return
+        # 1. Hover & micro-nudge so Unity EventSystem registers PointerEnter / lifts the card
+        self._raw_move(sx, sy)
+        time.sleep(0.045)
+        self._raw_move_relative(1, 0)
+        time.sleep(0.018)
+        self._raw_move_relative(-1, 0)
+        time.sleep(0.032)
+
+        # 2. Press & hold left mouse button, drag smoothly with ease-out curve, then release safely
+        self._raw_down(button)
+        self.held_inputs.add(button)
+        try:
+            time.sleep(0.080)
+            step_sleep = (dur_ms / 1000.0) / float(n_steps)
+            for idx in range(1, n_steps + 1):
+                frac = idx / float(n_steps)
+                # Quadratic ease-out: quick initial pull past Unity pixelDragThreshold, gentle drop-in
+                eased = 1.0 - (1.0 - frac) * (1.0 - frac)
+                cx = int(round(sx + (ex - sx) * eased))
+                cy = int(round(sy + (ey - sy) * eased))
+                self._raw_move(cx, cy)
+                time.sleep(step_sleep)
+            time.sleep(0.075)
+        finally:
+            self._raw_up(button)
+            self.held_inputs.discard(button)
+
+        if park_after is not None:
+            time.sleep(0.045)
+            self._raw_move(int(park_after[0]), int(park_after[1]))
+
     def aim_and_cast(
         self,
         screen_x: int,

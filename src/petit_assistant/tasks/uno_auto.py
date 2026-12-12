@@ -91,13 +91,59 @@ class UnoAutoTask(BaseTask):
             except TypeError:
                 self.input_ctrl.click_at(sx, sy)
 
+    def _play_card_gesture(
+        self,
+        frame: Frame,
+        sx: int,
+        sy: int,
+        pts: dict[str, list[float]],
+        *,
+        gesture: str,
+        drag_duration_ms: int,
+    ) -> str:
+        """Execute card play gesture: drag_to_discard (default for Petit Planet Amira), drag_up, double_click, or click."""
+        g = str(gesture or "drag_to_discard").strip().lower()
+        if g in ("drag_to_discard", "drag_up"):
+            if g == "drag_up":
+                ex = sx
+                ey = max(int(frame.to_screen(0, frame.height * 0.20)[1]), int(sy - round(frame.height * 0.34)))
+            else:
+                dx_n, dy_n = pts.get("discard", DEFAULT_UNO_POINTS["discard"])[:2]
+                ex, ey = frame.to_screen(frame.width * dx_n, frame.height * dy_n)
+                # Ensure meaningful upward drag (>= 24% frame height) even if discard anchor is low
+                min_up_y = int(sy - round(frame.height * 0.24))
+                if ey > min_up_y:
+                    ey = max(int(frame.to_screen(0, frame.height * 0.22)[1]), min_up_y)
+            park_xy = frame.to_screen(frame.width * 0.86, frame.height * 0.45)
+            if hasattr(self.input_ctrl, "drag_from_to"):
+                self.input_ctrl.drag_from_to(
+                    sx,
+                    sy,
+                    ex,
+                    ey,
+                    duration_ms=drag_duration_ms,
+                    steps=16,
+                    park_after=park_xy,
+                )
+            else:
+                self._click_screen(sx, sy, double_click=False)
+            return f"kéo bài ({sx}, {sy}) → ({ex}, {ey})"
+
+        if g == "double_click":
+            self._click_screen(sx, sy, double_click=True)
+            return f"nhấp đúp ({sx}, {sy})"
+
+        self._click_screen(sx, sy, double_click=False)
+        return f"click ({sx}, {sy})"
+
     def _execute_decision(
         self,
         frame: Frame,
         decision: UnoDecision,
         pts: dict[str, list[float]],
         *,
-        double_click_play: bool,
+        play_gesture: str,
+        drag_duration_ms: int,
     ) -> str:
         if decision.action == "pick_color":
             target_c = self._pending_wild_color or decision.wild_color or "red"
@@ -139,12 +185,29 @@ class UnoAutoTask(BaseTask):
         if decision.action == "play":
             if decision.card is not None and decision.card.center is not None:
                 sx, sy = frame.to_screen(decision.card.center[0], decision.card.center[1])
-                self._click_screen(sx, sy, double_click=double_click_play)
-                xy = (sx, sy)
+                action_desc = self._play_card_gesture(
+                    frame,
+                    sx,
+                    sy,
+                    pts,
+                    gesture=play_gesture,
+                    drag_duration_ms=drag_duration_ms,
+                )
                 if decision.card.color == "wild" or decision.card.value in ("wild", "+4"):
                     self._pending_wild_color = decision.wild_color
             elif decision.click_norm is not None:
-                xy = self._click_norm(frame, decision.click_norm[0], decision.click_norm[1], double_click=double_click_play)
+                sx, sy = frame.to_screen(
+                    frame.width * decision.click_norm[0],
+                    frame.height * decision.click_norm[1],
+                )
+                action_desc = self._play_card_gesture(
+                    frame,
+                    sx,
+                    sy,
+                    pts,
+                    gesture=play_gesture,
+                    drag_duration_ms=drag_duration_ms,
+                )
                 self._pending_wild_color = decision.wild_color
             else:
                 return "watching"
@@ -153,7 +216,7 @@ class UnoAutoTask(BaseTask):
             self.metrics.actions_performed += 1
             self.metrics.cycles_completed = self._cards_played
             self.metrics.extra["cards_played"] = self._cards_played
-            self.metrics.last_action = f"🃏 {decision.reason} · click {xy}"
+            self.metrics.last_action = f"🃏 {decision.reason} · {action_desc}"
             self.log("info", self.metrics.last_action)
             return "played_card"
 
@@ -167,7 +230,12 @@ class UnoAutoTask(BaseTask):
         allow_stack = bool(cfg.get("allow_stack_draw", True))
         auto_shout = bool(cfg.get("auto_shout_uno", True))
         auto_play = bool(cfg.get("auto_play", True))
-        double_click_play = bool(cfg.get("double_click_play", False))
+        raw_gesture = str(cfg.get("play_gesture", "")).strip().lower()
+        if raw_gesture in ("drag_to_discard", "drag_up", "double_click", "click"):
+            play_gesture = raw_gesture
+        else:
+            play_gesture = "double_click" if bool(cfg.get("double_click_play", False)) else "drag_to_discard"
+        drag_duration_ms = max(140, min(1000, int(cfg.get("drag_duration_ms", 340))))
         turn_delay = max(0.35, min(5.0, float(cfg.get("turn_delay_sec", 1.2))))
         use_ocr = bool(cfg.get("use_ocr", True))
         pts = self._table_points()
@@ -237,7 +305,13 @@ class UnoAutoTask(BaseTask):
             self.prev_frame = frame
             return self.state
 
-        new_state = self._execute_decision(frame, decision, pts, double_click_play=double_click_play)
+        new_state = self._execute_decision(
+            frame,
+            decision,
+            pts,
+            play_gesture=play_gesture,
+            drag_duration_ms=drag_duration_ms,
+        )
         if new_state != "watching":
             self._last_action_ts = ts
         self.state = new_state

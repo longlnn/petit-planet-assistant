@@ -293,6 +293,8 @@
       "allow_stack_draw": true,
       "auto_shout_uno": true,
       "auto_play": true,
+      "play_gesture": "drag_to_discard",
+      "drag_duration_ms": 340,
       "double_click_play": false,
       "use_ocr": true,
       "turn_delay_sec": 1.2,
@@ -307,7 +309,7 @@
         "color_green": [0.445, 0.540],
         "color_blue": [0.555, 0.540]
       },
-      "hand_roi": [0.16, 0.72, 0.68, 0.25]
+      "hand_roi": [0.12, 0.68, 0.76, 0.31]
     }
   }
 }

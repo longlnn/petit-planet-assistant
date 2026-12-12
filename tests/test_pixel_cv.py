@@ -804,8 +804,13 @@ class TestPurePixelPipelines(unittest.TestCase):
         utask = UnoAutoTask(cfg_u, vis_u, inp_u, lambda lv, t, m: logs_u.append(m))
         utask.reset()
         self.assertEqual(utask.step(Frame(width=1280, height=720, image=uno_tbl), now=600.0), "played_card")
-        self.assertLess(abs(inp_u.history[-1]["x"] - 598), 12)
-        self.assertLess(abs(inp_u.history[-1]["y"] - 605), 12)
+        last_drag = inp_u.history[-1]
+        self.assertEqual(last_drag["action"], "drag_from_to")
+        self.assertLess(abs(last_drag["x"] - 598), 12)
+        self.assertLess(abs(last_drag["y"] - 605), 12)
+        self.assertLess(abs(last_drag["end_x"] - 685), 12)
+        self.assertLess(abs(last_drag["end_y"] - 328), 12)
+        self.assertNotIn("mouse_left", inp_u.held_inputs)
 
         # Wild 4-color picker overlay detection on real BGR
         uno_pick = uno_tbl.copy()
@@ -1129,9 +1134,9 @@ class TestPurePixelPipelines(unittest.TestCase):
         )
         self.assertEqual(ai.decide(table_shout, auto_shout_uno=True).action, "shout_uno")
 
-        # 4. UnoAutoTask end-to-end: Wild play remembers best color (Green), next turn clicks Green picker!
+        # 4. UnoAutoTask end-to-end: default drag_to_discard drags card smoothly up to discard pile!
         cfg, vis, inp, logs = self._make_env()
-        cfg.save_user_overrides({"tasks": {"uno_auto": {"turn_delay_sec": 0.5, "auto_play": True}}})
+        cfg.save_user_overrides({"tasks": {"uno_auto": {"turn_delay_sec": 0.5, "auto_play": True, "drag_duration_ms": 140}}})
         utask = UnoAutoTask(cfg, vis, inp, lambda lv, t, m: logs.append(m))
         utask.reset()
         f_wild = Frame(
@@ -1150,7 +1155,14 @@ class TestPurePixelPipelines(unittest.TestCase):
             },
         )
         self.assertEqual(utask.step(f_wild, now=100.0), "played_card")
-        self.assertEqual((inp.history[-1]["x"], inp.history[-1]["y"]), (500, 620))
+        drag_act = inp.history[-1]
+        self.assertEqual(drag_act["action"], "drag_from_to")
+        self.assertEqual((drag_act["x"], drag_act["y"]), (500, 620))
+        self.assertEqual(
+            (drag_act["end_x"], drag_act["end_y"]),
+            (int(round(1280 * DEFAULT_UNO_POINTS["discard"][0])), int(round(720 * DEFAULT_UNO_POINTS["discard"][1]))),
+        )
+        self.assertNotIn("mouse_left", inp.held_inputs)
         self.assertEqual(utask._pending_wild_color, "green")
 
         # Cooldown active within 0.5s -> skips clicking
@@ -1168,7 +1180,15 @@ class TestPurePixelPipelines(unittest.TestCase):
         exp_gy = int(round(720 * DEFAULT_UNO_POINTS["color_green"][1]))
         self.assertEqual((inp.history[-1]["x"], inp.history[-1]["y"]), (exp_gx, exp_gy))
 
-        # 5. Advisor-only mode (auto_play=False): computes advice without clicking!
+        # 4b. Straight vertical `drag_up` gesture drags directly upward from card center
+        cfg.save_user_overrides({"tasks": {"uno_auto": {"play_gesture": "drag_up", "turn_delay_sec": 0.4, "drag_duration_ms": 140}}})
+        self.assertEqual(utask.step(f_wild, now=101.2), "played_card")
+        up_act = inp.history[-1]
+        self.assertEqual(up_act["action"], "drag_from_to")
+        self.assertEqual(up_act["end_x"], 500)
+        self.assertLess(up_act["end_y"], 400)
+
+        # 5. Advisor-only mode (auto_play=False): computes advice without clicking or dragging!
         cfg.save_user_overrides({"tasks": {"uno_auto": {"auto_play": False, "turn_delay_sec": 0.4}}})
         before_clicks = len(inp.history)
         self.assertEqual(utask.step(f_wild, now=102.0), "advising")

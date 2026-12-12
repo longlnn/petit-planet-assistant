@@ -688,7 +688,7 @@
                   <h3>🃏 AI Phân tích &amp; Tự đánh bài UNO (Amira)</h3>
                   <span class="hint-tag">AI Chiến thuật + Gemini Vision · Luật Amira (+2/+4) · Tự hô UNO</span>
                 </div>
-                <p class="desc">Tự động đọc lá bài giữa bàn &amp; bài trên tay tại <strong>Bàn Bài Amira (Chợ Ngân Hà)</strong>, phân tích nước đi tối ưu theo luật UNO (giữ Wild/Đổi màu hợp lý, xả số lớn, đổi sang màu chủ lực, cộng dồn <code>+2/+4</code>, tự bấm hô <strong>UNO/Amira</strong> khi còn 1 lá) và tự động click đánh bài.</p>
+                <p class="desc">Tự động đọc lá bài giữa bàn &amp; bài trên tay tại <strong>Bàn Bài Amira (Chợ Ngân Hà)</strong>, phân tích nước đi tối ưu theo luật UNO (giữ Wild/Đổi màu hợp lý, xả số lớn, đổi sang màu chủ lực, cộng dồn <code>+2/+4</code>, tự bấm hô <strong>UNO/Amira</strong> khi còn 1 lá) và <strong>tự động giữ chuột kéo lá bài lên giữa bàn để đánh</strong>.</p>
 
                 <!-- INLINE VISUAL TABLE POINT PICKER -->
                 <div class="dish-picker-box">
@@ -785,11 +785,25 @@
                   </div>
                   <div class="setting-row">
                     <div class="setting-label">
-                      <span>🖱️ Nhấp đúp (Double-Click) để đánh bài</span>
-                      <span class="setting-sub">Bật nếu bàn bài yêu cầu click 1 lần nhấc bài + click lần 2 xác nhận đánh</span>
+                      <span>✋ Thao tác đánh bài</span>
+                      <span class="setting-sub">Petit Planet Amira yêu cầu nhấn giữ &amp; kéo bài lên bàn để tung lá</span>
                     </div>
                     <div class="setting-ctrl">
-                      <label class="mp-switch"><input type="checkbox" id="uno-dblclick" onchange="saveUnoConfig()" /></label>
+                      <select id="uno-play-gesture" onchange="saveUnoConfig()">
+                        <option value="drag_to_discard">🖐️ Kéo bài lên giữa bàn (Mặc định · Amira)</option>
+                        <option value="drag_up">⬆️ Kéo thẳng bài lên trên</option>
+                        <option value="double_click">🖱️ Nhấp đúp (Double-Click)</option>
+                        <option value="click">👆 Click 1 lần</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>⚡ Thời gian kéo bài lên bàn (ms)</span>
+                      <span class="setting-sub">Mặc định 340ms mượt như tay người; tăng 420–500ms nếu game lag</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="number" id="uno-drag-ms" value="340" min="140" max="900" step="20" onchange="saveUnoConfig()" />
                     </div>
                   </div>
                   <div class="setting-row">
