@@ -910,6 +910,104 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual([h["target"] for h in inp2.history], ["a", "w", "d"])
         self.assertEqual(dtask.metrics.extra["rounds_replayed"], 1)
 
+    def test_wood_chopping_hold_f_vacuum_orchard_grid_and_explore_hold_pickup(self) -> None:
+        """WoodChoppingTask: 3 axe swings -> non-blocking Hold [F] vacuum (plus extra pass if drop remains) + grid + Explore Hold-F."""
+        from petit_assistant.tasks.wood_chopping import WoodChoppingTask
+
+        # 1. Spot Assist: 3 swings -> settle -> hold_start('f') for 1.1s -> extra vacuum when [F] still visible -> next tree!
+        cfg, vis, inp, logs = self._make_env()
+        cfg.save_user_overrides(
+            {
+                "tasks": {
+                    "wood_chop": {
+                        "mode": "spot_assist",
+                        "swings_per_tree": 3,
+                        "swing_interval_sec": 0.5,
+                        "drop_settle_sec": 0.2,
+                        "hold_pickup_ms": 1100,
+                        "auto_extra_vacuum": True,
+                        "target_trees": 1,
+                    }
+                }
+            }
+        )
+        wtask = WoodChoppingTask(cfg, vis, inp, lambda lv, t, m: logs.append(m))
+        wtask.reset()
+        t = 50.0
+        f_plain = Frame(width=1280, height=720)
+        self.assertEqual(wtask.step(f_plain, now=t), "chopping")
+        t += 0.55
+        self.assertEqual(wtask.step(f_plain, now=t), "chopping")
+        t += 0.55
+        self.assertEqual(wtask.step(f_plain, now=t), "vacuum_settle")
+        self.assertEqual(wtask.metrics.extra["total_swings"], 3)
+        # Settle 0.25s -> starts holding F (`hold_start('f')`)
+        t += 0.25
+        self.assertEqual(wtask.step(f_plain, now=t), "vacuum_pickup")
+        self.assertIn("f", inp.held_inputs)
+        # Mid-hold (0.5s < 1.1s): still holding F cleanly!
+        t += 0.5
+        self.assertEqual(wtask.step(f_plain, now=t), "vacuum_pickup")
+        self.assertIn("f", inp.held_inputs)
+        # Finish 1.15s hold while `[F]` pickup prompt is STILL visible -> triggers smart 2nd Hold-F vacuum pass!
+        t += 0.65
+        f_still_drop = Frame(width=1280, height=720, mock_signals={"pixel_pickup": True})
+        self.assertEqual(wtask.step(f_still_drop, now=t), "vacuum_pickup")
+        self.assertIn("f", inp.held_inputs)
+        # Finish 2nd Hold-F vacuum -> releases F and completes target_trees=1!
+        t += 0.90
+        self.assertEqual(wtask.step(f_plain, now=t), "completed")
+        self.assertNotIn("f", inp.held_inputs)
+        self.assertEqual(wtask.metrics.extra["trees_chopped"], 1)
+        self.assertEqual(wtask.metrics.extra["vacuum_pickups"], 2)
+
+        # 2. Orchard Grid (2x1): chops tree #1 -> moves right (`d`) -> chops tree #2 -> completes!
+        cfg_g, vis_g, inp_g, logs_g = self._make_env()
+        cfg_g.save_user_overrides(
+            {
+                "tasks": {
+                    "wood_chop": {
+                        "mode": "orchard_grid",
+                        "swings_per_tree": 1,
+                        "drop_settle_sec": 0.1,
+                        "hold_pickup_ms": 400,
+                        "auto_extra_vacuum": False,
+                        "grid_cols": 2,
+                        "grid_rows": 1,
+                    }
+                }
+            }
+        )
+        gtask = WoodChoppingTask(cfg_g, vis_g, inp_g, lambda lv, t, m: logs_g.append(m))
+        gtask.reset()
+        t = 100.0
+        self.assertEqual(gtask.step(f_plain, now=t), "vacuum_settle")
+        t += 0.15
+        self.assertEqual(gtask.step(f_plain, now=t), "vacuum_pickup")
+        t += 0.45
+        self.assertEqual(gtask.step(f_plain, now=t), "moving_next")
+        t += 0.10
+        self.assertEqual(gtask.step(f_plain, now=t), "chopping")
+        self.assertEqual(inp_g.history[-1]["target"], "d")
+        t += 0.10
+        self.assertEqual(gtask.step(f_plain, now=t), "vacuum_settle")
+        t += 0.15
+        self.assertEqual(gtask.step(f_plain, now=t), "vacuum_pickup")
+        t += 0.45
+        self.assertEqual(gtask.step(f_plain, now=t), "completed")
+        self.assertEqual(gtask.metrics.extra["trees_chopped"], 2)
+
+        # 3. Explore Assist optional Hold-F multi-pickup mode sends long press (`hold_ms=900`)
+        cfg_e, vis_e, inp_e, logs_e = self._make_env()
+        cfg_e.save_user_overrides(
+            {"tasks": {"explore_assist": {"hold_pickup_enabled": True, "hold_pickup_ms": 900}}}
+        )
+        etask = ExploreAssistTask(cfg_e, vis_e, inp_e, lambda lv, t, m: logs_e.append(m))
+        etask.reset()
+        self.assertEqual(etask.step(f_still_drop, now=200.0), "picked")
+        self.assertEqual(inp_e.history[-1]["target"], "f")
+        self.assertEqual(inp_e.history[-1]["hold_ms"], 900)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -29,7 +29,7 @@
           <input type="checkbox" id="dry-run-toggle" checked />
           <span id="dry-run-label">Dry-Run (An toàn)</span>
         </label>
-        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.40</button>
+        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.41</button>
         <button id="btn-theme-toggle" class="icon-btn" onclick="toggleTheme()" title="Chuyển giao diện Sáng / Tối">☀️</button>
         <button id="btn-hide-tray" class="icon-btn" onclick="hideToTray()" title="Ẩn bảng hệ thống xuống khay (nhấp chuột phải biểu tượng dưới khay -> Open để mở lại)">🗕 Ẩn khay</button>
         <button id="btn-shutdown" class="icon-btn icon-btn-danger" title="End Task toàn bộ ứng dụng, HUD và đóng cửa sổ app">⏻ Tắt hẳn</button>
@@ -54,7 +54,7 @@
               <div class="mode-strip-head">
                 <div class="section-label">
                   <span>Chế độ tự động</span>
-                  <span class="kbd-hint" id="f7-count-badge">F7: 4/4 mục</span>
+                  <span class="kbd-hint" id="f7-count-badge">F7: 5/5 mục</span>
                 </div>
                 <span class="muted" style="font-size:11.5px;">Tick ô trái để ghim vào HUD &amp; xoay nhanh bằng phím <code>F7</code></span>
               </div>
@@ -85,6 +85,13 @@
                   <button class="mode-pill" data-mode-pick="rhythm_dance" onclick="selectQuickTask('rhythm_dance')">
                     <span class="mode-name">💃 Nhảy nhịp điệu</span>
                     <span class="badge badge-mini" id="state-rhythm_dance">idle</span>
+                  </button>
+                </div>
+                <div class="mode-row">
+                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="wood_chop" checked onchange="saveHudTasks()" /></label>
+                  <button class="mode-pill" data-mode-pick="wood_chop" onclick="selectQuickTask('wood_chop')">
+                    <span class="mode-name">🪓 Chặt gỗ &amp; Hút nhặt</span>
+                    <span class="badge badge-mini" id="state-wood_chop">idle</span>
                   </button>
                 </div>
               </div>
@@ -375,6 +382,13 @@
                     <div class="setting-ctrl"><label class="mp-switch"><input type="checkbox" id="exp-pickup-all" checked onchange="saveExploreConfig()" /></label></div>
                   </div>
                   <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🧲 Nhấn GIỮ phím <code>F</code> để hút nhiều vật phẩm cùng lúc</span>
+                      <span class="setting-sub">Tận dụng cơ chế nhấn giữ F hút vòng tròn khi gom gỗ / quả rơi nhiều chỗ</span>
+                    </div>
+                    <div class="setting-ctrl"><label class="mp-switch"><input type="checkbox" id="exp-hold-pickup" onchange="saveExploreConfig()" /></label></div>
+                  </div>
+                  <div class="setting-row">
                     <div class="setting-label"><span>🔤 Tự nhận diện chữ "Nhặt" / "Hái" bằng OCR dự phòng</span></div>
                     <div class="setting-ctrl"><label class="mp-switch"><input type="checkbox" id="exp-pickup-ocr" checked onchange="saveExploreConfig()" /></label></div>
                   </div>
@@ -540,6 +554,108 @@
                   <button class="btn btn-secondary" onclick="stopTask()">⏹ Dừng</button>
                 </div>
               </div>
+
+              <!-- 5. WOOD CHOPPING & HOLD-F VACUUM MULTI-PICKUP -->
+              <div class="card task-card" data-task="wood_chop">
+                <div class="card-head">
+                  <h3>🪓 Tự động Chặt gỗ &amp; Giữ F hút nhặt</h3>
+                  <span class="hint-tag">Nhấn giữ F hút nhiều gỗ · Auto-Ăn [Z] · Hỗ trợ lộ trình F8 &amp; Lưới vườn</span>
+                </div>
+                <p class="desc">Cầm sẵn rìu (Mattock/Axe) → bot tự vung rìu chặt đủ <strong>3 nhát/cây</strong> rồi <strong>nhấn GIỮ phím <code>F</code></strong> để hút sạch toàn bộ gỗ, nhựa cây và trái rơi xung quanh trong 1 lần (tự hút thêm lượt 2 nếu vẫn thấy đồ rơi), kết hợp <strong>tự ăn <code>[Z]</code></strong> khi hết thể lực!</p>
+
+                <div class="setting-list">
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>Chế độ chặt gỗ</span>
+                      <span class="setting-sub">Chặt tại chỗ (bạn chỉ cần nhích WASD sang cây kế), hoặc chạy lộ trình F8 / vườn thẳng hàng 100% AFK</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <select id="wood-mode" onchange="saveWoodConfig()">
+                        <option value="spot_assist">🚶 Tự chặt &amp; Giữ F hút gỗ → Chờ đi cây tiếp (Nhàn nhất)</option>
+                        <option value="route_chop">🗺️ Chạy lộ trình rừng cây đã ghi (F8) — 100% AFK</option>
+                        <option value="orchard_grid">🌳 Vườn cây thẳng hàng (Lưới R×C) — 100% AFK</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🪓 Số nhát chặt mỗi cây</span>
+                      <span class="setting-sub">Mặc định 3 nhát (thu đủ gỗ hằng ngày mà không đốn mất cây); chỉnh 5–6 nếu muốn đốn hạ cây</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="number" id="wood-swings" value="3" min="1" max="12" onchange="saveWoodConfig()" />
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🧲 Thời gian nhấn GIỮ phím <code>F</code> hút nhiều gỗ (ms)</span>
+                      <span class="setting-sub">Mặc định 1100ms để vòng hút gom sạch gỗ &amp; nhựa rơi xung quanh trong 1 lần giữ</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="number" id="wood-hold-f" value="1100" min="400" max="3000" step="100" onchange="saveWoodConfig()" />
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🧲 Tự giữ <code>F</code> hút thêm 1 lượt nếu vẫn còn gỗ rơi gần đó</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <label class="mp-switch"><input type="checkbox" id="wood-extra-vac" checked onchange="saveWoodConfig()" /></label>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🚶 Thời gian chờ bạn di chuyển sang cây kế tiếp (giây)</span>
+                      <span class="setting-sub">Áp dụng cho chế độ Tự chặt tại chỗ — đủ thời gian nhích WASD tới cây bên cạnh</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="number" id="wood-next-wait" value="1.8" min="0.4" max="6.0" step="0.2" onchange="saveWoodConfig()" />
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🎯 Số cây mục tiêu (0 = chặt liên tục đến khi bạn bấm F12)</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="number" id="wood-target" value="0" min="0" max="500" onchange="saveWoodConfig()" />
+                    </div>
+                  </div>
+                </div>
+
+                <details class="adv-box">
+                  <summary>⚙️ Lộ trình rừng cây (F8) &amp; Thông số Vườn cây lưới R×C (100% AFK)</summary>
+                  <div class="route-bar mt-10">
+                    <span id="route-wood-text">Lộ trình Rừng cây: <strong>Chưa ghi</strong></span>
+                    <div class="btn-inline">
+                      <button class="btn btn-secondary btn-sm" id="btn-wood-rec-start" onclick="startRouteRecord('wood_forest')">🔴 Ghi lộ trình rừng</button>
+                      <button class="btn btn-primary btn-sm hidden" id="btn-wood-rec-stop" onclick="stopRouteRecord()">⏹ Lưu</button>
+                      <button class="btn btn-secondary btn-sm" onclick="clearRoute('wood_forest')">🗑</button>
+                    </div>
+                  </div>
+                  <div class="setting-sub mt-8">Mẹo ghi lộ trình <code>F8</code>: Đi tới sát gốc từng cây rồi <strong>đứng yên ~0.5 giây</strong> để đánh dấu điểm chặt — khi chạy lại bot sẽ tự dừng đúng từng cây để chặt 3 nhát &amp; giữ F hút sạch gỗ!</div>
+                  <div class="form-grid mt-10">
+                    <label>Số cây mỗi hàng (Lưới vườn)
+                      <input type="number" id="wood-grid-cols" value="4" min="1" max="20" onchange="saveWoodConfig()" />
+                    </label>
+                    <label>Số hàng cây (Lưới vườn)
+                      <input type="number" id="wood-grid-rows" value="3" min="1" max="20" onchange="saveWoodConfig()" />
+                    </label>
+                    <label>Thời gian đi giữa 2 cây (ms)
+                      <input type="number" id="wood-step-ms" value="650" min="150" max="3000" step="50" onchange="saveWoodConfig()" />
+                    </label>
+                    <label>Nhịp giữa 2 nhát rìu (giây)
+                      <input type="number" id="wood-swing-sec" value="0.62" min="0.3" max="1.8" step="0.05" onchange="saveWoodConfig()" />
+                    </label>
+                    <label class="checkbox-inline"><input type="checkbox" id="wood-route-loop" onchange="saveWoodConfig()" /> Lặp lại lộ trình / vườn liên tục</label>
+                  </div>
+                </details>
+
+                <div class="metrics-row mt-12" id="metrics-wood_chop"></div>
+                <div class="card-actions">
+                  <button class="btn btn-primary" onclick="saveAndStartWood()">▶ Lưu &amp; Bật Chặt gỗ</button>
+                  <button class="btn btn-secondary" onclick="stopTask()">⏹ Dừng</button>
+                </div>
+              </div>
             </div>
 
             <!-- COLLAPSIBLE ONE-CLICK CHAINED ROUTINE -->
@@ -554,6 +670,7 @@
                   <label class="checkbox-inline"><input type="checkbox" class="routine-chk" value="cooking" /> 🍳 Nấu ăn</label>
                   <label class="checkbox-inline"><input type="checkbox" class="routine-chk" value="explore_assist" /> 🧭 Thám hiểm</label>
                   <label class="checkbox-inline"><input type="checkbox" class="routine-chk" value="rhythm_dance" /> 💃 Nhảy nhịp điệu</label>
+                  <label class="checkbox-inline"><input type="checkbox" class="routine-chk" value="wood_chop" /> 🪓 Chặt gỗ</label>
                 </div>
                 <button class="btn btn-primary btn-sm" onclick="startRoutine()">🚀 Chạy Chuỗi Một Chạm</button>
               </div>

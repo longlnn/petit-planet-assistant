@@ -17,7 +17,7 @@ from typing import Any
 from .window_win import IS_WINDOWS, RawMouseTracker, WindowManager
 
 RECORDED_KEYS = ("w", "a", "s", "d", "shift", "mouse_right")
-KNOWN_ROUTES = ("beach", "home_gather", "flower_garden", "fishing_coast")
+KNOWN_ROUTES = ("beach", "home_gather", "flower_garden", "fishing_coast", "wood_forest")
 
 
 class RouteRecorder:

@@ -19,7 +19,7 @@
     "hud_corner": "top-center",
     "sound_enabled": true,
     "hide_to_tray_on_close": true,
-    "hud_tasks": ["fishing", "cooking", "explore_assist", "rhythm_dance"]
+    "hud_tasks": ["fishing", "cooking", "explore_assist", "rhythm_dance", "wood_chop"]
   },
   "auto_eat": {
     "enabled": true,
@@ -218,6 +218,8 @@
       "auto_pickup": true,
       "pickup_all": true,
       "pickup_ocr_enabled": true,
+      "hold_pickup_enabled": false,
+      "hold_pickup_ms": 900,
       "auto_hook_bite": true,
       "pickup_keywords": [
         "nhặt",
@@ -260,6 +262,28 @@
         "up": [0.500, 0.775, 0.052],
         "right": [0.635, 0.805, 0.052]
       }
+    },
+    "wood_chop": {
+      "enabled": true,
+      "mode": "spot_assist",
+      "axe_key": "mouse_left",
+      "swings_per_tree": 3,
+      "swing_interval_sec": 0.62,
+      "swing_hold_ms": 95,
+      "drop_settle_sec": 0.25,
+      "hold_pickup_ms": 1100,
+      "auto_extra_vacuum": true,
+      "repeat_spot": true,
+      "next_tree_wait_sec": 1.8,
+      "target_trees": 0,
+      "grid_cols": 4,
+      "grid_rows": 3,
+      "step_move_ms": 650,
+      "row_move_ms": 850,
+      "first_row_dir": "d",
+      "next_row_dir": "s",
+      "route_chop_interval_sec": 3.0,
+      "route_loop": false
     }
   }
 }

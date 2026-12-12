@@ -31,6 +31,7 @@ from .explore_assist import ExploreAssistTask
 from .farming import FarmingTask
 from .fishing import FishingTask
 from .rhythm_dance import RhythmDanceTask
+from .wood_chopping import WoodChoppingTask
 
 
 TASK_ORDER = (
@@ -38,6 +39,7 @@ TASK_ORDER = (
     "cooking",
     "explore_assist",
     "rhythm_dance",
+    "wood_chop",
 )
 LEGACY_TASK_ALIASES = {
     "home_gather": "explore_assist",
@@ -61,6 +63,7 @@ TASK_ROUTE_MAP = {
     "explore_assist": "home_gather",
     "farming": "flower_garden",
     "daily_neighbors": "home_gather",
+    "wood_chop": "wood_forest",
 }
 
 
@@ -206,6 +209,14 @@ class TaskOrchestrator:
                 self.input_ctrl,
                 self.add_log,
                 companion_db,
+            ),
+            "wood_chop": WoodChoppingTask(
+                config_manager,
+                self.vision,
+                self.input_ctrl,
+                self.add_log,
+                companion_db,
+                route_recorder=self.route_recorder,
             ),
             "daily_neighbors": DailyNeighborsTask(
                 config_manager, self.vision, self.input_ctrl, self.add_log, companion_db
@@ -730,7 +741,7 @@ class TaskOrchestrator:
             wait_sec = self.tick_interval_sec
             if self.active_task_name == "rhythm_dance":
                 wait_sec = 0.016
-            elif self.active_task_name in ("explore_assist", "cooking"):
+            elif self.active_task_name in ("explore_assist", "cooking", "wood_chop"):
                 wait_sec = 0.025
             elif self.active_task_name == "fishing":
                 fstate = getattr(self.tasks["fishing"], "state", "")
@@ -846,6 +857,7 @@ class TaskOrchestrator:
             "cooking": "NẤU ĂN",
             "explore_assist": "THÁM HIỂM",
             "rhythm_dance": "NHẢY NHỊP",
+            "wood_chop": "CHẶT GỖ",
             "beachcombing": "BÃI BIỂN",
             "farming": "TRỒNG TRỌT",
             "daily_neighbors": "HẰNG NGÀY",

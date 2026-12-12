@@ -223,18 +223,26 @@ class ExploreAssistTask(BaseTask):
                     allowed, filter_note = self._is_pickup_allowed(frame, cached_ocr_text=cached_txt)
                     if allowed:
                         ikey = self.keybinds.get("interact", "f")
-                        # Use fast_tap (0ms pre-delay instead of 180-270ms menu _pace sleep!)
-                        if hasattr(self.input_ctrl, "fast_tap"):
+                        if bool(cfg.get("hold_pickup_enabled", False)):
+                            hold_ms = max(350, min(2500, int(cfg.get("hold_pickup_ms", 900))))
+                            try:
+                                self.input_ctrl.press(ikey, hold_ms=hold_ms, fast=True)
+                            except TypeError:
+                                self.input_ctrl.press(ikey, hold_ms=hold_ms)
+                            action_tag = f"🧲 Giữ {ikey.upper()} hút nhiều đồ ({hold_ms}ms)"
+                        elif hasattr(self.input_ctrl, "fast_tap"):
                             self.input_ctrl.fast_tap(ikey, hold_ms=48, count=1)
+                            action_tag = f"✨ Tự nhặt ({ikey.upper()})"
                         else:
                             self.input_ctrl.press(ikey, hold_ms=48)
+                            action_tag = f"✨ Tự nhặt ({ikey.upper()})"
                         self.last_pickup_ts = ts
                         self.metrics.actions_performed += 1
                         self.metrics.cycles_completed += 1
                         self.metrics.extra["picked_up"] = self.metrics.extra.get("picked_up", 0) + 1
                         detail = filter_note or source_note
                         self.metrics.last_detection = source_note
-                        self.metrics.last_action = f"✨ Tự nhặt ({ikey.upper()}) [{detail}]"
+                        self.metrics.last_action = f"{action_tag} [{detail}]"
                         self.log("info", self.metrics.last_action)
                         self.state = "picked"
                         self.metrics.state = self.state

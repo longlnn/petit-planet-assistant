@@ -223,6 +223,7 @@ async function startSelectedTask() {
   if (selectedQuickTask === "cooking") return saveAndStartCooking();
   if (selectedQuickTask === "explore_assist") return saveAndStartExplore();
   if (selectedQuickTask === "rhythm_dance") return saveAndStartRhythm();
+  if (selectedQuickTask === "wood_chop") return saveAndStartWood();
   return startTask(selectedQuickTask || "fishing");
 }
 
@@ -253,6 +254,7 @@ async function saveExploreConfig(silent = false) {
         .filter(Boolean);
     const autoDialogue = document.getElementById("exp-auto-dialogue").checked;
     const pickupOcr = document.getElementById("exp-pickup-ocr").checked;
+    const holdPickup = Boolean(document.getElementById("exp-hold-pickup")?.checked);
     const autoHook = document.getElementById("exp-auto-hook")?.checked !== false;
     const res = await api("/api/config", {
       method: "POST",
@@ -266,6 +268,7 @@ async function saveExploreConfig(silent = false) {
             auto_pickup: document.getElementById("exp-auto-pickup").checked,
             pickup_all: document.getElementById("exp-pickup-all").checked,
             pickup_ocr_enabled: pickupOcr,
+            hold_pickup_enabled: holdPickup,
             auto_dialogue: autoDialogue,
             auto_hook_bite: autoHook,
             auto_eat_stamina: document.getElementById("exp-auto-eat").checked,
@@ -547,6 +550,61 @@ async function saveAndStartRhythm() {
     await startTask("rhythm_dance");
   } catch (err) {
     showToast("Không thể bật Nhảy nhịp điệu: " + err.message);
+  }
+}
+
+// ---------- Wood Chopping & Hold-F Vacuum Multi-Pickup Config ----------
+async function saveWoodConfig(silent = false) {
+  try {
+    const mode = document.getElementById("wood-mode")?.value || "spot_assist";
+    const swings = Math.max(1, Math.min(12, Math.round(Number(document.getElementById("wood-swings")?.value) || 3)));
+    const holdF = Math.max(400, Math.min(3000, Math.round(Number(document.getElementById("wood-hold-f")?.value) || 1100)));
+    const extraVac = document.getElementById("wood-extra-vac")?.checked !== false;
+    const nextWait = Number(document.getElementById("wood-next-wait")?.value);
+    const targetTrees = Math.max(0, Math.round(Number(document.getElementById("wood-target")?.value) || 0));
+    const gridCols = Math.max(1, Math.min(20, Math.round(Number(document.getElementById("wood-grid-cols")?.value) || 4)));
+    const gridRows = Math.max(1, Math.min(20, Math.round(Number(document.getElementById("wood-grid-rows")?.value) || 3)));
+    const stepMs = Math.max(150, Math.min(3000, Math.round(Number(document.getElementById("wood-step-ms")?.value) || 650)));
+    const swingSec = Number(document.getElementById("wood-swing-sec")?.value);
+    const routeLoop = Boolean(document.getElementById("wood-route-loop")?.checked);
+    const res = await api("/api/config", {
+      method: "POST",
+      body: JSON.stringify({
+        tasks: {
+          wood_chop: {
+            mode,
+            swings_per_tree: swings,
+            hold_pickup_ms: holdF,
+            auto_extra_vacuum: extraVac,
+            next_tree_wait_sec: Number.isFinite(nextWait) ? Math.max(0.4, Math.min(6.0, nextWait)) : 1.8,
+            target_trees: targetTrees,
+            grid_cols: gridCols,
+            grid_rows: gridRows,
+            step_move_ms: stepMs,
+            swing_interval_sec: Number.isFinite(swingSec) ? Math.max(0.3, Math.min(1.8, swingSec)) : 0.62,
+            route_loop: routeLoop,
+          },
+        },
+      }),
+    });
+    if (res && res.config) state.config = res.config;
+    if (!silent) {
+      showToast(`✅ Đã lưu Chặt gỗ (${swings} nhát · giữ F ${holdF}ms)`);
+    }
+    return true;
+  } catch (err) {
+    if (!silent) showToast("Lỗi lưu cài đặt Chặt gỗ: " + err.message);
+    else throw err;
+    return false;
+  }
+}
+
+async function saveAndStartWood() {
+  try {
+    await saveWoodConfig(true);
+    await startTask("wood_chop");
+  } catch (err) {
+    showToast("Không thể bật Chặt gỗ: " + err.message);
   }
 }
 
@@ -1287,6 +1345,7 @@ function renderStatus(data) {
     }
   };
   renderNamedRoute(allRoutes.home_gather, "Lộ trình Thám hiểm", "route-explore-text", "btn-explore-rec-start", "btn-explore-rec-stop");
+  renderNamedRoute(allRoutes.wood_forest, "Lộ trình Rừng cây", "route-wood-text", "btn-wood-rec-start", "btn-wood-rec-stop");
 
   for (const [key, info] of Object.entries(data.tasks || {})) {
     const stEl = document.getElementById(`state-${key}`);
@@ -1390,6 +1449,9 @@ async function loadConfig() {
     document.getElementById("exp-auto-pickup").checked = ex.auto_pickup !== false;
     document.getElementById("exp-pickup-all").checked = ex.pickup_all !== false;
     document.getElementById("exp-pickup-ocr").checked = ex.pickup_ocr_enabled !== false;
+    if (document.getElementById("exp-hold-pickup")) {
+      document.getElementById("exp-hold-pickup").checked = Boolean(ex.hold_pickup_enabled);
+    }
     document.getElementById("exp-auto-dialogue").checked = ex.auto_dialogue !== false;
     if (document.getElementById("exp-auto-hook")) {
       document.getElementById("exp-auto-hook").checked = ex.auto_hook_bite !== false;
@@ -1435,6 +1497,21 @@ async function loadConfig() {
       }
     }
     _syncRhythmZoneButtons();
+  }
+  // Sync Wood Chopping controls
+  const wc = state.config.tasks?.wood_chop || {};
+  if (document.getElementById("wood-mode")) {
+    document.getElementById("wood-mode").value = wc.mode || "spot_assist";
+    document.getElementById("wood-swings").value = wc.swings_per_tree ?? 3;
+    document.getElementById("wood-hold-f").value = wc.hold_pickup_ms ?? 1100;
+    document.getElementById("wood-extra-vac").checked = wc.auto_extra_vacuum !== false;
+    document.getElementById("wood-next-wait").value = wc.next_tree_wait_sec ?? 1.8;
+    document.getElementById("wood-target").value = wc.target_trees ?? 0;
+    document.getElementById("wood-grid-cols").value = wc.grid_cols ?? 4;
+    document.getElementById("wood-grid-rows").value = wc.grid_rows ?? 3;
+    document.getElementById("wood-step-ms").value = wc.step_move_ms ?? 650;
+    document.getElementById("wood-swing-sec").value = wc.swing_interval_sec ?? 0.62;
+    document.getElementById("wood-route-loop").checked = Boolean(wc.route_loop);
   }
   // Sync MaaFramework Engine controls
   const mf = state.config.maafw || {};
