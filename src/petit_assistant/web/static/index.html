@@ -29,7 +29,7 @@
           <input type="checkbox" id="dry-run-toggle" checked />
           <span id="dry-run-label">Dry-Run (An toàn)</span>
         </label>
-        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.41</button>
+        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 v1.0.42</button>
         <button id="btn-theme-toggle" class="icon-btn" onclick="toggleTheme()" title="Chuyển giao diện Sáng / Tối">☀️</button>
         <button id="btn-hide-tray" class="icon-btn" onclick="hideToTray()" title="Ẩn bảng hệ thống xuống khay (nhấp chuột phải biểu tượng dưới khay -> Open để mở lại)">🗕 Ẩn khay</button>
         <button id="btn-shutdown" class="icon-btn icon-btn-danger" title="End Task toàn bộ ứng dụng, HUD và đóng cửa sổ app">⏻ Tắt hẳn</button>
@@ -579,6 +579,18 @@
                   </div>
                   <div class="setting-row">
                     <div class="setting-label">
+                      <span>🪓 Cách bấm chặt cây</span>
+                      <span class="setting-sub">Nhấn từng nhát đủ nhịp hoạt ảnh rìu (1.15s) hoặc Nhấn GIỮ chuột trái chặt liên tục</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <select id="wood-input-mode" onchange="saveWoodConfig()">
+                        <option value="tap">🖱️ Bấm từng nhát đủ nhịp rìu (Chuẩn 3 nhát)</option>
+                        <option value="hold_axe">✊ Nhấn GIỮ chuột trái chặt liên tục</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
                       <span>🪓 Số nhát chặt mỗi cây</span>
                       <span class="setting-sub">Mặc định 3 nhát (thu đủ gỗ hằng ngày mà không đốn mất cây); chỉnh 5–6 nếu muốn đốn hạ cây</span>
                     </div>
@@ -588,11 +600,20 @@
                   </div>
                   <div class="setting-row">
                     <div class="setting-label">
-                      <span>🧲 Thời gian nhấn GIỮ phím <code>F</code> hút nhiều gỗ (ms)</span>
-                      <span class="setting-sub">Mặc định 1100ms để vòng hút gom sạch gỗ &amp; nhựa rơi xung quanh trong 1 lần giữ</span>
+                      <span>⏱️ Nhịp giữa 2 nhát rìu (giây)</span>
+                      <span class="setting-sub">Mặc định 1.15s để game kịp xong hoạt ảnh vung rìu; tăng lên 1.3–1.4s nếu game lag/thiếu nhát</span>
                     </div>
                     <div class="setting-ctrl">
-                      <input type="number" id="wood-hold-f" value="1100" min="400" max="3000" step="100" onchange="saveWoodConfig()" />
+                      <input type="number" id="wood-swing-sec" value="1.15" min="0.4" max="2.5" step="0.05" onchange="saveWoodConfig()" />
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🧲 Thời gian nhấn GIỮ phím <code>F</code> hút nhiều gỗ (ms)</span>
+                      <span class="setting-sub">Mặc định 1200ms (chờ xong nhát cuối 0.95s rồi mới giữ F để không cắt ngang nhát chặt thứ 3)</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="number" id="wood-hold-f" value="1200" min="400" max="3000" step="100" onchange="saveWoodConfig()" />
                     </div>
                   </div>
                   <div class="setting-row">
@@ -643,8 +664,8 @@
                     <label>Thời gian đi giữa 2 cây (ms)
                       <input type="number" id="wood-step-ms" value="650" min="150" max="3000" step="50" onchange="saveWoodConfig()" />
                     </label>
-                    <label>Nhịp giữa 2 nhát rìu (giây)
-                      <input type="number" id="wood-swing-sec" value="0.62" min="0.3" max="1.8" step="0.05" onchange="saveWoodConfig()" />
+                    <label>Chờ nhát cuối rơi gỗ trước khi giữ F (giây)
+                      <input type="number" id="wood-settle-sec" value="0.95" min="0.2" max="2.0" step="0.05" onchange="saveWoodConfig()" />
                     </label>
                     <label class="checkbox-inline"><input type="checkbox" id="wood-route-loop" onchange="saveWoodConfig()" /> Lặp lại lộ trình / vườn liên tục</label>
                   </div>

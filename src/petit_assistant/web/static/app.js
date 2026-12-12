@@ -557,8 +557,9 @@ async function saveAndStartRhythm() {
 async function saveWoodConfig(silent = false) {
   try {
     const mode = document.getElementById("wood-mode")?.value || "spot_assist";
+    const inputMode = document.getElementById("wood-input-mode")?.value || "tap";
     const swings = Math.max(1, Math.min(12, Math.round(Number(document.getElementById("wood-swings")?.value) || 3)));
-    const holdF = Math.max(400, Math.min(3000, Math.round(Number(document.getElementById("wood-hold-f")?.value) || 1100)));
+    const holdF = Math.max(400, Math.min(3000, Math.round(Number(document.getElementById("wood-hold-f")?.value) || 1200)));
     const extraVac = document.getElementById("wood-extra-vac")?.checked !== false;
     const nextWait = Number(document.getElementById("wood-next-wait")?.value);
     const targetTrees = Math.max(0, Math.round(Number(document.getElementById("wood-target")?.value) || 0));
@@ -566,6 +567,7 @@ async function saveWoodConfig(silent = false) {
     const gridRows = Math.max(1, Math.min(20, Math.round(Number(document.getElementById("wood-grid-rows")?.value) || 3)));
     const stepMs = Math.max(150, Math.min(3000, Math.round(Number(document.getElementById("wood-step-ms")?.value) || 650)));
     const swingSec = Number(document.getElementById("wood-swing-sec")?.value);
+    const settleSec = Number(document.getElementById("wood-settle-sec")?.value);
     const routeLoop = Boolean(document.getElementById("wood-route-loop")?.checked);
     const res = await api("/api/config", {
       method: "POST",
@@ -573,6 +575,7 @@ async function saveWoodConfig(silent = false) {
         tasks: {
           wood_chop: {
             mode,
+            chop_input_mode: inputMode,
             swings_per_tree: swings,
             hold_pickup_ms: holdF,
             auto_extra_vacuum: extraVac,
@@ -581,7 +584,8 @@ async function saveWoodConfig(silent = false) {
             grid_cols: gridCols,
             grid_rows: gridRows,
             step_move_ms: stepMs,
-            swing_interval_sec: Number.isFinite(swingSec) ? Math.max(0.3, Math.min(1.8, swingSec)) : 0.62,
+            swing_interval_sec: Number.isFinite(swingSec) ? Math.max(0.35, Math.min(2.5, swingSec)) : 1.15,
+            drop_settle_sec: Number.isFinite(settleSec) ? Math.max(0.2, Math.min(2.0, settleSec)) : 0.95,
             route_loop: routeLoop,
           },
         },
@@ -589,7 +593,7 @@ async function saveWoodConfig(silent = false) {
     });
     if (res && res.config) state.config = res.config;
     if (!silent) {
-      showToast(`✅ Đã lưu Chặt gỗ (${swings} nhát · giữ F ${holdF}ms)`);
+      showToast(`✅ Đã lưu Chặt gỗ (${swings} nhát · nhịp ${Number.isFinite(swingSec) ? swingSec : 1.15}s · giữ F ${holdF}ms)`);
     }
     return true;
   } catch (err) {
@@ -1502,15 +1506,21 @@ async function loadConfig() {
   const wc = state.config.tasks?.wood_chop || {};
   if (document.getElementById("wood-mode")) {
     document.getElementById("wood-mode").value = wc.mode || "spot_assist";
+    if (document.getElementById("wood-input-mode")) {
+      document.getElementById("wood-input-mode").value = wc.chop_input_mode || "tap";
+    }
     document.getElementById("wood-swings").value = wc.swings_per_tree ?? 3;
-    document.getElementById("wood-hold-f").value = wc.hold_pickup_ms ?? 1100;
+    document.getElementById("wood-hold-f").value = wc.hold_pickup_ms ?? 1200;
     document.getElementById("wood-extra-vac").checked = wc.auto_extra_vacuum !== false;
     document.getElementById("wood-next-wait").value = wc.next_tree_wait_sec ?? 1.8;
     document.getElementById("wood-target").value = wc.target_trees ?? 0;
     document.getElementById("wood-grid-cols").value = wc.grid_cols ?? 4;
     document.getElementById("wood-grid-rows").value = wc.grid_rows ?? 3;
     document.getElementById("wood-step-ms").value = wc.step_move_ms ?? 650;
-    document.getElementById("wood-swing-sec").value = wc.swing_interval_sec ?? 0.62;
+    document.getElementById("wood-swing-sec").value = wc.swing_interval_sec ?? 1.15;
+    if (document.getElementById("wood-settle-sec")) {
+      document.getElementById("wood-settle-sec").value = wc.drop_settle_sec ?? 0.95;
+    }
     document.getElementById("wood-route-loop").checked = Boolean(wc.route_loop);
   }
   // Sync MaaFramework Engine controls

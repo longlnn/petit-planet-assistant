@@ -1008,6 +1008,34 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual(inp_e.history[-1]["target"], "f")
         self.assertEqual(inp_e.history[-1]["hold_ms"], 900)
 
+        # 4. Continuous hold_axe mode holds mouse_left for swings_per_tree * swing_interval_sec then releases cleanly
+        cfg_h, vis_h, inp_h, logs_h = self._make_env()
+        cfg_h.save_user_overrides(
+            {
+                "tasks": {
+                    "wood_chop": {
+                        "mode": "spot_assist",
+                        "chop_input_mode": "hold_axe",
+                        "swings_per_tree": 3,
+                        "swing_interval_sec": 1.0,
+                        "drop_settle_sec": 0.5,
+                        "hold_pickup_ms": 600,
+                        "auto_extra_vacuum": False,
+                        "target_trees": 1,
+                    }
+                }
+            }
+        )
+        htask = WoodChoppingTask(cfg_h, vis_h, inp_h, lambda lv, t, m: logs_h.append(m))
+        htask.reset()
+        self.assertEqual(htask.step(f_plain, now=300.0), "chopping")
+        self.assertIn("mouse_left", inp_h.held_inputs)
+        self.assertEqual(htask.step(f_plain, now=302.0), "chopping")
+        self.assertIn("mouse_left", inp_h.held_inputs)
+        self.assertEqual(htask.step(f_plain, now=303.1), "vacuum_settle")
+        self.assertNotIn("mouse_left", inp_h.held_inputs)
+        self.assertEqual(htask.metrics.extra["total_swings"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

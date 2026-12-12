@@ -39,6 +39,7 @@ class WoodChoppingTask(BaseTask):
         self._total_swings: int = 0
         self._vacuum_pickups: int = 0
         self._holding_f: bool = False
+        self._holding_axe: bool = False
         self._hold_started_at: float = 0.0
         self._extra_vacuum_done: bool = False
         # Orchard grid state
@@ -60,6 +61,7 @@ class WoodChoppingTask(BaseTask):
         self._total_swings = 0
         self._vacuum_pickups = 0
         self._holding_f = False
+        self._holding_axe = False
         self._hold_started_at = 0.0
         self._extra_vacuum_done = False
         self._grid_col = 0
@@ -92,6 +94,10 @@ class WoodChoppingTask(BaseTask):
             ikey = str(self.keybinds.get("interact", "f"))
             self.input_ctrl.hold_end(ikey)
             self._holding_f = False
+        if self._holding_axe:
+            axe_key = str(self.cfg.get("axe_key", "mouse_left")).strip().lower() or "mouse_left"
+            self.input_ctrl.hold_end(axe_key)
+            self._holding_axe = False
         super().on_stop()
 
     def _transition(self, new_state: str, ts: float) -> None:
@@ -173,25 +179,49 @@ class WoodChoppingTask(BaseTask):
         axe_key = str(cfg.get("axe_key", "mouse_left")).strip().lower() or "mouse_left"
         ikey = str(self.keybinds.get("interact", "f")).strip().lower() or "f"
         swings_per_tree = max(1, min(12, int(cfg.get("swings_per_tree", 3))))
-        swing_interval = max(0.25, min(2.0, float(cfg.get("swing_interval_sec", 0.62))))
-        swing_hold_ms = max(35, min(260, int(cfg.get("swing_hold_ms", 95))))
-        hold_pickup_ms = max(350, min(3500, int(cfg.get("hold_pickup_ms", 1100))))
+        chop_input_mode = str(cfg.get("chop_input_mode", "tap")).strip().lower()
+        swing_interval = max(0.35, min(2.5, float(cfg.get("swing_interval_sec", 1.15))))
+        swing_hold_ms = max(45, min(300, int(cfg.get("swing_hold_ms", 120))))
+        hold_pickup_ms = max(350, min(3500, int(cfg.get("hold_pickup_ms", 1200))))
         hold_pickup_sec = hold_pickup_ms / 1000.0
 
         if self.state_entered_at == 0.0:
             self.state_entered_at = ts
         elapsed = ts - self.state_entered_at
 
-        # -------------------- 1. CHOP TREE (SWING AXE N TIMES) --------------------
+        # -------------------- 1. CHOP TREE (SWING AXE N TIMES OR HOLD AXE) --------------------
         if self.state == "chopping":
+            if chop_input_mode == "hold_axe":
+                total_hold_sec = swings_per_tree * swing_interval
+                if not self._holding_axe:
+                    self.input_ctrl.hold_start(axe_key)
+                    self._holding_axe = True
+                    self._hold_started_at = ts
+                    self.metrics.actions_performed += 1
+                    self.metrics.last_action = f"🪓 Nhấn GIỮ chuột chặt cây #{self._trees_chopped + 1} ({swings_per_tree} nhát ~{total_hold_sec:.1f}s)"
+                held_axe = ts - self._hold_started_at
+                est_swings = min(swings_per_tree, max(1, int(held_axe / swing_interval) + 1))
+                self.metrics.last_detection = f"🪓 Đang GIỮ rìu chặt cây #{self._trees_chopped + 1} ({est_swings}/{swings_per_tree} nhát)"
+                if held_axe >= total_hold_sec:
+                    self.input_ctrl.hold_end(axe_key)
+                    self._holding_axe = False
+                    self._total_swings += swings_per_tree
+                    self.metrics.extra["total_swings"] = self._total_swings
+                    self._swings_on_tree = 0
+                    self._extra_vacuum_done = False
+                    self._transition("vacuum_settle", ts)
+                self.prev_frame = frame
+                return self.state
+
             if self._swings_on_tree == 0 or (ts - self._last_swing_ts) >= swing_interval:
                 try:
                     self.input_ctrl.press(axe_key, hold_ms=swing_hold_ms, fast=True)
                 except TypeError:
                     self.input_ctrl.press(axe_key, hold_ms=swing_hold_ms)
+                post_ts = time.monotonic() if now is None else ts
                 self._swings_on_tree += 1
                 self._total_swings += 1
-                self._last_swing_ts = ts
+                self._last_swing_ts = post_ts
                 self.metrics.actions_performed += 1
                 self.metrics.extra["total_swings"] = self._total_swings
                 self.metrics.last_detection = f"🪓 Đang chặt cây #{self._trees_chopped + 1} ({self._swings_on_tree}/{swings_per_tree} nhát)"
@@ -200,13 +230,13 @@ class WoodChoppingTask(BaseTask):
                 if self._swings_on_tree >= swings_per_tree:
                     self._swings_on_tree = 0
                     self._extra_vacuum_done = False
-                    self._transition("vacuum_settle", ts)
+                    self._transition("vacuum_settle", post_ts)
             self.prev_frame = frame
             return self.state
 
-        # -------------------- 2. BRIEF SETTLE FOR DROPPED LOGS TO LAND --------------------
+        # -------------------- 2. WAIT FOR FINAL AXE SWING & DROPPED LOGS TO LAND --------------------
         if self.state == "vacuum_settle":
-            settle_sec = max(0.08, float(cfg.get("drop_settle_sec", 0.25)))
+            settle_sec = max(0.08, float(cfg.get("drop_settle_sec", 0.95)))
             self.metrics.last_detection = f"🪵 Đợi gỗ rơi xuống đất ({elapsed:.2f}/{settle_sec:.2f}s)..."
             if elapsed >= settle_sec:
                 self.input_ctrl.hold_start(ikey)
