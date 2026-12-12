@@ -15,6 +15,7 @@ function showToast(msg) {
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
+    cache: "no-store",
     headers: { "Content-Type": "application/json" },
     ...options,
   });
@@ -193,15 +194,19 @@ async function saveHudTasks() {
     showToast("Cần giữ ít nhất 1 chế độ trong danh sách HUD / F7.");
   }
   syncHudTaskCheckboxes(selected);
+  state._f7Saving = true;
   try {
-    await api("/api/config", {
+    const res = await api("/api/config", {
       method: "POST",
       body: JSON.stringify({ feedback: { hud_tasks: selected } }),
     });
-    showToast(`Đã cập nhật danh sách HUD & F7 (${selected.length} mục).`);
-    await refreshStatus();
+    if (res && res.config) state.config = res.config;
+    showToast(`✅ Đã lưu danh sách HUD & F7 (${selected.length} mục).`);
+    await pollStatus();
   } catch (err) {
     showToast("Lỗi lưu danh sách HUD/F7: " + err.message);
+  } finally {
+    state._f7Saving = false;
   }
 }
 
@@ -1306,6 +1311,9 @@ function renderStatus(data) {
       hp.innerHTML = `<span style="color:${escapeHtml(data.hud_preview.color)}">●</span> ${escapeHtml(data.hud_preview.headline)}`;
     }
   }
+  if (!state._f7Saving && Array.isArray(data.f7_tasks) && data.f7_tasks.length) {
+    syncHudTaskCheckboxes(data.f7_tasks);
+  }
 
   const aeBadge = document.getElementById("ae-count-badge");
   if (aeBadge) {
@@ -2254,9 +2262,18 @@ async function pollStatus() {
 }
 
 async function init() {
-  drawCalibCanvas();
-  renderLiveCountdowns();
-  await Promise.all([pollStatus(), loadConfig(), loadCompanion(), loadFlowerWorkbench(), loadWorkbenches(), refreshWindowsList(), pollUpdateStatus()]);
+  try {
+    renderLiveCountdowns();
+  } catch (_) {}
+  await Promise.allSettled([
+    pollStatus(),
+    loadConfig(),
+    loadCompanion(),
+    loadFlowerWorkbench(),
+    loadWorkbenches(),
+    refreshWindowsList(),
+    pollUpdateStatus(),
+  ]);
   // Silently check GitHub Releases for a newer version 2.5s after app opens
   setTimeout(() => checkForUpdates(false), 2500);
   window.__pollTimer = setInterval(pollStatus, 1500);

@@ -87,10 +87,19 @@ class ConfigManager:
         return self.data
 
     def save_user_overrides(self, updates: dict[str, Any]) -> dict[str, Any]:
+        import os
+
         self.data = deep_merge(self.data, updates)
         self.user_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.user_path.open("w", encoding="utf-8") as fh:
+        tmp_path = self.user_path.with_suffix(".json.tmp")
+        with tmp_path.open("w", encoding="utf-8") as fh:
             json.dump(self.data, fh, indent=2, ensure_ascii=False)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_path, self.user_path)
         return self.data
 
     def resolve_path(self, key: str) -> Path:

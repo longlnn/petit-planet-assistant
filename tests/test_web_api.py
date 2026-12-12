@@ -54,13 +54,23 @@ class TestWebAPI(unittest.TestCase):
         code, ctype, js = self._get("/static/app.js")
         self.assertEqual(code, 200)
         self.assertIn("javascript", ctype)
-        self.assertIn(b"startTask", js)
+        js_txt = js.decode("utf-8")
+        self.assertIn("startTask", js_txt)
+        # Regression guard: dead calls that once crashed init() & saveHudTasks() must NEVER return!
+        self.assertNotIn("drawCalibCanvas(", js_txt)
+        self.assertNotIn("refreshStatus(", js_txt)
 
         code, _, raw = self._get("/api/status")
         self.assertEqual(code, 200)
         status = json.loads(raw.decode("utf-8"))
         self.assertEqual(status["status"], "idle")
         self.assertFalse(status["dry_run"])
+
+        # F7 hud_tasks persistence across reload (ConfigManager restart simulation)
+        code, _ = self._post_json("/api/config", {"feedback": {"hud_tasks": ["fishing", "wood_chop"]}})
+        self.assertEqual(code, 200)
+        reloaded_cfg = ConfigManager(user_path=self.cfg.user_path)
+        self.assertEqual(reloaded_cfg.data["feedback"]["hud_tasks"], ["fishing", "wood_chop"])
 
     def test_bot_control_and_companion_rest_endpoints(self) -> None:
         # Custom HUD / F7 task subset: cycle_task() should ONLY cycle selected tasks!
