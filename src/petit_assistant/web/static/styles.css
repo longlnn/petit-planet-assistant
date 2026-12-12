@@ -940,7 +940,7 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
   border: 1px solid var(--border);
   background: #0e1015;
 }
-#calib-canvas, #cook-crop-canvas, #rhythm-calib-canvas { width: 100%; height: auto; display: block; cursor: crosshair; }
+#calib-canvas, #cook-crop-canvas, #rhythm-calib-canvas, #uno-calib-canvas { width: 100%; height: auto; display: block; cursor: crosshair; }
 
 .dish-cropper-box {
   margin-top: 10px;

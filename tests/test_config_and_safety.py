@@ -139,7 +139,7 @@ class TestConfigAndSafety(unittest.TestCase):
         orch = TaskOrchestrator(self.cfg, use_mock=True)
         try:
             self.assertEqual(orch.last_selected_task, "fishing")
-            # F7 cycles fishing -> cooking -> explore_assist -> rhythm_dance -> wood_chop -> fishing
+            # F7 cycles fishing -> cooking -> explore_assist -> rhythm_dance -> wood_chop -> uno_auto -> fishing
             orch._trigger_hotkey_action("switch", "F7")
             self.assertEqual(orch.last_selected_task, "cooking")
             orch._trigger_hotkey_action("switch", "F7")
@@ -148,6 +148,8 @@ class TestConfigAndSafety(unittest.TestCase):
             self.assertEqual(orch.last_selected_task, "rhythm_dance")
             orch._trigger_hotkey_action("switch", "F7")
             self.assertEqual(orch.last_selected_task, "wood_chop")
+            orch._trigger_hotkey_action("switch", "F7")
+            self.assertEqual(orch.last_selected_task, "uno_auto")
             orch._trigger_hotkey_action("switch", "F7")
             self.assertEqual(orch.last_selected_task, "fishing")
 

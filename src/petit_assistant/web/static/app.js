@@ -216,6 +216,7 @@ async function startSelectedTask() {
   if (selectedQuickTask === "explore_assist") return saveAndStartExplore();
   if (selectedQuickTask === "rhythm_dance") return saveAndStartRhythm();
   if (selectedQuickTask === "wood_chop") return saveAndStartWood();
+  if (selectedQuickTask === "uno_auto") return saveAndStartUno();
   return startTask(selectedQuickTask || "fishing");
 }
 
@@ -601,6 +602,211 @@ async function saveAndStartWood() {
     await startTask("wood_chop");
   } catch (err) {
     showToast("Không thể bật Chặt gỗ: " + err.message);
+  }
+}
+
+// ---------- AI UNO (Amira) Config & Visual Table Point Calibrator ----------
+const UNO_DEFAULT_POINTS = {
+  discard: [0.535, 0.455],
+  draw: [0.435, 0.455],
+  uno_btn: [0.765, 0.620],
+  color_red: [0.445, 0.430],
+  color_yellow: [0.555, 0.430],
+  color_green: [0.445, 0.540],
+  color_blue: [0.555, 0.540],
+};
+const UNO_PT_META = {
+  discard: { color: "#ffd154", label: "Đánh" },
+  draw: { color: "#a5b4fc", label: "Rút" },
+  uno_btn: { color: "#ff9f1c", label: "UNO!" },
+  color_red: { color: "#ff5c72", label: "Đỏ" },
+  color_yellow: { color: "#ffe066", label: "Vàng" },
+  color_green: { color: "#52e58e", label: "Lá" },
+  color_blue: { color: "#4cc9f0", label: "Dương" },
+};
+const UNO_PT_ORDER = ["discard", "draw", "uno_btn", "color_red", "color_yellow", "color_green", "color_blue"];
+
+const unoCalibState = {
+  img: null,
+  pickKey: "discard",
+  points: Object.fromEntries(Object.entries(UNO_DEFAULT_POINTS).map(([k, v]) => [k, [...v]])),
+  wired: false,
+};
+
+function _syncUnoPickButtons() {
+  for (const k of UNO_PT_ORDER) {
+    const b = document.getElementById(`btn-upt-${k}`);
+    if (!b) continue;
+    const on = unoCalibState.pickKey === k;
+    b.classList.toggle("btn-primary", on);
+    b.classList.toggle("btn-secondary", !on);
+  }
+}
+
+function setUnoPickPoint(key) {
+  unoCalibState.pickKey = key;
+  _syncUnoPickButtons();
+  _redrawUnoCanvas();
+}
+
+function _redrawUnoCanvas() {
+  const canvas = document.getElementById("uno-calib-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (unoCalibState.img) {
+    canvas.width = unoCalibState.img.naturalWidth || 960;
+    canvas.height = unoCalibState.img.naturalHeight || 540;
+    ctx.drawImage(unoCalibState.img, 0, 0, canvas.width, canvas.height);
+  } else {
+    canvas.width = 960;
+    canvas.height = 540;
+    ctx.fillStyle = "#111522";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  // Draw bottom hand scan band
+  ctx.save();
+  ctx.strokeStyle = "rgba(130, 170, 255, 0.7)";
+  ctx.setLineDash([8, 6]);
+  ctx.lineWidth = 2;
+  ctx.strokeRect(0.16 * canvas.width, 0.72 * canvas.height, 0.68 * canvas.width, 0.25 * canvas.height);
+  ctx.restore();
+
+  for (const k of UNO_PT_ORDER) {
+    const pt = unoCalibState.points[k] || UNO_DEFAULT_POINTS[k];
+    const meta = UNO_PT_META[k];
+    const cx = pt[0] * canvas.width;
+    const cy = pt[1] * canvas.height;
+    const isPick = unoCalibState.pickKey === k;
+    const r = Math.max(15, Math.round(canvas.width * 0.022));
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = isPick ? "rgba(255, 209, 84, 0.28)" : "rgba(0, 0, 0, 0.45)";
+    ctx.fill();
+    ctx.lineWidth = isPick ? 3.5 : 2;
+    ctx.strokeStyle = meta.color;
+    ctx.stroke();
+    ctx.font = `bold ${Math.max(11, Math.round(r * 0.58))}px sans-serif`;
+    ctx.fillStyle = meta.color;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(meta.label, cx, cy);
+    ctx.restore();
+  }
+}
+
+function _wireUnoCanvas() {
+  const canvas = document.getElementById("uno-calib-canvas");
+  if (!canvas || unoCalibState.wired) return;
+  unoCalibState.wired = true;
+  canvas.addEventListener("click", (ev) => {
+    const rect = canvas.getBoundingClientRect();
+    const nx = Math.max(0.02, Math.min(0.98, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+    const ny = Math.max(0.02, Math.min(0.98, (ev.clientY - rect.top) / Math.max(1, rect.height)));
+    const cur = unoCalibState.pickKey || "discard";
+    unoCalibState.points[cur] = [Number(nx.toFixed(4)), Number(ny.toFixed(4))];
+    const idx = UNO_PT_ORDER.indexOf(cur);
+    const nxt = idx >= 0 && idx < UNO_PT_ORDER.length - 1 ? UNO_PT_ORDER[idx + 1] : UNO_PT_ORDER[0];
+    const st = document.getElementById("uno-calib-status");
+    if (st) {
+      st.textContent = `✅ Đã chấm "${UNO_PT_META[cur].label}" (${(nx * 100).toFixed(1)}%, ${(ny * 100).toFixed(1)}%). Tiếp theo click "${UNO_PT_META[nxt].label}" hoặc bấm "💾 Lưu vị trí bàn bài".`;
+    }
+    unoCalibState.pickKey = nxt;
+    _syncUnoPickButtons();
+    _redrawUnoCanvas();
+  });
+}
+
+function toggleUnoCalib(forceOpen = null) {
+  const box = document.getElementById("uno-calib-box");
+  if (!box) return;
+  const open = forceOpen === null ? box.classList.contains("hidden") : Boolean(forceOpen);
+  box.classList.toggle("hidden", !open);
+  if (open) {
+    _wireUnoCanvas();
+    _syncUnoPickButtons();
+    _redrawUnoCanvas();
+  }
+}
+
+async function captureUnoPreview(switchToGame = true) {
+  const st = document.getElementById("uno-calib-status");
+  if (st) st.textContent = switchToGame ? "⏳ Đang chụp bàn bài Amira từ Petit Planet..." : "⏳ Đang chụp nhanh...";
+  _wireUnoCanvas();
+  try {
+    const resp = await fetch(`/api/preview.jpg?switch=${switchToGame ? 1 : 0}&delay=${switchToGame ? 0.35 : 0}&t=${Date.now()}`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    const objUrl = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(objUrl);
+      unoCalibState.img = img;
+      unoCalibState.pickKey = "discard";
+      _syncUnoPickButtons();
+      _redrawUnoCanvas();
+      if (st) st.textContent = `📸 Đã chụp bàn bài (${img.naturalWidth}×${img.naturalHeight}). Click lần lượt các nút để chấm tọa độ rồi bấm Lưu!`;
+    };
+    img.src = objUrl;
+  } catch (err) {
+    if (st) st.textContent = "❌ Chụp thất bại: " + err.message;
+    showToast("Lỗi chụp màn hình bàn bài: " + err.message);
+  }
+}
+
+async function resetUnoPoints() {
+  unoCalibState.points = Object.fromEntries(Object.entries(UNO_DEFAULT_POINTS).map(([k, v]) => [k, [...v]]));
+  _syncUnoPickButtons();
+  _redrawUnoCanvas();
+  await saveUnoConfig(false);
+}
+
+async function saveUnoConfig(silent = false) {
+  try {
+    const engine = document.getElementById("uno-engine")?.value || "local_ai";
+    const style = document.getElementById("uno-style")?.value || "balanced";
+    const gkey = (document.getElementById("uno-gemini-key")?.value || "").trim();
+    const autoPlay = document.getElementById("uno-autoplay")?.checked !== false;
+    const allowStack = document.getElementById("uno-stack")?.checked !== false;
+    const autoShout = document.getElementById("uno-shout")?.checked !== false;
+    const dblClick = Boolean(document.getElementById("uno-dblclick")?.checked);
+    const delay = Number(document.getElementById("uno-delay")?.value);
+    const res = await api("/api/config", {
+      method: "POST",
+      body: JSON.stringify({
+        tasks: {
+          uno_auto: {
+            ai_engine: engine,
+            playstyle: style,
+            gemini_api_key: gkey,
+            auto_play: autoPlay,
+            allow_stack_draw: allowStack,
+            auto_shout_uno: autoShout,
+            double_click_play: dblClick,
+            turn_delay_sec: Number.isFinite(delay) ? Math.max(0.4, Math.min(4.0, delay)) : 1.2,
+            table_points: unoCalibState.points,
+          },
+        },
+      }),
+    });
+    if (res && res.config) state.config = res.config;
+    if (!silent) {
+      showToast(`✅ Đã lưu AI UNO (${engine === "gemini_hybrid" ? "Gemini Vision" : "AI Cục bộ"} · ${style})`);
+    }
+    return true;
+  } catch (err) {
+    if (!silent) showToast("Lỗi lưu cài đặt AI UNO: " + err.message);
+    else throw err;
+    return false;
+  }
+}
+
+async function saveAndStartUno() {
+  try {
+    await saveUnoConfig(true);
+    await startTask("uno_auto");
+  } catch (err) {
+    showToast("Không thể bật AI Đánh bài UNO: " + err.message);
   }
 }
 
@@ -1524,6 +1730,26 @@ async function loadConfig() {
       document.getElementById("wood-settle-sec").value = wc.drop_settle_sec ?? 0.95;
     }
     document.getElementById("wood-route-loop").checked = Boolean(wc.route_loop);
+  }
+  // Sync AI UNO (Amira) controls
+  const un = state.config.tasks?.uno_auto || {};
+  if (document.getElementById("uno-engine")) {
+    document.getElementById("uno-engine").value = un.ai_engine || "local_ai";
+    document.getElementById("uno-style").value = un.playstyle || "balanced";
+    document.getElementById("uno-gemini-key").value = un.gemini_api_key || "";
+    document.getElementById("uno-autoplay").checked = un.auto_play !== false;
+    document.getElementById("uno-stack").checked = un.allow_stack_draw !== false;
+    document.getElementById("uno-shout").checked = un.auto_shout_uno !== false;
+    document.getElementById("uno-dblclick").checked = Boolean(un.double_click_play);
+    document.getElementById("uno-delay").value = un.turn_delay_sec ?? 1.2;
+    if (un.table_points && typeof un.table_points === "object") {
+      for (const k of UNO_PT_ORDER) {
+        if (Array.isArray(un.table_points[k]) && un.table_points[k].length >= 2) {
+          unoCalibState.points[k] = un.table_points[k].map(Number);
+        }
+      }
+    }
+    _syncUnoPickButtons();
   }
   // Sync MaaFramework Engine controls
   const mf = state.config.maafw || {};

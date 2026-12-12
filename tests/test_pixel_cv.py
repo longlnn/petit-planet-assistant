@@ -779,6 +779,48 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(raw.decode("utf-8"))["np_int32"], 42)
 
+        # 9. Real-BGR Galactic Bazaar UNO / Amira Table Scanner + UnoAutoTask click verification
+        from petit_assistant.core.uno_ai import DEFAULT_UNO_POINTS, UnoTableScanner
+        from petit_assistant.tasks.uno_auto import UnoAutoTask
+
+        uno_tbl = np.full((720, 1280, 3), (45, 42, 48), dtype=np.uint8)
+        # Discard pile top card: bright Red at (0.535, 0.455) => (685, 328)
+        cv2.rectangle(uno_tbl, (635, 268), (735, 388), (40, 45, 225), -1)
+        # Bottom hand: dimmed Blue, bright/lifted Red (playable!), dimmed Green
+        cv2.rectangle(uno_tbl, (360, 560), (436, 670), (110, 62, 28), -1)
+        cv2.rectangle(uno_tbl, (560, 545), (636, 665), (40, 48, 235), -1)
+        cv2.rectangle(uno_tbl, (760, 560), (836, 670), (35, 108, 35), -1)
+
+        scanner = UnoTableScanner()
+        tstate = scanner.scan(Frame(width=1280, height=720, image=uno_tbl), use_ocr=False)
+        self.assertIsNotNone(tstate.top_card)
+        self.assertEqual(tstate.top_card.color, "red")
+        self.assertEqual([c.color for c in tstate.hand], ["blue", "red", "green"])
+        self.assertTrue(tstate.hand[1].playable_hint)
+        self.assertFalse(tstate.hand[0].playable_hint)
+        self.assertTrue(tstate.is_my_turn)
+
+        cfg_u, vis_u, inp_u, logs_u = self._make_env()
+        utask = UnoAutoTask(cfg_u, vis_u, inp_u, lambda lv, t, m: logs_u.append(m))
+        utask.reset()
+        self.assertEqual(utask.step(Frame(width=1280, height=720, image=uno_tbl), now=600.0), "played_card")
+        self.assertLess(abs(inp_u.history[-1]["x"] - 598), 12)
+        self.assertLess(abs(inp_u.history[-1]["y"] - 605), 12)
+
+        # Wild 4-color picker overlay detection on real BGR
+        uno_pick = uno_tbl.copy()
+        swatch_bgr = {
+            "color_red": (38, 42, 225),
+            "color_yellow": (35, 215, 235),
+            "color_green": (48, 198, 52),
+            "color_blue": (225, 118, 38),
+        }
+        for pk, bgr in swatch_bgr.items():
+            px, py = int(round(1280 * DEFAULT_UNO_POINTS[pk][0])), int(round(720 * DEFAULT_UNO_POINTS[pk][1]))
+            cv2.rectangle(uno_pick, (px - 34, py - 34), (px + 34, py + 34), bgr, -1)
+        pstate = scanner.scan(Frame(width=1280, height=720, image=uno_pick), use_ocr=False)
+        self.assertTrue(pstate.color_picker_open)
+
     def test_cooking_custom_cook_button_template_mock(self) -> None:
         """Captured `cook_button.png` template is matched first and clicked at its exact center."""
         cfg, vision, inp, logs = self._make_env()
@@ -1035,6 +1077,103 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual(htask.step(f_plain, now=303.1), "vacuum_settle")
         self.assertNotIn("mouse_left", inp_h.held_inputs)
         self.assertEqual(htask.metrics.extra["total_swings"], 3)
+
+    def test_uno_ai_rules_strategy_and_auto_task(self) -> None:
+        """UNO/Amira AI rule engine, tactical strategy, Wild color memory, UNO shout & advisor-only mode."""
+        from petit_assistant.core.uno_ai import DEFAULT_UNO_POINTS, UnoCard, UnoTableState, UnoTacticalAI
+        from petit_assistant.tasks.uno_auto import UnoAutoTask
+
+        ai = UnoTacticalAI()
+
+        # 1. Preserve Wild + switch to dominant hand color when matching number allows color switch
+        table_switch = UnoTableState(
+            top_card=UnoCard(color="red", value="7"),
+            hand=[
+                UnoCard(color="red", value="2", index=0, center=(360, 620)),
+                UnoCard(color="blue", value="7", index=1, center=(480, 620)),
+                UnoCard(color="blue", value="9", index=2, center=(600, 620)),
+                UnoCard(color="blue", value="skip", index=3, center=(720, 620)),
+                UnoCard(color="wild", value="+4", index=4, center=(840, 620)),
+            ],
+            is_my_turn=True,
+        )
+        dec = ai.decide(table_switch, playstyle="balanced")
+        self.assertEqual(dec.action, "play")
+        self.assertEqual((dec.card.color, dec.card.value), ("blue", "7"))  # Switches to dominant Blue & saves +4!
+
+        # 2. Penalty stacking: must stack +2 on pending +2 penalty (ignoring regular matching color!)
+        table_stack = UnoTableState(
+            top_card=UnoCard(color="yellow", value="+2"),
+            hand=[
+                UnoCard(color="yellow", value="9", index=0, center=(400, 620)),
+                UnoCard(color="green", value="+2", index=1, center=(560, 620)),
+            ],
+            is_my_turn=True,
+            pending_draw_penalty=2,
+        )
+        dec_stack = ai.decide(table_stack, allow_stack_draw=True)
+        self.assertEqual(dec_stack.action, "play")
+        self.assertEqual(dec_stack.card.value, "+2")
+        # With stacking disabled -> must draw!
+        self.assertEqual(ai.decide(table_stack, allow_stack_draw=False).action, "draw")
+
+        # 3. Auto shout UNO when <= 2 cards & UNO button visible
+        table_shout = UnoTableState(
+            top_card=UnoCard(color="green", value="5"),
+            hand=[
+                UnoCard(color="green", value="8", index=0, center=(480, 620)),
+                UnoCard(color="red", value="3", index=1, center=(620, 620)),
+            ],
+            is_my_turn=True,
+            uno_button_visible=True,
+        )
+        self.assertEqual(ai.decide(table_shout, auto_shout_uno=True).action, "shout_uno")
+
+        # 4. UnoAutoTask end-to-end: Wild play remembers best color (Green), next turn clicks Green picker!
+        cfg, vis, inp, logs = self._make_env()
+        cfg.save_user_overrides({"tasks": {"uno_auto": {"turn_delay_sec": 0.5, "auto_play": True}}})
+        utask = UnoAutoTask(cfg, vis, inp, lambda lv, t, m: logs.append(m))
+        utask.reset()
+        f_wild = Frame(
+            width=1280,
+            height=720,
+            mock_signals={
+                "uno_state": {
+                    "top_card": {"color": "red", "value": "9"},
+                    "hand": [
+                        {"color": "wild", "value": "wild", "center": [500, 620], "playable": True},
+                        {"color": "green", "value": "4", "center": [620, 620], "playable": False},
+                        {"color": "green", "value": "+2", "center": [740, 620], "playable": False},
+                    ],
+                    "is_my_turn": True,
+                }
+            },
+        )
+        self.assertEqual(utask.step(f_wild, now=100.0), "played_card")
+        self.assertEqual((inp.history[-1]["x"], inp.history[-1]["y"]), (500, 620))
+        self.assertEqual(utask._pending_wild_color, "green")
+
+        # Cooldown active within 0.5s -> skips clicking
+        self.assertEqual(utask.step(f_wild, now=100.2), "cooldown")
+        self.assertEqual(len(inp.history), 1)
+
+        # Wild picker opens after 0.6s -> clicks Green quadrant!
+        f_pick = Frame(
+            width=1280,
+            height=720,
+            mock_signals={"uno_state": {"color_picker_open": True, "is_my_turn": True, "hand": []}},
+        )
+        self.assertEqual(utask.step(f_pick, now=100.6), "picked_color")
+        exp_gx = int(round(1280 * DEFAULT_UNO_POINTS["color_green"][0]))
+        exp_gy = int(round(720 * DEFAULT_UNO_POINTS["color_green"][1]))
+        self.assertEqual((inp.history[-1]["x"], inp.history[-1]["y"]), (exp_gx, exp_gy))
+
+        # 5. Advisor-only mode (auto_play=False): computes advice without clicking!
+        cfg.save_user_overrides({"tasks": {"uno_auto": {"auto_play": False, "turn_delay_sec": 0.4}}})
+        before_clicks = len(inp.history)
+        self.assertEqual(utask.step(f_wild, now=102.0), "advising")
+        self.assertEqual(len(inp.history), before_clicks)
+        self.assertIn("Đổi màu", utask.metrics.extra["last_advice"])
 
 
 if __name__ == "__main__":

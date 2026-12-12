@@ -19,7 +19,7 @@
     "hud_corner": "top-center",
     "sound_enabled": true,
     "hide_to_tray_on_close": true,
-    "hud_tasks": ["fishing", "cooking", "explore_assist", "rhythm_dance", "wood_chop"]
+    "hud_tasks": ["fishing", "cooking", "explore_assist", "rhythm_dance", "wood_chop", "uno_auto"]
   },
   "auto_eat": {
     "enabled": true,
@@ -285,6 +285,29 @@
       "next_row_dir": "s",
       "route_chop_interval_sec": 3.0,
       "route_loop": false
+    },
+    "uno_auto": {
+      "enabled": true,
+      "ai_engine": "local_ai",
+      "playstyle": "balanced",
+      "allow_stack_draw": true,
+      "auto_shout_uno": true,
+      "auto_play": true,
+      "double_click_play": false,
+      "use_ocr": true,
+      "turn_delay_sec": 1.2,
+      "gemini_api_key": "",
+      "gemini_model": "gemini-2.5-flash",
+      "table_points": {
+        "discard": [0.535, 0.455],
+        "draw": [0.435, 0.455],
+        "uno_btn": [0.765, 0.620],
+        "color_red": [0.445, 0.430],
+        "color_yellow": [0.555, 0.430],
+        "color_green": [0.445, 0.540],
+        "color_blue": [0.555, 0.540]
+      },
+      "hand_roi": [0.16, 0.72, 0.68, 0.25]
     }
   }
 }

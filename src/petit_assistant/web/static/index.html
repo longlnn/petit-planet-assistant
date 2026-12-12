@@ -51,7 +51,7 @@
               <div class="mode-strip-head">
                 <div class="section-label">
                   <span>Chế độ tự động</span>
-                  <span class="kbd-hint" id="f7-count-badge">F7: 5/5 mục</span>
+                  <span class="kbd-hint" id="f7-count-badge">F7: 6/6 mục</span>
                 </div>
                 <span class="muted" style="font-size:11.5px;">Tick ô trái để ghim vào HUD &amp; xoay nhanh bằng phím <code>F7</code></span>
               </div>
@@ -89,6 +89,13 @@
                   <button class="mode-pill" data-mode-pick="wood_chop" onclick="selectQuickTask('wood_chop')">
                     <span class="mode-name">🪓 Chặt gỗ &amp; Hút nhặt</span>
                     <span class="badge badge-mini" id="state-wood_chop">idle</span>
+                  </button>
+                </div>
+                <div class="mode-row">
+                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="uno_auto" checked onchange="saveHudTasks()" /></label>
+                  <button class="mode-pill" data-mode-pick="uno_auto" onclick="selectQuickTask('uno_auto')">
+                    <span class="mode-name">🃏 AI Đánh bài UNO</span>
+                    <span class="badge badge-mini" id="state-uno_auto">idle</span>
                   </button>
                 </div>
               </div>
@@ -671,6 +678,133 @@
                 <div class="metrics-row mt-12" id="metrics-wood_chop"></div>
                 <div class="card-actions">
                   <button class="btn btn-primary" onclick="saveAndStartWood()">▶ Lưu &amp; Bật Chặt gỗ</button>
+                  <button class="btn btn-secondary" onclick="stopTask()">⏹ Dừng</button>
+                </div>
+              </div>
+
+              <!-- 6. AI UNO / AMIRA CARD GAME AUTO-PLAYER -->
+              <div class="card task-card" data-task="uno_auto">
+                <div class="card-head">
+                  <h3>🃏 AI Phân tích &amp; Tự đánh bài UNO (Amira)</h3>
+                  <span class="hint-tag">AI Chiến thuật + Gemini Vision · Luật Amira (+2/+4) · Tự hô UNO</span>
+                </div>
+                <p class="desc">Tự động đọc lá bài giữa bàn &amp; bài trên tay tại <strong>Bàn Bài Amira (Chợ Ngân Hà)</strong>, phân tích nước đi tối ưu theo luật UNO (giữ Wild/Đổi màu hợp lý, xả số lớn, đổi sang màu chủ lực, cộng dồn <code>+2/+4</code>, tự bấm hô <strong>UNO/Amira</strong> khi còn 1 lá) và tự động click đánh bài.</p>
+
+                <!-- INLINE VISUAL TABLE POINT PICKER -->
+                <div class="dish-picker-box">
+                  <div class="dish-picker-head">
+                    <span>🎯 Vị trí bàn bài Amira / UNO <span id="uno-pts-badge" class="badge badge-ready">Sẵn sàng</span></span>
+                    <div class="btn-inline">
+                      <button class="btn btn-primary btn-sm" onclick="toggleUnoCalib()">🎯 Chấm vị trí bàn bài</button>
+                      <button class="btn btn-secondary btn-sm" onclick="resetUnoPoints()">↺ Mặc định</button>
+                    </div>
+                  </div>
+                  <div class="setting-sub">Ngồi vào bàn bài Amira → bấm <strong>Chấm vị trí bàn bài</strong> → chụp màn hình rồi click để căn chuẩn vị trí <code>Bài đánh</code>, <code>Bài rút</code>, <code>Nút UNO</code> và 4 ô chọn màu (nếu bố cục màn hình khác mặc định).</div>
+
+                  <div id="uno-calib-box" class="dish-cropper-box hidden">
+                    <div class="dish-cropper-modes">
+                      <span class="muted">Đang chấm:</span>
+                      <button class="btn btn-sm btn-primary" id="btn-upt-discard" onclick="setUnoPickPoint('discard')">🃏 Bài đánh</button>
+                      <button class="btn btn-sm btn-secondary" id="btn-upt-draw" onclick="setUnoPickPoint('draw')">📥 Bài rút</button>
+                      <button class="btn btn-sm btn-secondary" id="btn-upt-uno_btn" onclick="setUnoPickPoint('uno_btn')">📢 Nút UNO</button>
+                      <button class="btn btn-sm btn-secondary" id="btn-upt-color_red" onclick="setUnoPickPoint('color_red')">🟥 Đỏ</button>
+                      <button class="btn btn-sm btn-secondary" id="btn-upt-color_yellow" onclick="setUnoPickPoint('color_yellow')">🟨 Vàng</button>
+                      <button class="btn btn-sm btn-secondary" id="btn-upt-color_green" onclick="setUnoPickPoint('color_green')">🟩 Xanh lá</button>
+                      <button class="btn btn-sm btn-secondary" id="btn-upt-color_blue" onclick="setUnoPickPoint('color_blue')">🟦 Xanh dương</button>
+                    </div>
+                    <div class="dish-cropper-bar">
+                      <button class="btn btn-primary btn-sm" onclick="captureUnoPreview(true)">📸 Chụp màn hình bàn bài</button>
+                      <button class="btn btn-secondary btn-sm" onclick="captureUnoPreview(false)">📷 Chụp nhanh</button>
+                      <button class="btn btn-ok btn-sm" onclick="saveUnoConfig(false)">💾 Lưu vị trí bàn bài</button>
+                      <button class="btn btn-secondary btn-sm" onclick="toggleUnoCalib(false)">✖ Đóng</button>
+                    </div>
+                    <div class="dish-cropper-meta" id="uno-calib-status">Bấm "📸 Chụp màn hình bàn bài" khi đang trong ván bài Amira để chấm chính xác từng vị trí.</div>
+                    <div class="canvas-wrap mt-8">
+                      <canvas id="uno-calib-canvas" width="960" height="540"></canvas>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="setting-list mt-10">
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🧠 Bộ não AI phân tích</span>
+                      <span class="setting-sub">Cục bộ miễn phí (&lt;5ms, không cần mạng) hoặc bật Gemini Vision AI đọc ảnh bài trực tiếp</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <select id="uno-engine" onchange="saveUnoConfig()">
+                        <option value="local_ai">🧠 AI Chiến thuật cục bộ + CV/OCR (Miễn phí · Offline)</option>
+                        <option value="gemini_hybrid">✨ Gemini Vision AI (gemini-2.5-flash) + Dự phòng Offline</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🎯 Phong cách đánh AI</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <select id="uno-style" onchange="saveUnoConfig()">
+                        <option value="balanced">⚖️ Cân bằng (Giữ Wild · Đổi màu chủ lực · Xả số lớn)</option>
+                        <option value="aggressive">🔥 Tấn công ép bài (Ưu tiên +2 / +4 / Skip / Reverse)</option>
+                        <option value="safe">🛡️ An toàn (Chắc bài · Tránh đốt thẻ chức năng sớm)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🔑 Google Gemini API Key (tùy chọn cho Gemini Vision AI)</span>
+                      <span class="setting-sub">Để trống nếu dùng AI Chiến thuật cục bộ; chỉ lưu cục bộ trên máy bạn</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="password" id="uno-gemini-key" placeholder="AIza... (tùy chọn)" onchange="saveUnoConfig()" />
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🤖 Tự động click đánh bài (tắt = AI chỉ Cố vấn gợi ý nước đi)</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <label class="mp-switch"><input type="checkbox" id="uno-autoplay" checked onchange="saveUnoConfig()" /></label>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>➕ Cho phép cộng dồn <code>+2 / +4</code> theo luật Amira</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <label class="mp-switch"><input type="checkbox" id="uno-stack" checked onchange="saveUnoConfig()" /></label>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>📢 Tự bấm nút hô <strong>UNO / Amira</strong> khi còn 1 lá</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <label class="mp-switch"><input type="checkbox" id="uno-shout" checked onchange="saveUnoConfig()" /></label>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🖱️ Nhấp đúp (Double-Click) để đánh bài</span>
+                      <span class="setting-sub">Bật nếu bàn bài yêu cầu click 1 lần nhấc bài + click lần 2 xác nhận đánh</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <label class="mp-switch"><input type="checkbox" id="uno-dblclick" onchange="saveUnoConfig()" /></label>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>⏱️ Thời gian chờ giữa các lượt (giây)</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="number" id="uno-delay" value="1.2" min="0.4" max="4.0" step="0.1" onchange="saveUnoConfig()" />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="metrics-row mt-12" id="metrics-uno_auto"></div>
+                <div class="card-actions">
+                  <button class="btn btn-primary" onclick="saveAndStartUno()">▶ Lưu &amp; Bật AI Đánh bài UNO</button>
                   <button class="btn btn-secondary" onclick="stopTask()">⏹ Dừng</button>
                 </div>
               </div>

@@ -31,6 +31,7 @@ from .explore_assist import ExploreAssistTask
 from .farming import FarmingTask
 from .fishing import FishingTask
 from .rhythm_dance import RhythmDanceTask
+from .uno_auto import UnoAutoTask
 from .wood_chopping import WoodChoppingTask
 
 
@@ -40,6 +41,7 @@ TASK_ORDER = (
     "explore_assist",
     "rhythm_dance",
     "wood_chop",
+    "uno_auto",
 )
 LEGACY_TASK_ALIASES = {
     "home_gather": "explore_assist",
@@ -218,6 +220,13 @@ class TaskOrchestrator:
                 self.add_log,
                 companion_db,
                 route_recorder=self.route_recorder,
+            ),
+            "uno_auto": UnoAutoTask(
+                config_manager,
+                self.vision,
+                self.input_ctrl,
+                self.add_log,
+                companion_db,
             ),
             "daily_neighbors": DailyNeighborsTask(
                 config_manager, self.vision, self.input_ctrl, self.add_log, companion_db
@@ -757,7 +766,7 @@ class TaskOrchestrator:
         ae_cfg = self.config_manager.data.get("auto_eat", {})
         if not bool(ae_cfg.get("enabled", True)):
             return "none"
-        if task_name in ("cooking", "rhythm_dance"):
+        if task_name in ("cooking", "rhythm_dance", "uno_auto"):
             return "none"
         if task_name == "fishing" and getattr(self.tasks["fishing"], "state", "") == "reeling":
             return "none"
@@ -859,6 +868,7 @@ class TaskOrchestrator:
             "explore_assist": "THÁM HIỂM",
             "rhythm_dance": "NHẢY NHỊP",
             "wood_chop": "CHẶT GỖ",
+            "uno_auto": "AI UNO",
             "beachcombing": "BÃI BIỂN",
             "farming": "TRỒNG TRỌT",
             "daily_neighbors": "HẰNG NGÀY",
