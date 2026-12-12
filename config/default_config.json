@@ -64,7 +64,7 @@
     "pinned_title": ""
   },
   "safety": {
-    "dry_run": true,
+    "dry_run": false,
     "switch_task_hotkey": "F7",
     "record_route_hotkey": "F8",
     "toggle_hotkey": "F9",

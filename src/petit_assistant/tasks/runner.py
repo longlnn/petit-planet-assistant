@@ -134,13 +134,14 @@ class TaskOrchestrator:
             self.input_ctrl = input_ctrl
         elif self.is_mock_mode:
             self.input_ctrl = MockInputController(
-                dry_run=bool(safety_cfg.get("dry_run", True)),
+                dry_run=bool(safety_cfg.get("dry_run", False)),
                 min_interval_ms=int(safety_cfg.get("min_action_interval_ms", 180)),
                 jitter_ms=int(safety_cfg.get("action_jitter_ms", 90)),
             )
         else:
+            # Always start LIVE on Windows (Dry-Run removed from UI so stale user_config never blocks input!)
             self.input_ctrl = WindowsSendInputController(
-                dry_run=bool(safety_cfg.get("dry_run", True)),
+                dry_run=False,
                 min_interval_ms=int(safety_cfg.get("min_action_interval_ms", 180)),
                 jitter_ms=int(safety_cfg.get("action_jitter_ms", 90)),
             )
@@ -239,7 +240,7 @@ class TaskOrchestrator:
         self._auto_eat_consec_fails: int = 0
         self._was_hungry_prev_eat: bool = False
         self.status: BotStatus = BotStatus.IDLE
-        self.status_message: str = "Sẵn sàng. Chế độ Dry-Run đang bật để bảo vệ an toàn."
+        self.status_message: str = "Sẵn sàng (Nhấn F9 để bật/tắt, F12 dừng khẩn cấp)."
         self._last_hud_state: dict[str, str] = {
             "color": "#9aa7cc",
             "headline": "TẮT · CÂU CÁ",

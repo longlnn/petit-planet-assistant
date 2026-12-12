@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
+from .. import __version__ as APP_VERSION
 from ..calibrate.tool import RECOMMENDED_TEMPLATES, sanitize_template_filename, save_template_crop
 from ..companion.db import CompanionDB
 from ..companion.flowers import (
@@ -77,6 +78,12 @@ class AssistantWebApp:
             ctype = "text/css; charset=utf-8"
         elif target.suffix == ".html":
             ctype = "text/html; charset=utf-8"
+            html_txt = target.read_text(encoding="utf-8")
+            ver_tag = f"v{APP_VERSION}" if not str(APP_VERSION).startswith("v") else str(APP_VERSION)
+            html_txt = html_txt.replace("{{APP_VERSION}}", ver_tag)
+            html_txt = html_txt.replace('href="/static/styles.css"', f'href="/static/styles.css?v={APP_VERSION}"')
+            html_txt = html_txt.replace('src="/static/app.js"', f'src="/static/app.js?v={APP_VERSION}"')
+            return int(HTTPStatus.OK), ctype, html_txt.encode("utf-8")
         return int(HTTPStatus.OK), (ctype or "application/octet-stream"), target.read_bytes()
 
     def handle_request(self, method: str, raw_path: str, raw_body: bytes = b"") -> tuple[int, str, bytes]:

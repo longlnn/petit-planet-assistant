@@ -42,7 +42,14 @@ class TestWebAPI(unittest.TestCase):
         code, ctype, body = self._get("/")
         self.assertEqual(code, 200)
         self.assertIn("text/html", ctype)
-        self.assertIn(b"Petit Planet Assistant", body)
+        html_txt = body.decode("utf-8")
+        self.assertIn("Petit Planet Assistant", html_txt)
+        from petit_assistant import __version__ as cur_ver
+
+        self.assertIn(f"v{cur_ver}", html_txt)
+        self.assertIn(f"/static/app.js?v={cur_ver}", html_txt)
+        self.assertNotIn("{{APP_VERSION}}", html_txt)
+        self.assertNotIn("dry-run-toggle", html_txt)
 
         code, ctype, js = self._get("/static/app.js")
         self.assertEqual(code, 200)
@@ -53,7 +60,7 @@ class TestWebAPI(unittest.TestCase):
         self.assertEqual(code, 200)
         status = json.loads(raw.decode("utf-8"))
         self.assertEqual(status["status"], "idle")
-        self.assertTrue(status["dry_run"])
+        self.assertFalse(status["dry_run"])
 
     def test_bot_control_and_companion_rest_endpoints(self) -> None:
         # Custom HUD / F7 task subset: cycle_task() should ONLY cycle selected tasks!

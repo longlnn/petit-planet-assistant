@@ -136,6 +136,29 @@ def is_user_admin() -> bool:
         return False
 
 
+def relaunch_as_admin(argv: list[str] | None = None) -> bool:
+    """Re-launch the current process elevated via Windows UAC (`runas`).
+
+    Returns True if ShellExecuteW succeeded (caller should exit immediately), False otherwise.
+    """
+    if not IS_WINDOWS or is_user_admin():
+        return False
+    try:
+        import subprocess
+
+        args = list(sys.argv[1:] if argv is None else argv)
+        if getattr(sys, "frozen", False):
+            exe = sys.executable
+            params = subprocess.list2cmdline(args + ["--no-elevate"])
+        else:
+            exe = sys.executable
+            params = subprocess.list2cmdline(["-m", "petit_assistant.main", *args, "--no-elevate"])
+        ret = int(ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, os.getcwd(), 1))
+        return ret > 32
+    except Exception:
+        return False
+
+
 def enable_dpi_awareness() -> bool:
     """Request Per-Monitor DPI awareness on Windows so coordinates match raw screen pixels."""
     if not IS_WINDOWS:

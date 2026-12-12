@@ -95,19 +95,6 @@ function switchLogTab(which) {
 }
 
 // ---------- Topbar controls ----------
-document.getElementById("dry-run-toggle").addEventListener("change", async (e) => {
-  try {
-    const data = await api("/api/bot/dry-run", {
-      method: "POST",
-      body: JSON.stringify({ enabled: e.target.checked }),
-    });
-    renderStatus(data);
-    showToast(e.target.checked ? "Đã bật Dry-Run (an toàn, chỉ mô phỏng)." : "Đã TẮT Dry-Run — cẩn trọng khi chạy trên game thật!");
-  } catch (err) {
-    showToast("Lỗi đổi chế độ: " + err.message);
-  }
-});
-
 document.getElementById("btn-emergency-stop").addEventListener("click", async () => {
   try {
     const data = await api("/api/bot/stop", {
@@ -1302,9 +1289,16 @@ function renderStatus(data) {
     winEl.textContent = "Chưa tìm thấy cửa sổ Petit Planet";
   }
 
-  const dryToggle = document.getElementById("dry-run-toggle");
-  dryToggle.checked = Boolean(data.dry_run);
-  document.getElementById("dry-run-label").textContent = data.dry_run ? "Dry-Run (An toàn)" : "LIVE INPUT";
+  const adminPill = document.getElementById("admin-status-pill");
+  if (adminPill) {
+    if (!data.is_windows || data.is_admin) {
+      adminPill.textContent = data.is_windows ? "🛡️ Admin" : "🖥️ Preview";
+      adminPill.className = "pill pill-running";
+    } else {
+      adminPill.textContent = "⚠️ Chưa Admin";
+      adminPill.className = "pill pill-warn";
+    }
+  }
 
   if (data.hud_preview) {
     const hp = document.getElementById("hud-preview-pill");
@@ -1377,7 +1371,7 @@ function renderStatus(data) {
   actBox.innerHTML = (data.recent_actions || [])
     .slice()
     .reverse()
-    .map((a) => `<div class="log-line">[${fmtTime(a.timestamp)}] ${a.dry_run ? "[DRY]" : "[LIVE]"} ${escapeHtml(a.action)} → <strong>${escapeHtml(a.target)}</strong></div>`)
+    .map((a) => `<div class="log-line">[${fmtTime(a.timestamp)}] ${escapeHtml(a.action)} → <strong>${escapeHtml(a.target)}</strong></div>`)
     .join("") || '<div class="muted">Chưa có thao tác nào được ghi nhận.</div>';
 }
 
@@ -2012,7 +2006,7 @@ function renderUpdateStatus(st) {
   const applyBtn = document.getElementById("btn-apply-update");
   const checkBtn = document.getElementById("btn-check-update");
 
-  const cur = st.current_version || "v1.0.11";
+  const cur = st.current_version || document.getElementById("upd-ver-badge")?.textContent || "v1.0.43";
   const latest = st.latest_version || "";
   if (badge) {
     badge.textContent = st.update_available && latest ? `${cur} → ${latest}` : cur;

@@ -63,14 +63,27 @@ def is_newer_version(latest_tag: str, current_tag: str) -> bool:
 def get_current_version(app_root: Path | None = None) -> str:
     """Return current app version.
 
-    - When an explicit `app_root` is provided, reads `VERSION.txt` (UTF-8 BOM-safe) if present.
-    - When running the frozen Windows EXE (`app_root is None` and `IS_FROZEN`), trusts the
-      compiled-in `PKG_VERSION` (`__version__`) as ground truth so a stale `VERSION.txt` never
-      misreports the actual running binary (and falls back to `VERSION.txt` only if newer/missing).
+    - When running the frozen Windows EXE against its own install root (`app_root is None` or
+      `app_root == PROJECT_ROOT`), ALWAYS trust the compiled-in `PKG_VERSION` (`__version__`)
+      as ground truth and auto-sync `VERSION.txt` so stale files never show an old version.
+    - When an explicit custom `app_root` (e.g. a temp test directory) is provided, reads
+      `VERSION.txt` (UTF-8 BOM-safe) if present.
     """
     pkg_v = str(PKG_VERSION or "1.0.0").strip()
     pkg_tag = pkg_v if pkg_v.startswith("v") else f"v{pkg_v}"
-    if app_root is None and IS_FROZEN:
+    is_own_root = app_root is None
+    if not is_own_root:
+        try:
+            is_own_root = Path(app_root).resolve() == PROJECT_ROOT.resolve()
+        except Exception:
+            is_own_root = False
+    if IS_FROZEN and is_own_root:
+        try:
+            ver_file = PROJECT_ROOT / "VERSION.txt"
+            if not ver_file.is_file() or ver_file.read_text(encoding="utf-8-sig").strip() != pkg_tag:
+                ver_file.write_text(pkg_tag, encoding="utf-8")
+        except OSError:
+            pass
         return pkg_tag
 
     root = Path(app_root) if app_root is not None else PROJECT_ROOT

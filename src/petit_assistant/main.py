@@ -14,7 +14,7 @@ from .config import IS_FROZEN, PROJECT_ROOT, SEED_DATA_PATH, ConfigManager, seed
 from .core.desktop_app import APP_PROFILE_DIRNAME, DesktopAppLauncher, focus_existing_app_window
 from .core.feedback import HudOverlay
 from .core.tray_icon import SystemTrayIcon
-from .core.window_win import IS_WINDOWS, WindowManager, enable_dpi_awareness
+from .core.window_win import IS_WINDOWS, WindowManager, enable_dpi_awareness, is_user_admin, relaunch_as_admin
 from .tasks.runner import TaskOrchestrator
 from .web.server import AssistantWebApp
 
@@ -296,14 +296,29 @@ def main(argv: list[str] | None = None) -> int:
     p_serve.add_argument("--open", action="store_true", help="Tự mở cửa sổ Desktop App sau khi khởi chạy")
     p_serve.add_argument("--browser", action="store_true", help="Mở bằng tab trình duyệt thay vì cửa sổ Desktop App riêng")
     p_serve.add_argument("--mock", action="store_true", help="Ép chạy chế độ Mock/Preview không cần cửa sổ game")
+    p_serve.add_argument("--no-elevate", action="store_true", help="Không tự xin quyền Administrator khi khởi động")
 
     sub.add_parser("calibrate", help="Mở công cụ chụp & cắt template ROI từ cửa sổ game Windows")
     sub.add_parser("doctor", help="Kiểm tra thư viện, cửa sổ game và bộ ảnh template")
 
     args = parser.parse_args(argv)
+    cmd = args.command or "serve"
+    force_mock = bool(getattr(args, "mock", False))
+    no_elevate = bool(getattr(args, "no_elevate", False))
+    # Auto-elevate to Run as Administrator on Windows so SendInput is never blocked by UAC/UIPI
+    if (
+        IS_WINDOWS
+        and cmd == "serve"
+        and not force_mock
+        and not no_elevate
+        and not is_user_admin()
+        and "unittest" not in sys.modules
+    ):
+        if relaunch_as_admin(argv):
+            return 0
+
     cfg_mgr = ConfigManager()
 
-    cmd = args.command or "serve"
     if cmd == "doctor":
         return cmd_doctor(cfg_mgr)
     if cmd == "calibrate":
@@ -316,7 +331,6 @@ def main(argv: list[str] | None = None) -> int:
     default_open = IS_FROZEN and args.command is None
     open_browser = bool(getattr(args, "open", False)) or default_open
     prefer_browser_tab = bool(getattr(args, "browser", False))
-    force_mock = bool(getattr(args, "mock", False))
     return cmd_serve(
         cfg_mgr,
         host=host,

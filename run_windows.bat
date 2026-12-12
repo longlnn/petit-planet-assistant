@@ -14,9 +14,9 @@ pause
 exit /b 1
 
 :launch_hidden_venv
-start "" /D "%~dp0" ".venv\Scripts\pythonw.exe" -m petit_assistant.main serve --open %*
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~dp0.venv\Scripts\pythonw.exe' -ArgumentList '-m petit_assistant.main serve --open' -WorkingDirectory '%~dp0' -Verb RunAs"
 exit /b 0
 
 :launch_visible_venv
-start "" /D "%~dp0" ".venv\Scripts\python.exe" -m petit_assistant.main serve --open %*
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~dp0.venv\Scripts\python.exe' -ArgumentList '-m petit_assistant.main serve --open' -WorkingDirectory '%~dp0' -Verb RunAs"
 exit /b 0
