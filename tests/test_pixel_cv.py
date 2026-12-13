@@ -961,13 +961,14 @@ class TestPurePixelPipelines(unittest.TestCase):
         """WoodChoppingTask: 3 axe swings -> non-blocking Hold [F] vacuum (plus extra pass if drop remains) + grid + Explore Hold-F."""
         from petit_assistant.tasks.wood_chopping import WoodChoppingTask
 
-        # 1. Spot Assist: 3 swings -> settle -> hold_start('f') for 1.1s -> extra vacuum when [F] still visible -> next tree!
+        # 1. Fixed Sequence Spot Assist: 3 swings -> settle -> hold_start('f') for 1.1s -> extra vacuum when [F] still visible -> next tree!
         cfg, vis, inp, logs = self._make_env()
         cfg.save_user_overrides(
             {
                 "tasks": {
                     "wood_chop": {
                         "mode": "spot_assist",
+                        "pickup_mode": "fixed_sequence",
                         "swings_per_tree": 3,
                         "swing_interval_sec": 0.5,
                         "drop_settle_sec": 0.2,
@@ -1008,13 +1009,14 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual(wtask.metrics.extra["trees_chopped"], 1)
         self.assertEqual(wtask.metrics.extra["vacuum_pickups"], 2)
 
-        # 2. Orchard Grid (2x1): chops tree #1 -> moves right (`d`) -> chops tree #2 -> completes!
+        # 2. Orchard Grid (2x1, fixed_sequence): chops tree #1 -> moves right (`d`) -> chops tree #2 -> completes!
         cfg_g, vis_g, inp_g, logs_g = self._make_env()
         cfg_g.save_user_overrides(
             {
                 "tasks": {
                     "wood_chop": {
                         "mode": "orchard_grid",
+                        "pickup_mode": "fixed_sequence",
                         "swings_per_tree": 1,
                         "drop_settle_sec": 0.1,
                         "hold_pickup_ms": 400,
@@ -1082,6 +1084,75 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual(htask.step(f_plain, now=303.1), "vacuum_settle")
         self.assertNotIn("mouse_left", inp_h.held_inputs)
         self.assertEqual(htask.metrics.extra["total_swings"], 3)
+
+        # 5. Proactive Non-Sequential Pickup & Post-Chop Around-Scan (`pickup_mode="proactive_scan"`, DEFAULT!)
+        cfg_p, vis_p, inp_p, logs_p = self._make_env()
+        cfg_p.save_user_overrides(
+            {
+                "tasks": {
+                    "wood_chop": {
+                        "mode": "spot_assist",
+                        "pickup_mode": "proactive_scan",
+                        "scan_around_enabled": True,
+                        "swings_per_tree": 2,
+                        "swing_interval_sec": 0.5,
+                        "drop_settle_sec": 0.3,
+                        "hold_pickup_ms": 500,
+                        "auto_extra_vacuum": True,
+                        "target_trees": 0,
+                    }
+                }
+            }
+        )
+        ptask = WoodChoppingTask(cfg_p, vis_p, inp_p, lambda lv, t, m: logs_p.append(m))
+        ptask.reset()
+        t = 400.0
+        # 5a. Ground loot already visible BEFORE any chop -> IMMEDIATELY holds F without chopping first!
+        self.assertEqual(ptask.step(f_still_drop, now=t), "vacuum_pickup")
+        self.assertIn("f", inp_p.held_inputs)
+        self.assertEqual(ptask.metrics.extra["total_swings"], 0)
+        t += 0.55
+        # Release F when clear -> resumes chopping (does NOT miscount trees_chopped!)
+        self.assertEqual(ptask.step(f_plain, now=t), "chopping")
+        self.assertNotIn("f", inp_p.held_inputs)
+        self.assertEqual(ptask.metrics.extra["trees_chopped"], 0)
+        self.assertEqual(ptask.metrics.extra["vacuum_pickups"], 1)
+
+        # 5b. Finish 2 swings -> settle -> enters `scan_pickup_around` -> probes around -> spots OCR "Nhặt Gỗ"!
+        t += 0.30
+        self.assertEqual(ptask.step(f_plain, now=t), "chopping")
+        t += 0.55
+        self.assertEqual(ptask.step(f_plain, now=t), "vacuum_settle")
+        t += 0.35
+        self.assertEqual(ptask.step(f_plain, now=t), "scan_pickup_around")
+        # Advance past in-place scan -> executes Probe 1 around tree -> OCR "Nhặt Gỗ" appears -> IMMEDIATELY holds F!
+        t += 0.32
+        self.assertEqual(ptask.step(f_plain, now=t), "scan_pickup_around")
+        t += 0.05
+        self.assertEqual(ptask.step(f_plain, now=t), "scan_pickup_around")
+        self.assertEqual(inp_p.history[-1]["target"], "a")
+        t += 0.05
+        f_ocr_drop = Frame(width=1280, height=720, mock_signals={"ocr_text": "Nhặt Gỗ thông"})
+        self.assertEqual(ptask.step(f_ocr_drop, now=t), "vacuum_pickup")
+        self.assertIn("f", inp_p.held_inputs)
+        # Finish vacuum + remaining probes with no more drops -> completes tree #1 -> waiting_next_tree
+        t += 0.55
+        self.assertEqual(ptask.step(f_plain, now=t), "scan_pickup_around")
+        for _ in range(12):
+            t += 0.30
+            st = ptask.step(f_plain, now=t)
+            if st == "waiting_next_tree":
+                break
+        self.assertEqual(ptask.state, "waiting_next_tree")
+        self.assertEqual(ptask.metrics.extra["trees_chopped"], 1)
+
+        # 5c. While walking in `waiting_next_tree`, spotting `[F] Nhặt` IMMEDIATELY triggers Hold-F vacuum!
+        t += 0.30
+        self.assertEqual(ptask.step(f_still_drop, now=t), "vacuum_pickup")
+        self.assertIn("f", inp_p.held_inputs)
+        t += 0.55
+        self.assertEqual(ptask.step(f_plain, now=t), "waiting_next_tree")
+        self.assertEqual(ptask.metrics.extra["trees_chopped"], 1)
 
     def test_uno_ai_rules_strategy_and_auto_task(self) -> None:
         """UNO/Amira AI rule engine, tactical strategy, Wild color memory, UNO shout & advisor-only mode."""

@@ -266,6 +266,9 @@
     "wood_chop": {
       "enabled": true,
       "mode": "spot_assist",
+      "pickup_mode": "proactive_scan",
+      "scan_around_enabled": true,
+      "max_vacuum_passes": 4,
       "chop_input_mode": "tap",
       "axe_key": "mouse_left",
       "swings_per_tree": 3,

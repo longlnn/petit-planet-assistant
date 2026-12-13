@@ -565,7 +565,7 @@
                   <h3>🪓 Tự động Chặt gỗ &amp; Giữ F hút nhặt</h3>
                   <span class="hint-tag">Nhấn giữ F hút nhiều gỗ · Auto-Ăn [Z] · Hỗ trợ lộ trình F8 &amp; Lưới vườn</span>
                 </div>
-                <p class="desc">Cầm sẵn rìu (Mattock/Axe) → bot tự vung rìu chặt đủ <strong>3 nhát/cây</strong> rồi <strong>nhấn GIỮ phím <code>F</code></strong> để hút sạch toàn bộ gỗ, nhựa cây và trái rơi xung quanh trong 1 lần (tự hút thêm lượt 2 nếu vẫn thấy đồ rơi), kết hợp <strong>tự ăn <code>[Z]</code></strong> khi hết thể lực!</p>
+                <p class="desc">Cầm sẵn rìu (Mattock/Axe) → bot vừa chặt đủ <strong>3 nhát/cây</strong> vừa <strong>chủ động quét chữ <code>[F] Nhặt</code> xung quanh bất cứ lúc nào</strong> (không cần chờ hết thứ tự chặt mới hút), tự quay/nhích quanh gốc cây tìm gỗ rơi rồi <strong>nhấn GIỮ phím <code>F</code></strong> hút sạch toàn bộ gỗ, nhựa cây và trái rơi!</p>
 
                 <div class="setting-list">
                   <div class="setting-row">
@@ -579,6 +579,26 @@
                         <option value="route_chop">🗺️ Chạy lộ trình rừng cây đã ghi (F8) — 100% AFK</option>
                         <option value="orchard_grid">🌳 Vườn cây thẳng hàng (Lưới R×C) — 100% AFK</option>
                       </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🧲 Cơ chế quét &amp; hút nhặt gỗ</span>
+                      <span class="setting-sub">Chủ động quét chữ [F] Nhặt bất cứ lúc nào + quét quanh gốc cây sau khi chặt để nhấn giữ F hút sạch hết đồ</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <select id="wood-pickup-mode" onchange="saveWoodConfig()">
+                        <option value="proactive_scan">🔎 Chủ động quét [F] Nhặt mọi lúc &amp; quét quanh cây (Mặc định)</option>
+                        <option value="fixed_sequence">📋 Thứ tự cố định: Chặt đủ nhát rồi mới giữ F</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🔄 Tự quét xoay/nhích quanh gốc cây sau khi chặt để không sót gỗ</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <label class="mp-switch"><input type="checkbox" id="wood-scan-around" checked onchange="saveWoodConfig()" /></label>
                     </div>
                   </div>
                   <div class="setting-row">

@@ -550,6 +550,8 @@ async function saveAndStartRhythm() {
 async function saveWoodConfig(silent = false) {
   try {
     const mode = document.getElementById("wood-mode")?.value || "spot_assist";
+    const pickupMode = document.getElementById("wood-pickup-mode")?.value || "proactive_scan";
+    const scanAround = document.getElementById("wood-scan-around")?.checked !== false;
     const inputMode = document.getElementById("wood-input-mode")?.value || "tap";
     const swings = Math.max(1, Math.min(12, Math.round(Number(document.getElementById("wood-swings")?.value) || 3)));
     const holdF = Math.max(400, Math.min(3000, Math.round(Number(document.getElementById("wood-hold-f")?.value) || 1200)));
@@ -568,6 +570,8 @@ async function saveWoodConfig(silent = false) {
         tasks: {
           wood_chop: {
             mode,
+            pickup_mode: pickupMode,
+            scan_around_enabled: scanAround,
             chop_input_mode: inputMode,
             swings_per_tree: swings,
             hold_pickup_ms: holdF,
@@ -1717,6 +1721,12 @@ async function loadConfig() {
   const wc = state.config.tasks?.wood_chop || {};
   if (document.getElementById("wood-mode")) {
     document.getElementById("wood-mode").value = wc.mode || "spot_assist";
+    if (document.getElementById("wood-pickup-mode")) {
+      document.getElementById("wood-pickup-mode").value = wc.pickup_mode || "proactive_scan";
+    }
+    if (document.getElementById("wood-scan-around")) {
+      document.getElementById("wood-scan-around").checked = wc.scan_around_enabled !== false;
+    }
     if (document.getElementById("wood-input-mode")) {
       document.getElementById("wood-input-mode").value = wc.chop_input_mode || "tap";
     }
