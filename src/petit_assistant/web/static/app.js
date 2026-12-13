@@ -864,14 +864,26 @@ async function loadMusicPresets() {
     }
     const sel = document.getElementById("music-preset-select");
     if (sel) {
-      sel.innerHTML =
-        `<option value="">-- Chọn bài hát mẫu (${musicState.presets.length} bài chuẩn nhịp) --</option>` +
-        musicState.presets
+      const groupMeta = [
+        { key: "vpop", label: "🇻🇳 Nhạc Việt — 100% khớp 7 hợp âm đàn game" },
+        { key: "usuk", label: "🌍 US-UK / Acoustic — 100% khớp 7 hợp âm" },
+        { key: "anime", label: "🌸 Anime / Ghibli — 100% khớp 7 hợp âm" },
+        { key: "recorder", label: "🪈 Sáo 7 nốt (Melody Recorder) — 100% nốt trắng" },
+      ];
+      let optsHtml = `<option value="">-- Chọn từ ${musicState.presets.length} bài 100% khớp đàn game --</option>`;
+      for (const gm of groupMeta) {
+        const items = musicState.presets.filter((s) => (s.category || "vpop") === gm.key);
+        if (!items.length) continue;
+        optsHtml += `<optgroup label="${escapeHtml(gm.label)}">`;
+        optsHtml += items
           .map(
             (s) =>
               `<option value="${escapeHtml(s.id)}">${s.instrument === "recorder_notes" ? "🪈" : "🎸"} ${escapeHtml(s.title)} — ${escapeHtml(s.artist)} (${s.bpm} BPM)</option>`
           )
           .join("");
+        optsHtml += "</optgroup>";
+      }
+      sel.innerHTML = optsHtml;
     }
     renderMusicKeymapBar();
   } catch (_) {}
@@ -944,16 +956,25 @@ async function searchMusicOnline() {
     if (listEl) {
       listEl.innerHTML = rows
         .map(
-          (r, i) => `
+          (r, i) => {
+            const fit = r.fit_score ?? 100;
+            const fitCls = fit >= 95 ? "badge-ready" : "";
+            const fitIcon = fit >= 95 ? "✅" : fit >= 80 ? "🟡" : "⚠️";
+            const missTxt =
+              Array.isArray(r.approximated_chords) && r.approximated_chords.length
+                ? ` · Đàn thiếu: ${r.approximated_chords.join(", ")}`
+                : "";
+            return `
           <div class="item-row">
             <div style="min-width:0;flex:1;">
-              <div class="item-title">${escapeHtml(r.title)} <span class="badge">${escapeHtml(r.source || "")}</span></div>
-              <div class="item-sub">${escapeHtml(r.artist || "")} · ${r.event_count || 0} hợp âm · Tông gốc ${escapeHtml(r.original_key || "C")}${r.transposed_semitones ? ` (dịch ${r.transposed_semitones > 0 ? "+" : ""}${r.transposed_semitones})` : ""}</div>
+              <div class="item-title">${escapeHtml(r.title)} <span class="badge ${fitCls}">${fitIcon} ${fit}% khớp đàn</span> <span class="badge">${escapeHtml(r.source || "")}</span></div>
+              <div class="item-sub">${escapeHtml(r.artist || "")} · ${r.event_count || 0} hợp âm · Tông gốc ${escapeHtml(r.original_key || "C")}${r.transposed_semitones ? ` (dịch ${r.transposed_semitones > 0 ? "+" : ""}${r.transposed_semitones})` : ""}${escapeHtml(missTxt)}</div>
               <div class="item-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(r.preview || "")}</div>
             </div>
             <button class="btn btn-primary btn-sm" onclick="pickOnlineMusicResult(${i})">📥 Nạp bài</button>
           </div>
-        `
+        `;
+          }
         )
         .join("");
     }
@@ -989,9 +1010,14 @@ async function previewMusicSheet() {
       return;
     }
     const shiftTxt = p.transposed_semitones
-      ? ` · Tự dịch tông ${p.transposed_semitones > 0 ? "+" : ""}${p.transposed_semitones} cung về Đô trưởng`
+      ? ` · Tự dịch tông ${p.transposed_semitones > 0 ? "+" : ""}${p.transposed_semitones} cung về C`
       : "";
-    box.innerHTML = `<strong>✅ ${p.event_count} hợp âm/nốt</strong> (tông gốc ${escapeHtml(p.original_key || "C")}${escapeHtml(shiftTxt)}):<div class="mt-8"><code>${escapeHtml(p.preview || "")}</code></div>`;
+    const fit = p.fit_score ?? 100;
+    const fitTag =
+      fit >= 95
+        ? `<span class="badge badge-ready">✅ ${fit}% khớp 7 hợp âm đàn game</span>`
+        : `<span class="badge">${fit >= 80 ? "🟡" : "⚠️"} ${fit}% khớp đàn${Array.isArray(p.approximated_chords) && p.approximated_chords.length ? " (đàn game không có: " + escapeHtml(p.approximated_chords.join(", ")) + ")" : ""}</span>`;
+    box.innerHTML = `${fitTag} <strong>${p.event_count} hợp âm/nốt</strong> (tông gốc ${escapeHtml(p.original_key || "C")}${escapeHtml(shiftTxt)}):<div class="mt-8"><code>${escapeHtml(p.preview || "")}</code></div>`;
   } catch (err) {
     box.textContent = "Lỗi đọc hợp âm: " + err.message;
   }

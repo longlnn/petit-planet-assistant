@@ -1303,10 +1303,28 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual([e.key for e in rec.events], ["a", "a", "j", "j", "k", "k", "j"])
         self.assertEqual(rec.events[-1].beats, 2.0)
 
-        # 3. Accent-insensitive Vietnamese song library search (offline deterministic)
+        # 3. Accent-insensitive Vietnamese song library search + 100% compatibility check on ALL built-in songs!
+        from petit_assistant.core.music_engine import BUILTIN_SONGS
+
+        self.assertGreaterEqual(len(BUILTIN_SONGS), 30)
+        for song in BUILTIN_SONGS:
+            ps = parse_chord_sheet(
+                song["sheet"],
+                instrument=song["instrument"],
+                beats_per_chord=song["beats_per_chord"],
+                auto_transpose=True,
+            )
+            self.assertEqual(ps.fit_score, 100, f"Built-in song {song['id']} has non-native chords: {ps.approximated_chords}")
+
+        # Song using missing chords (E7, Fm, Bb) reports fit_score < 100 and lists approximated_chords!
+        hard_song = parse_chord_sheet("Am E7 Dm Fm Bb C", auto_transpose=False)
+        self.assertLess(hard_song.fit_score, 100)
+        self.assertIn("E7", hard_song.approximated_chords)
+
         hits = search_chords_online("noi nay co anh", allow_network=False)
         self.assertGreaterEqual(len(hits), 1)
         self.assertIn("Nơi Này Có Anh", hits[0]["title"])
+        self.assertEqual(hits[0]["fit_score"], 100)
 
         # 4. MusicPlayerTask non-blocking hold_start/hold_end scheduling -> clean key-up articulation & completion!
         cfg, vis, inp, logs = self._make_env()
@@ -1367,7 +1385,7 @@ class TestPurePixelPipelines(unittest.TestCase):
         c3, _, r3 = app.handle_request(
             "POST",
             "/api/music/search",
-            json.dumps({"query": "em gai mua", "allow_network": False}).encode("utf-8"),
+            json.dumps({"query": "mot nha", "allow_network": False}).encode("utf-8"),
         )
         self.assertEqual(c3, 200)
         self.assertGreaterEqual(len(json.loads(r3.decode("utf-8"))["results"]), 1)
