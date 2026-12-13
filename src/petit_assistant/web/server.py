@@ -26,6 +26,14 @@ from ..companion.workbenches import (
     solve_compost_npk,
 )
 from ..config import BUNDLE_ROOT, IS_FROZEN, ConfigManager, seed_builtin_templates
+from ..core.music_engine import (
+    BUILTIN_SONGS,
+    DEFAULT_PETIT_KEYS,
+    GUITAR_CHORD_SLOTS,
+    RECORDER_NOTE_SLOTS,
+    parse_chord_sheet,
+    search_chords_online,
+)
 from ..core.updater import AppUpdater
 from ..tasks.runner import TaskOrchestrator
 
@@ -185,6 +193,15 @@ class AssistantWebApp:
                     HTTPStatus.NOT_FOUND,
                 )
             return int(HTTPStatus.OK), "image/jpeg", snap["jpeg"]
+        if path == "/api/music/presets":
+            return self._json_resp(
+                {
+                    "songs": BUILTIN_SONGS,
+                    "default_keys": list(DEFAULT_PETIT_KEYS),
+                    "guitar_slots": list(GUITAR_CHORD_SLOTS),
+                    "recorder_slots": list(RECORDER_NOTE_SLOTS),
+                }
+            )
         if path == "/api/preview.jpg":
             switch_flag = (q.get("switch", ["1"])[0] or "1") not in ("0", "false", "no")
             try:
@@ -212,6 +229,28 @@ class AssistantWebApp:
                 query=str(body.get("query", "")),
             )
             return self._json_resp(res)
+
+        # --- Auto Instrument Music Player (Online Chord Search & Sheet Parser) ---
+        if path == "/api/music/search":
+            q_str = str(body.get("query", "")).strip()
+            allow_net = bool(body.get("allow_network", True))
+            # Reuse Gemini API key if user configured one in music_player or uno_auto
+            m_cfg = self.config_manager.data.get("tasks", {}).get("music_player", {})
+            u_cfg = self.config_manager.data.get("tasks", {}).get("uno_auto", {})
+            gkey = str(body.get("gemini_api_key") or m_cfg.get("gemini_api_key") or u_cfg.get("gemini_api_key") or "").strip()
+            results = search_chords_online(q_str, gemini_api_key=gkey, allow_network=allow_net)
+            return self._json_resp({"ok": True, "query": q_str, "results": results})
+        if path == "/api/music/parse":
+            parsed = parse_chord_sheet(
+                str(body.get("text", "")),
+                title=str(body.get("title", "Bài hát tùy chỉnh")),
+                instrument=str(body.get("instrument", "guitar_chords")),
+                bpm=int(body.get("bpm", 96)),
+                beats_per_chord=float(body.get("beats_per_chord", 4.0)),
+                auto_transpose=bool(body.get("auto_transpose", True)),
+                custom_keys=body.get("custom_keys"),
+            )
+            return self._json_resp({"ok": True, "parsed": parsed.to_dict()})
 
         return self._json_resp({"error": "Unknown endpoint"}, HTTPStatus.NOT_FOUND)
 
@@ -519,6 +558,28 @@ class AssistantWebApp:
                 query=str(body.get("query", "")),
             )
             return self._json_resp(res)
+
+        # --- Auto Instrument Music Player (Online Chord Search & Sheet Parser) ---
+        if path == "/api/music/search":
+            q_str = str(body.get("query", "")).strip()
+            allow_net = bool(body.get("allow_network", True))
+            # Reuse Gemini API key if user configured one in music_player or uno_auto
+            m_cfg = self.config_manager.data.get("tasks", {}).get("music_player", {})
+            u_cfg = self.config_manager.data.get("tasks", {}).get("uno_auto", {})
+            gkey = str(body.get("gemini_api_key") or m_cfg.get("gemini_api_key") or u_cfg.get("gemini_api_key") or "").strip()
+            results = search_chords_online(q_str, gemini_api_key=gkey, allow_network=allow_net)
+            return self._json_resp({"ok": True, "query": q_str, "results": results})
+        if path == "/api/music/parse":
+            parsed = parse_chord_sheet(
+                str(body.get("text", "")),
+                title=str(body.get("title", "Bài hát tùy chỉnh")),
+                instrument=str(body.get("instrument", "guitar_chords")),
+                bpm=int(body.get("bpm", 96)),
+                beats_per_chord=float(body.get("beats_per_chord", 4.0)),
+                auto_transpose=bool(body.get("auto_transpose", True)),
+                custom_keys=body.get("custom_keys"),
+            )
+            return self._json_resp({"ok": True, "parsed": parsed.to_dict()})
 
         return self._json_resp({"error": "Unknown endpoint"}, HTTPStatus.NOT_FOUND)
 

@@ -19,7 +19,7 @@
     "hud_corner": "top-center",
     "sound_enabled": true,
     "hide_to_tray_on_close": true,
-    "hud_tasks": ["fishing", "cooking", "explore_assist", "rhythm_dance", "wood_chop", "uno_auto"]
+    "hud_tasks": ["fishing", "cooking", "explore_assist", "rhythm_dance", "wood_chop", "uno_auto", "music_player"]
   },
   "auto_eat": {
     "enabled": true,
@@ -314,6 +314,21 @@
         "color_blue": [0.555, 0.540]
       },
       "hand_roi": [0.12, 0.68, 0.76, 0.31]
+    },
+    "music_player": {
+      "enabled": true,
+      "instrument": "guitar_chords",
+      "song_title": "Nơi Này Có Anh",
+      "song_sheet": "C G Am Em F C Dm G\nC G Am Em F G C G7\nF G Em Am Dm G C\nF G Em Am Dm G7 C",
+      "bpm": 96,
+      "beats_per_chord": 4,
+      "strum_pattern": "ballad_2",
+      "auto_transpose": true,
+      "loop_song": false,
+      "lead_in_sec": 1.5,
+      "key_hold_ms": 65,
+      "custom_keys": ["a", "s", "d", "f", "j", "k", "l"],
+      "gemini_api_key": ""
     }
   }
 }

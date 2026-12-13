@@ -51,7 +51,7 @@
               <div class="mode-strip-head">
                 <div class="section-label">
                   <span>Chế độ tự động</span>
-                  <span class="kbd-hint" id="f7-count-badge">F7: 6/6 mục</span>
+                  <span class="kbd-hint" id="f7-count-badge">F7: 7/7 mục</span>
                 </div>
                 <span class="muted" style="font-size:11.5px;">Tick ô trái để ghim vào HUD &amp; xoay nhanh bằng phím <code>F7</code></span>
               </div>
@@ -96,6 +96,13 @@
                   <button class="mode-pill" data-mode-pick="uno_auto" onclick="selectQuickTask('uno_auto')">
                     <span class="mode-name">🃏 AI Đánh bài UNO</span>
                     <span class="badge badge-mini" id="state-uno_auto">idle</span>
+                  </button>
+                </div>
+                <div class="mode-row">
+                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="music_player" checked onchange="saveHudTasks()" /></label>
+                  <button class="mode-pill" data-mode-pick="music_player" onclick="selectQuickTask('music_player')">
+                    <span class="mode-name">🎸 Tự đàn nhạc</span>
+                    <span class="badge badge-mini" id="state-music_player">idle</span>
                   </button>
                 </div>
               </div>
@@ -853,6 +860,131 @@
                 <div class="metrics-row mt-12" id="metrics-uno_auto"></div>
                 <div class="card-actions">
                   <button class="btn btn-primary" onclick="saveAndStartUno()">▶ Lưu &amp; Bật AI Đánh bài UNO</button>
+                  <button class="btn btn-secondary" onclick="stopTask()">⏹ Dừng</button>
+                </div>
+              </div>
+
+              <!-- 7. AUTO INSTRUMENT MUSIC PLAYER (CHORDS + ONLINE SEARCH) -->
+              <div class="card task-card" data-task="music_player">
+                <div class="card-head">
+                  <h3>🎸 Tự động Đàn nhạc theo Hợp âm (Tìm trên mạng)</h3>
+                  <span class="hint-tag">Chuẩn phím Petit Planet A S D F J K L · Tự dịch tông về C · 60 FPS</span>
+                </div>
+                <p class="desc">Gõ tên bài hát để <strong>tự tìm hợp âm trực tiếp trên mạng</strong> (Hợp Âm Chuẩn / Hợp Âm Việt / Gemini AI + 14 bài nổi tiếng có sẵn), tự động dịch tông về <strong>7 hợp âm Guitar Mini của Petit Planet</strong> (<code>A=C · S=Dm · D=Em · F=F · J=G · K=Am · L=G7</code>) và tự gảy đúng nhịp!</p>
+
+                <!-- LIVE KEYMAP STRIP -->
+                <div class="music-keymap-bar" id="music-keymap-bar">
+                  <span class="music-key-chip"><kbd>A</kbd> C</span>
+                  <span class="music-key-chip"><kbd>S</kbd> Dm</span>
+                  <span class="music-key-chip"><kbd>D</kbd> Em</span>
+                  <span class="music-key-chip"><kbd>F</kbd> F</span>
+                  <span class="music-key-chip"><kbd>J</kbd> G</span>
+                  <span class="music-key-chip"><kbd>K</kbd> Am</span>
+                  <span class="music-key-chip"><kbd>L</kbd> G7</span>
+                </div>
+
+                <!-- ONLINE CHORD SEARCH BOX -->
+                <div class="dish-picker-box mt-10">
+                  <div class="dish-picker-head">
+                    <span>🔍 Tìm hợp âm bài hát trên mạng</span>
+                    <span id="music-search-badge" class="badge">Sẵn sàng</span>
+                  </div>
+                  <div class="form-inline mt-8">
+                    <input type="text" id="music-search-input" placeholder="Nhập tên bài hát (VD: Nơi này có anh, Em gái mưa, Canon in D, See Tình...)" onkeydown="if(event.key==='Enter'){event.preventDefault();searchMusicOnline();}" />
+                    <button class="btn btn-primary btn-sm" onclick="searchMusicOnline()">🌐 Tìm hợp âm</button>
+                  </div>
+                  <div id="music-search-results" class="list-stack scroll-list mt-8 hidden"></div>
+                </div>
+
+                <div class="setting-list mt-10">
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>📚 Chọn nhanh bài hát có sẵn (Offline)</span>
+                      <span class="setting-sub">Chọn 1 bài để nạp ngay hợp âm &amp; nhịp BPM chuẩn vào khung bên dưới</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <select id="music-preset-select" onchange="applyMusicPreset()">
+                        <option value="">-- Chọn bài hát mẫu --</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🎸 Nhạc cụ trong Petit Planet</span>
+                      <span class="setting-sub">Melody Mini Guitar (7 hợp âm C Dm Em F G Am G7) hoặc Melody Recorder (sáo 7 nốt Do–Si)</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <select id="music-instrument" onchange="onMusicInstrumentChange()">
+                        <option value="guitar_chords">🎸 Melody Mini Guitar (Hợp âm A S D F J K L)</option>
+                        <option value="recorder_notes">🪈 Melody Recorder (Sáo 7 nốt Do Re Mi Fa Sol La Si)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🎵 Tên bài đang đàn</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="text" id="music-title" value="Nơi Này Có Anh" onchange="saveMusicConfig()" />
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>⏱️ Tốc độ nhịp (BPM) &amp; Số phách / hợp âm</span>
+                      <span class="setting-sub">Ballad: 76–96 BPM · Nhạc vui: 105–125 BPM · Sáo giai điệu: 1 phách/nốt</span>
+                    </div>
+                    <div class="setting-ctrl" style="display:flex;gap:6px;align-items:center;">
+                      <input type="number" id="music-bpm" value="96" min="40" max="200" style="width:76px;" onchange="previewMusicSheet();saveMusicConfig()" title="BPM" />
+                      <span class="muted">BPM ·</span>
+                      <input type="number" id="music-beats" value="4" min="0.5" max="8" step="0.5" style="width:68px;" onchange="previewMusicSheet();saveMusicConfig()" title="Số phách mỗi hợp âm" />
+                      <span class="muted">phách</span>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🎶 Kiểu gảy đàn (Strum pattern)</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <select id="music-strum" onchange="saveMusicConfig()">
+                        <option value="ballad_2">🎵 Ballad êm dịu (2 nhịp / hợp âm · Khuyên dùng)</option>
+                        <option value="single">🎹 Gảy 1 lần gọn mỗi hợp âm</option>
+                        <option value="pop_4">🔥 Pop sôi động (4 nhịp đều / hợp âm)</option>
+                        <option value="waltz_3">💃 Nhịp 3/4 Waltz (3 nhịp / hợp âm)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🎼 Tự động dịch tông về Đô trưởng (C / Am)</span>
+                      <span class="setting-sub">Hợp âm tìm trên mạng ở bất kỳ tông nào (D, G, F#m...) đều tự dịch khớp 7 phím Guitar Petit Planet</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <label class="mp-switch"><input type="checkbox" id="music-transpose" checked onchange="previewMusicSheet();saveMusicConfig()" /></label>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>🔁 Lặp lại bài hát liên tục</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <label class="mp-switch"><input type="checkbox" id="music-loop" onchange="saveMusicConfig()" /></label>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- CHORD SHEET EDITOR & LIVE KEY PREVIEW -->
+                <div class="mt-10">
+                  <div class="dish-picker-head">
+                    <span>🎼 Hợp âm / Nốt bài hát (dán thẳng từ web có dạng <code>[C] lời [G] lời</code> hoặc <code>C G Am F</code>)</span>
+                    <button class="btn btn-secondary btn-sm" onclick="previewMusicSheet()">🔎 Dịch phím</button>
+                  </div>
+                  <textarea id="music-sheet" class="music-textarea mt-8" rows="4" placeholder="VD: C G Am Em F C Dm G&#10;Hoặc dán thẳng bài hát kèm [C] [G] [Am] [F] từ Hợp Âm Chuẩn..." onchange="previewMusicSheet();saveMusicConfig()"></textarea>
+                  <div id="music-parse-preview" class="music-preview-box mt-8">Đang chờ nạp hợp âm...</div>
+                </div>
+
+                <div class="metrics-row mt-12" id="metrics-music_player"></div>
+                <div class="card-actions">
+                  <button class="btn btn-primary" onclick="saveAndStartMusic()">▶ Lưu &amp; Bắt đầu Đàn nhạc</button>
                   <button class="btn btn-secondary" onclick="stopTask()">⏹ Dừng</button>
                 </div>
               </div>

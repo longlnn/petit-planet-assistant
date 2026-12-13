@@ -151,6 +151,8 @@ class TestConfigAndSafety(unittest.TestCase):
             orch._trigger_hotkey_action("switch", "F7")
             self.assertEqual(orch.last_selected_task, "uno_auto")
             orch._trigger_hotkey_action("switch", "F7")
+            self.assertEqual(orch.last_selected_task, "music_player")
+            orch._trigger_hotkey_action("switch", "F7")
             self.assertEqual(orch.last_selected_task, "fishing")
 
             # F9 starts selected task, then F9 stops it

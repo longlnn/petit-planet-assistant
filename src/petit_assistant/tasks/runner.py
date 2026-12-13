@@ -30,6 +30,7 @@ from .daily_neighbors import DailyNeighborsTask
 from .explore_assist import ExploreAssistTask
 from .farming import FarmingTask
 from .fishing import FishingTask
+from .music_player import MusicPlayerTask
 from .rhythm_dance import RhythmDanceTask
 from .uno_auto import UnoAutoTask
 from .wood_chopping import WoodChoppingTask
@@ -42,6 +43,7 @@ TASK_ORDER = (
     "rhythm_dance",
     "wood_chop",
     "uno_auto",
+    "music_player",
 )
 LEGACY_TASK_ALIASES = {
     "home_gather": "explore_assist",
@@ -222,6 +224,13 @@ class TaskOrchestrator:
                 route_recorder=self.route_recorder,
             ),
             "uno_auto": UnoAutoTask(
+                config_manager,
+                self.vision,
+                self.input_ctrl,
+                self.add_log,
+                companion_db,
+            ),
+            "music_player": MusicPlayerTask(
                 config_manager,
                 self.vision,
                 self.input_ctrl,
@@ -749,7 +758,7 @@ class TaskOrchestrator:
                 break
             # High-speed 60 FPS for rhythm dance, 40-45 FPS for cooking, explore pickup & fishing!
             wait_sec = self.tick_interval_sec
-            if self.active_task_name == "rhythm_dance":
+            if self.active_task_name in ("rhythm_dance", "music_player"):
                 wait_sec = 0.016
             elif self.active_task_name in ("explore_assist", "cooking", "wood_chop"):
                 wait_sec = 0.025
@@ -766,7 +775,7 @@ class TaskOrchestrator:
         ae_cfg = self.config_manager.data.get("auto_eat", {})
         if not bool(ae_cfg.get("enabled", True)):
             return "none"
-        if task_name in ("cooking", "rhythm_dance", "uno_auto"):
+        if task_name in ("cooking", "rhythm_dance", "uno_auto", "music_player"):
             return "none"
         if task_name == "fishing" and getattr(self.tasks["fishing"], "state", "") == "reeling":
             return "none"
@@ -869,6 +878,7 @@ class TaskOrchestrator:
             "rhythm_dance": "NHẢY NHỊP",
             "wood_chop": "CHẶT GỖ",
             "uno_auto": "AI UNO",
+            "music_player": "ĐÀN NHẠC",
             "beachcombing": "BÃI BIỂN",
             "farming": "TRỒNG TRỌT",
             "daily_neighbors": "HẰNG NGÀY",

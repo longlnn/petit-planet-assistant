@@ -1270,6 +1270,86 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual(len(inp.history), before_clicks)
         self.assertIn("Đổi màu", utask.metrics.extra["last_advice"])
 
+    def test_music_player_chord_transposition_search_api_and_auto_play(self) -> None:
+        """Auto Instrument Music Player: D-major auto-transpose -> Petit Planet A/S/D/F/J/K/L, API & beat playback."""
+        from petit_assistant.core.music_engine import parse_chord_sheet, search_chords_online
+        from petit_assistant.tasks.music_player import MusicPlayerTask
+
+        # 1. Auto-transpose Canon in D (D A Bm F#m G D Em A) -> C Major (C G Am Em F C Dm G) -> exact keys a j k d f a s j!
+        parsed = parse_chord_sheet("[D] Canon [A] in [Bm] D [F#m] song [G] play [D] on [Em] petit [A] guitar")
+        self.assertEqual(parsed.transposed_semitones, -2)
+        self.assertEqual([e.symbol for e in parsed.events], ["C", "G", "Am", "Em", "F", "C", "Dm", "G"])
+        self.assertEqual([e.key for e in parsed.events], ["a", "j", "k", "d", "f", "a", "s", "j"])
+
+        # 2. Melody Recorder 7-note Jianpu & letter sheet
+        rec = parse_chord_sheet("1 1 5 5 6 6 5:2", instrument="recorder_notes", beats_per_chord=1.0)
+        self.assertEqual([e.key for e in rec.events], ["a", "a", "j", "j", "k", "k", "j"])
+        self.assertEqual(rec.events[-1].beats, 2.0)
+
+        # 3. Accent-insensitive Vietnamese song library search (offline deterministic)
+        hits = search_chords_online("noi nay co anh", allow_network=False)
+        self.assertGreaterEqual(len(hits), 1)
+        self.assertIn("Nơi Này Có Anh", hits[0]["title"])
+
+        # 4. MusicPlayerTask lead-in -> 60 FPS beat scheduling -> single strum & ballad_2 -> completion!
+        cfg, vis, inp, logs = self._make_env()
+        cfg.save_user_overrides(
+            {
+                "tasks": {
+                    "music_player": {
+                        "instrument": "guitar_chords",
+                        "song_title": "Test Song",
+                        "song_sheet": "C G Am F",
+                        "bpm": 120,  # 0.5s per beat
+                        "beats_per_chord": 2,  # 1.0s per chord
+                        "strum_pattern": "single",
+                        "lead_in_sec": 1.0,
+                        "loop_song": False,
+                    }
+                }
+            }
+        )
+        mtask = MusicPlayerTask(cfg, vis, inp, lambda lv, t, m: logs.append(m))
+        mtask.reset()
+        f_plain = Frame(width=1280, height=720)
+        self.assertEqual(mtask.step(f_plain, now=500.0), "lead_in")
+        self.assertEqual(len(inp.history), 0)
+        # At t=501.0 -> chord #1 C ('a'); t=502.0 -> G ('j'); t=503.0 -> Am ('k'); t=504.0 -> F ('f'); t=505.1 -> completed!
+        self.assertEqual(mtask.step(f_plain, now=501.05), "playing")
+        self.assertEqual(mtask.step(f_plain, now=502.05), "playing")
+        self.assertEqual(mtask.step(f_plain, now=503.05), "playing")
+        self.assertEqual(mtask.step(f_plain, now=504.05), "playing")
+        self.assertEqual(mtask.step(f_plain, now=505.10), "completed")
+        self.assertEqual([h["target"] for h in inp.history], ["a", "j", "k", "f"])
+
+        # 5. REST API endpoints: /api/music/presets, /api/music/parse, /api/music/search
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        cfg_api = ConfigManager(user_path=Path(td.name) / "user_config.json")
+        db_api = CompanionDB(Path(td.name) / "companion.db")
+        orch_api = TaskOrchestrator(cfg_api, companion_db=db_api, use_mock=True)
+        app = AssistantWebApp(cfg_api, db_api, orch_api)
+
+        c1, _, r1 = app.handle_request("GET", "/api/music/presets")
+        self.assertEqual(c1, 200)
+        self.assertGreaterEqual(len(json.loads(r1.decode("utf-8"))["songs"]), 10)
+
+        c2, _, r2 = app.handle_request(
+            "POST",
+            "/api/music/parse",
+            json.dumps({"text": "D A Bm G", "instrument": "guitar_chords", "auto_transpose": True}).encode("utf-8"),
+        )
+        self.assertEqual(c2, 200)
+        self.assertEqual(json.loads(r2.decode("utf-8"))["parsed"]["transposed_semitones"], -2)
+
+        c3, _, r3 = app.handle_request(
+            "POST",
+            "/api/music/search",
+            json.dumps({"query": "em gai mua", "allow_network": False}).encode("utf-8"),
+        )
+        self.assertEqual(c3, 200)
+        self.assertGreaterEqual(len(json.loads(r3.decode("utf-8"))["results"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

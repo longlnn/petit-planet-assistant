@@ -217,6 +217,7 @@ async function startSelectedTask() {
   if (selectedQuickTask === "rhythm_dance") return saveAndStartRhythm();
   if (selectedQuickTask === "wood_chop") return saveAndStartWood();
   if (selectedQuickTask === "uno_auto") return saveAndStartUno();
+  if (selectedQuickTask === "music_player") return saveAndStartMusic();
   return startTask(selectedQuickTask || "fishing");
 }
 
@@ -818,6 +819,229 @@ async function saveAndStartUno() {
     await startTask("uno_auto");
   } catch (err) {
     showToast("Không thể bật AI Đánh bài UNO: " + err.message);
+  }
+}
+
+// ---------- Auto Instrument Music Player (Online Chord Search & Petit Planet Keymap) ----------
+const musicState = {
+  presets: [],
+  searchResults: [],
+  keys: ["a", "s", "d", "f", "j", "k", "l"],
+  guitarSlots: ["C", "Dm", "Em", "F", "G", "Am", "G7"],
+  recorderSlots: ["C", "D", "E", "F", "G", "A", "B"],
+};
+
+function renderMusicKeymapBar() {
+  const bar = document.getElementById("music-keymap-bar");
+  if (!bar) return;
+  const inst = document.getElementById("music-instrument")?.value || "guitar_chords";
+  const slots = inst === "recorder_notes" ? musicState.recorderSlots : musicState.guitarSlots;
+  bar.innerHTML = slots
+    .map((slot, i) => {
+      const k = (musicState.keys[i] || "").toUpperCase();
+      return `<span class="music-key-chip"><kbd>${escapeHtml(k)}</kbd> ${escapeHtml(slot)}</span>`;
+    })
+    .join("");
+}
+
+function onMusicInstrumentChange() {
+  renderMusicKeymapBar();
+  const inst = document.getElementById("music-instrument")?.value || "guitar_chords";
+  if (inst === "recorder_notes" && document.getElementById("music-beats")) {
+    const cur = Number(document.getElementById("music-beats").value);
+    if (cur >= 3) document.getElementById("music-beats").value = 1;
+  }
+  previewMusicSheet();
+  saveMusicConfig(true);
+}
+
+async function loadMusicPresets() {
+  try {
+    const data = await api("/api/music/presets");
+    musicState.presets = data.songs || [];
+    if (Array.isArray(data.default_keys) && data.default_keys.length >= 7) {
+      musicState.keys = data.default_keys;
+    }
+    const sel = document.getElementById("music-preset-select");
+    if (sel) {
+      sel.innerHTML =
+        '<option value="">-- Chọn bài hát mẫu (14 bài có sẵn) --</option>' +
+        musicState.presets
+          .map(
+            (s) =>
+              `<option value="${escapeHtml(s.id)}">${s.instrument === "recorder_notes" ? "🪈" : "🎸"} ${escapeHtml(s.title)} — ${escapeHtml(s.artist)} (${s.bpm} BPM)</option>`
+          )
+          .join("");
+    }
+    renderMusicKeymapBar();
+  } catch (_) {}
+}
+
+function loadSongIntoMusicEditor(song) {
+  if (!song) return;
+  if (document.getElementById("music-title")) document.getElementById("music-title").value = song.title || "Bài hát";
+  if (document.getElementById("music-instrument")) {
+    document.getElementById("music-instrument").value = song.instrument || "guitar_chords";
+  }
+  if (document.getElementById("music-bpm")) document.getElementById("music-bpm").value = song.bpm || 96;
+  if (document.getElementById("music-beats")) document.getElementById("music-beats").value = song.beats_per_chord ?? 4;
+  if (document.getElementById("music-strum") && song.strum_pattern) {
+    document.getElementById("music-strum").value = song.strum_pattern;
+  }
+  if (document.getElementById("music-sheet")) document.getElementById("music-sheet").value = song.sheet || "";
+  renderMusicKeymapBar();
+  previewMusicSheet();
+  saveMusicConfig(true);
+  showToast(`🎶 Đã nạp "${song.title}" (${song.bpm || 96} BPM) — bấm ▶ Bắt đầu Đàn nhạc!`);
+}
+
+function applyMusicPreset() {
+  const id = document.getElementById("music-preset-select")?.value || "";
+  if (!id) return;
+  const found = musicState.presets.find((s) => s.id === id);
+  if (found) loadSongIntoMusicEditor(found);
+}
+
+function pickOnlineMusicResult(idx) {
+  const song = musicState.searchResults[idx];
+  if (song) loadSongIntoMusicEditor(song);
+}
+
+async function searchMusicOnline() {
+  const q = (document.getElementById("music-search-input")?.value || "").trim();
+  const badge = document.getElementById("music-search-badge");
+  const listEl = document.getElementById("music-search-results");
+  if (!q) {
+    showToast("Hãy nhập tên bài hát cần tìm hợp âm!");
+    return;
+  }
+  if (badge) {
+    badge.textContent = "⏳ Đang tìm trên mạng...";
+    badge.className = "badge";
+  }
+  if (listEl) {
+    listEl.classList.remove("hidden");
+    listEl.innerHTML = '<div class="muted small">Đang tìm hợp âm trên Hợp Âm Chuẩn / Hợp Âm Việt / Thư viện...</div>';
+  }
+  try {
+    const res = await api("/api/music/search", {
+      method: "POST",
+      body: JSON.stringify({ query: q, allow_network: true }),
+    });
+    const rows = res.results || [];
+    musicState.searchResults = rows;
+    if (badge) {
+      badge.textContent = rows.length ? `✅ Tìm thấy ${rows.length} bản` : "Không thấy";
+      badge.className = rows.length ? "badge badge-ready" : "badge";
+    }
+    if (!rows.length) {
+      if (listEl) {
+        listEl.innerHTML =
+          '<div class="muted small">Không tìm thấy trên mạng — bạn có thể copy hợp âm từ Google/Hợp Âm Chuẩn rồi dán thẳng vào khung bên dưới!</div>';
+      }
+      return;
+    }
+    if (listEl) {
+      listEl.innerHTML = rows
+        .map(
+          (r, i) => `
+          <div class="item-row">
+            <div style="min-width:0;flex:1;">
+              <div class="item-title">${escapeHtml(r.title)} <span class="badge">${escapeHtml(r.source || "")}</span></div>
+              <div class="item-sub">${escapeHtml(r.artist || "")} · ${r.event_count || 0} hợp âm · Tông gốc ${escapeHtml(r.original_key || "C")}${r.transposed_semitones ? ` (dịch ${r.transposed_semitones > 0 ? "+" : ""}${r.transposed_semitones})` : ""}</div>
+              <div class="item-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(r.preview || "")}</div>
+            </div>
+            <button class="btn btn-primary btn-sm" onclick="pickOnlineMusicResult(${i})">📥 Nạp bài</button>
+          </div>
+        `
+        )
+        .join("");
+    }
+  } catch (err) {
+    if (badge) badge.textContent = "Lỗi tìm kiếm";
+    if (listEl) listEl.innerHTML = `<div class="muted small">Lỗi tìm hợp âm: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function previewMusicSheet() {
+  const box = document.getElementById("music-parse-preview");
+  if (!box) return;
+  const text = (document.getElementById("music-sheet")?.value || "").trim();
+  if (!text) {
+    box.textContent = "Chưa có hợp âm — hãy tìm trên mạng, chọn bài mẫu hoặc dán hợp âm vào ô trên.";
+    return;
+  }
+  try {
+    const res = await api("/api/music/parse", {
+      method: "POST",
+      body: JSON.stringify({
+        text,
+        title: document.getElementById("music-title")?.value || "Bài hát",
+        instrument: document.getElementById("music-instrument")?.value || "guitar_chords",
+        bpm: Number(document.getElementById("music-bpm")?.value) || 96,
+        beats_per_chord: Number(document.getElementById("music-beats")?.value) || 4,
+        auto_transpose: document.getElementById("music-transpose")?.checked !== false,
+      }),
+    });
+    const p = res.parsed || {};
+    if (!p.event_count) {
+      box.textContent = "⚠️ Chưa nhận diện được hợp âm hợp lệ (hãy nhập dạng C G Am F hoặc [C] lời [G] lời).";
+      return;
+    }
+    const shiftTxt = p.transposed_semitones
+      ? ` · Tự dịch tông ${p.transposed_semitones > 0 ? "+" : ""}${p.transposed_semitones} cung về Đô trưởng`
+      : "";
+    box.innerHTML = `<strong>✅ ${p.event_count} hợp âm/nốt</strong> (tông gốc ${escapeHtml(p.original_key || "C")}${escapeHtml(shiftTxt)}):<div class="mt-8"><code>${escapeHtml(p.preview || "")}</code></div>`;
+  } catch (err) {
+    box.textContent = "Lỗi đọc hợp âm: " + err.message;
+  }
+}
+
+async function saveMusicConfig(silent = false) {
+  try {
+    const inst = document.getElementById("music-instrument")?.value || "guitar_chords";
+    const title = (document.getElementById("music-title")?.value || "Bài hát tùy chỉnh").trim();
+    const sheet = (document.getElementById("music-sheet")?.value || "").trim();
+    const bpm = Math.max(40, Math.min(200, Math.round(Number(document.getElementById("music-bpm")?.value) || 96)));
+    const beats = Number(document.getElementById("music-beats")?.value);
+    const strum = document.getElementById("music-strum")?.value || "ballad_2";
+    const transpose = document.getElementById("music-transpose")?.checked !== false;
+    const loopSong = Boolean(document.getElementById("music-loop")?.checked);
+    const res = await api("/api/config", {
+      method: "POST",
+      body: JSON.stringify({
+        tasks: {
+          music_player: {
+            instrument: inst,
+            song_title: title,
+            song_sheet: sheet,
+            bpm,
+            beats_per_chord: Number.isFinite(beats) ? Math.max(0.5, Math.min(8, beats)) : 4,
+            strum_pattern: strum,
+            auto_transpose: transpose,
+            loop_song: loopSong,
+          },
+        },
+      }),
+    });
+    if (res && res.config) state.config = res.config;
+    if (!silent) {
+      showToast(`✅ Đã lưu Đàn nhạc ("${title}" · ${bpm} BPM)`);
+    }
+    return true;
+  } catch (err) {
+    if (!silent) showToast("Lỗi lưu Đàn nhạc: " + err.message);
+    else throw err;
+    return false;
+  }
+}
+
+async function saveAndStartMusic() {
+  try {
+    await saveMusicConfig(true);
+    await startTask("music_player");
+  } catch (err) {
+    showToast("Không thể bắt đầu Đàn nhạc: " + err.message);
   }
 }
 
@@ -1777,6 +2001,20 @@ async function loadConfig() {
     }
     _syncUnoPickButtons();
   }
+  // Sync Auto Instrument Music Player controls
+  const mp = state.config.tasks?.music_player || {};
+  if (document.getElementById("music-instrument")) {
+    document.getElementById("music-instrument").value = mp.instrument || "guitar_chords";
+    document.getElementById("music-title").value = mp.song_title || "Nơi Này Có Anh";
+    document.getElementById("music-sheet").value = mp.song_sheet || "";
+    document.getElementById("music-bpm").value = mp.bpm ?? 96;
+    document.getElementById("music-beats").value = mp.beats_per_chord ?? 4;
+    document.getElementById("music-strum").value = mp.strum_pattern || "ballad_2";
+    document.getElementById("music-transpose").checked = mp.auto_transpose !== false;
+    document.getElementById("music-loop").checked = Boolean(mp.loop_song);
+    renderMusicKeymapBar();
+    previewMusicSheet();
+  }
   // Sync MaaFramework Engine controls
   const mf = state.config.maafw || {};
   if (document.getElementById("maafw-screencap-method")) {
@@ -2520,6 +2758,7 @@ async function init() {
   await Promise.allSettled([
     pollStatus(),
     loadConfig(),
+    loadMusicPresets(),
     loadCompanion(),
     loadFlowerWorkbench(),
     loadWorkbenches(),
