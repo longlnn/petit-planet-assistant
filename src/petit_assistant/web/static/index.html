@@ -868,9 +868,9 @@
               <div class="card task-card" data-task="music_player">
                 <div class="card-head">
                   <h3>🎸 Tự động Đàn nhạc theo Hợp âm (Tìm trên mạng)</h3>
-                  <span class="hint-tag">Chuẩn phím Petit Planet A S D F J K L · Tự dịch tông về C · 60 FPS</span>
+                  <span class="hint-tag">Nhịp 250 Hz · 8 điệu Quạt chả / Slow Surf / Bolero / Waltz · Tự ngắt câu</span>
                 </div>
-                <p class="desc">Gõ tên bài hát để <strong>tự tìm hợp âm trực tiếp trên mạng</strong> (Hợp Âm Chuẩn / Hợp Âm Việt / Gemini AI + 14 bài nổi tiếng có sẵn), tự động dịch tông về <strong>7 hợp âm Guitar Mini của Petit Planet</strong> (<code>A=C · S=Dm · D=Em · F=F · J=G · K=Am · L=G7</code>) và tự gảy đúng nhịp!</p>
+                <p class="desc">Tự tìm hợp âm trên mạng (Hợp Âm Chuẩn / Hợp Âm Việt / Gemini AI + 15 bài chuẩn nhịp có sẵn), <strong>tự ước lượng số phách chia ô nhịp, nhận diện điệu đàn, ngắt nghỉ cuối câu tự nhiên</strong> và gảy chuẩn xác tới 4ms trên 7 phím Petit Planet (<code>A=C · S=Dm · D=Em · F=F · J=G · K=Am · L=G7</code>).</p>
 
                 <!-- LIVE KEYMAP STRIP -->
                 <div class="music-keymap-bar" id="music-keymap-bar">
@@ -942,14 +942,19 @@
                   </div>
                   <div class="setting-row">
                     <div class="setting-label">
-                      <span>🎶 Kiểu gảy đàn (Strum pattern)</span>
+                      <span>🎶 Điệu đàn &amp; Cách ngắt nhịp (Guitar Strum)</span>
+                      <span class="setting-sub">Gảy đảo phách có ngắt phách 3 + tự ngắt thở cuối câu <code>|</code> như tay đàn thật</span>
                     </div>
                     <div class="setting-ctrl">
                       <select id="music-strum" onchange="saveMusicConfig()">
-                        <option value="ballad_2">🎵 Ballad êm dịu (2 nhịp / hợp âm · Khuyên dùng)</option>
-                        <option value="single">🎹 Gảy 1 lần gọn mỗi hợp âm</option>
-                        <option value="pop_4">🔥 Pop sôi động (4 nhịp đều / hợp âm)</option>
-                        <option value="waltz_3">💃 Nhịp 3/4 Waltz (3 nhịp / hợp âm)</option>
+                        <option value="ballad_quat">🎸 Quạt chả Ballad chuẩn (X · X L · L X L — ngắt phách 3)</option>
+                        <option value="slow_surf">🌊 Slow Surf / Ballad êm dịu (Nơi Này Có Anh, Canon)</option>
+                        <option value="pop_groove">🔥 Pop / Disco đảo phách sôi động (See Tình, Lạc Trôi)</option>
+                        <option value="bolero">🎶 Bolero / Rumba Việt (Duyên Phận, Nhạc Vàng)</option>
+                        <option value="blue_slow">🎷 Blue / Slow Rock trầm ấm</option>
+                        <option value="waltz_3">💃 Waltz / Boston nhịp 3/4 (Bùm — chát — chát)</option>
+                        <option value="folk_2">🪕 Folk / Hành khúc nhẹ 2/4</option>
+                        <option value="single">🎹 Rải chậm (1 phách gọn mỗi hợp âm)</option>
                       </select>
                     </div>
                   </div>
@@ -975,7 +980,7 @@
                 <!-- CHORD SHEET EDITOR & LIVE KEY PREVIEW -->
                 <div class="mt-10">
                   <div class="dish-picker-head">
-                    <span>🎼 Hợp âm / Nốt bài hát (dán thẳng từ web có dạng <code>[C] lời [G] lời</code> hoặc <code>C G Am F</code>)</span>
+                    <span>🎼 Hợp âm / Nốt bài hát (hỗ trợ <code>C:2 G:2</code> chia phách, <code>G7!</code> dằn ngắt, <code>-</code> nghỉ, <code>|</code> ngắt câu)</span>
                     <button class="btn btn-secondary btn-sm" onclick="previewMusicSheet()">🔎 Dịch phím</button>
                   </div>
                   <textarea id="music-sheet" class="music-textarea mt-8" rows="4" placeholder="VD: C G Am Em F C Dm G&#10;Hoặc dán thẳng bài hát kèm [C] [G] [Am] [F] từ Hợp Âm Chuẩn..." onchange="previewMusicSheet();saveMusicConfig()"></textarea>

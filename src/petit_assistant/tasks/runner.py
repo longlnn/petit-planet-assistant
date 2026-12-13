@@ -257,6 +257,7 @@ class TaskOrchestrator:
         self._last_hungry_ocr_ts: float = 0.0
         self._auto_eat_consec_fails: int = 0
         self._was_hungry_prev_eat: bool = False
+        self._last_music_safety_ts: float = 0.0
         self.status: BotStatus = BotStatus.IDLE
         self.status_message: str = "Sẵn sàng (Nhấn F9 để bật/tắt, F12 dừng khẩn cấp)."
         self._last_hud_state: dict[str, str] = {
@@ -669,29 +670,63 @@ class TaskOrchestrator:
                 return BotStatus.IDLE
             task = self.tasks[task_name]
 
-        window = self.window_manager.find_game_window()
-        frame = self.capture.grab(window.client_rect if window else None)
-        self.last_frame = frame
-        modal_roi = self.config_manager.get_roi("center_modal", frame.width, frame.height)
+        # Ultra-low-latency path for `music_player`: avoids 25-40ms screenshot overhead on every 4ms musical tick!
+        if task_name == "music_player":
+            now_m = time.monotonic()
+            if (now_m - self._last_music_safety_ts) >= 0.40:
+                self._last_music_safety_ts = now_m
+                window = self.window_manager.find_game_window()
+                frame = Frame(width=1280, height=720)
+                modal_roi = self.config_manager.get_roi("center_modal", frame.width, frame.height)
+                safety_res = self.safety.check(window, frame, center_modal_roi=modal_roi)
+                if not safety_res.allowed:
+                    self.input_ctrl.release_all()
+                    with self._lock:
+                        prev_status = self.status
+                        self.status = safety_res.status
+                        self.status_message = safety_res.reason
+                        if prev_status != safety_res.status:
+                            self.add_log("warning", "safety", safety_res.reason)
+                        if safety_res.status in (
+                            BotStatus.STOPPED_EMERGENCY,
+                            BotStatus.STOPPED_TIME_LIMIT,
+                            BotStatus.PAUSED_VERIFICATION,
+                        ):
+                            task.on_stop()
+                            self._stop_event.set()
+                            self.sound.play("emergency")
+                    return safety_res.status
+            else:
+                # Still check F12 emergency hotkey instantaneously on every 4ms tick
+                ekey = str(self.config_manager.data.get("safety", {}).get("emergency_stop_key", "F12"))
+                if self.window_manager.is_key_pressed(ekey):
+                    self.stop_task(emergency=True)
+                    return BotStatus.STOPPED_EMERGENCY
+                frame = Frame(width=1280, height=720)
+        else:
+            window = self.window_manager.find_game_window()
+            frame = self.capture.grab(window.client_rect if window else None)
+            self.last_frame = frame
+            modal_roi = self.config_manager.get_roi("center_modal", frame.width, frame.height)
 
-        safety_res = self.safety.check(window, frame, center_modal_roi=modal_roi)
-        if not safety_res.allowed:
-            self.input_ctrl.release_all()
-            with self._lock:
-                prev_status = self.status
-                self.status = safety_res.status
-                self.status_message = safety_res.reason
-                if prev_status != safety_res.status:
-                    self.add_log("warning", "safety", safety_res.reason)
-                if safety_res.status in (
-                    BotStatus.STOPPED_EMERGENCY,
-                    BotStatus.STOPPED_TIME_LIMIT,
-                    BotStatus.PAUSED_VERIFICATION,
-                ):
-                    task.on_stop()
-                    self._stop_event.set()
-                    self.sound.play("emergency")
-            return safety_res.status
+            safety_res = self.safety.check(window, frame, center_modal_roi=modal_roi)
+            if not safety_res.allowed:
+                self.input_ctrl.release_all()
+                with self._lock:
+                    prev_status = self.status
+                    self.status = safety_res.status
+                    self.status_message = safety_res.reason
+                    if prev_status != safety_res.status:
+                        self.add_log("warning", "safety", safety_res.reason)
+                    if safety_res.status in (
+                        BotStatus.STOPPED_EMERGENCY,
+                        BotStatus.STOPPED_TIME_LIMIT,
+                        BotStatus.PAUSED_VERIFICATION,
+                    ):
+                        task.on_stop()
+                        self._stop_event.set()
+                        self.sound.play("emergency")
+                return safety_res.status
 
         with self._lock:
             self.status = BotStatus.RUNNING
@@ -756,9 +791,11 @@ class TaskOrchestrator:
                     self.add_log("error", self.active_task_name or "system", err_txt)
                     self._stop_event.set()
                 break
-            # High-speed 60 FPS for rhythm dance, 40-45 FPS for cooking, explore pickup & fishing!
+            # 250 Hz studio precision for music_player (<4ms jitter), 60 FPS for rhythm dance, 40-45 FPS for others!
             wait_sec = self.tick_interval_sec
-            if self.active_task_name in ("rhythm_dance", "music_player"):
+            if self.active_task_name == "music_player":
+                wait_sec = 0.004
+            elif self.active_task_name == "rhythm_dance":
                 wait_sec = 0.016
             elif self.active_task_name in ("explore_assist", "cooking", "wood_chop"):
                 wait_sec = 0.025

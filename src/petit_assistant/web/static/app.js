@@ -865,7 +865,7 @@ async function loadMusicPresets() {
     const sel = document.getElementById("music-preset-select");
     if (sel) {
       sel.innerHTML =
-        '<option value="">-- Chọn bài hát mẫu (14 bài có sẵn) --</option>' +
+        `<option value="">-- Chọn bài hát mẫu (${musicState.presets.length} bài chuẩn nhịp) --</option>` +
         musicState.presets
           .map(
             (s) =>
@@ -1004,7 +1004,7 @@ async function saveMusicConfig(silent = false) {
     const sheet = (document.getElementById("music-sheet")?.value || "").trim();
     const bpm = Math.max(40, Math.min(200, Math.round(Number(document.getElementById("music-bpm")?.value) || 96)));
     const beats = Number(document.getElementById("music-beats")?.value);
-    const strum = document.getElementById("music-strum")?.value || "ballad_2";
+    const strum = document.getElementById("music-strum")?.value || "ballad_quat";
     const transpose = document.getElementById("music-transpose")?.checked !== false;
     const loopSong = Boolean(document.getElementById("music-loop")?.checked);
     const res = await api("/api/config", {
@@ -2009,7 +2009,8 @@ async function loadConfig() {
     document.getElementById("music-sheet").value = mp.song_sheet || "";
     document.getElementById("music-bpm").value = mp.bpm ?? 96;
     document.getElementById("music-beats").value = mp.beats_per_chord ?? 4;
-    document.getElementById("music-strum").value = mp.strum_pattern || "ballad_2";
+    const strumAlias = { ballad_2: "slow_surf", pop_4: "ballad_quat" };
+    document.getElementById("music-strum").value = strumAlias[mp.strum_pattern] || mp.strum_pattern || "slow_surf";
     document.getElementById("music-transpose").checked = mp.auto_transpose !== false;
     document.getElementById("music-loop").checked = Boolean(mp.loop_song);
     renderMusicKeymapBar();

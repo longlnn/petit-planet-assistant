@@ -1271,8 +1271,8 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertIn("Đổi màu", utask.metrics.extra["last_advice"])
 
     def test_music_player_chord_transposition_search_api_and_auto_play(self) -> None:
-        """Auto Instrument Music Player: D-major auto-transpose -> Petit Planet A/S/D/F/J/K/L, API & beat playback."""
-        from petit_assistant.core.music_engine import parse_chord_sheet, search_chords_online
+        """Auto Instrument Music Player: D-major auto-transpose, real guitar strumming, phrasing, API & 250Hz playback."""
+        from petit_assistant.core.music_engine import expand_chord_strokes, parse_chord_sheet, search_chords_online
         from petit_assistant.tasks.music_player import MusicPlayerTask
 
         # 1. Auto-transpose Canon in D (D A Bm F#m G D Em A) -> C Major (C G Am Em F C Dm G) -> exact keys a j k d f a s j!
@@ -1280,6 +1280,23 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual(parsed.transposed_semitones, -2)
         self.assertEqual([e.symbol for e in parsed.events], ["C", "G", "Am", "Em", "F", "C", "Dm", "G"])
         self.assertEqual([e.key for e in parsed.events], ["a", "j", "k", "d", "f", "a", "s", "j"])
+
+        # 1b. Real guitar strumming rhythm (`ballad_quat` omits beat 2.0 tie & trims trailing up-strum at phrase_end!)
+        mid_bar = expand_chord_strokes(4.0, strum_pattern="ballad_quat", phrase_end=False)
+        self.assertEqual([b for b, _ in mid_bar], [0.0, 1.0, 1.5, 2.5, 3.0, 3.5])
+        end_bar = expand_chord_strokes(4.0, strum_pattern="ballad_quat", phrase_end=True)
+        self.assertEqual([b for b, _ in end_bar], [0.0, 1.0, 1.5, 2.5, 3.0])  # Breathes cleanly at end of phrase!
+        stop_bar = expand_chord_strokes(2.0, strum_pattern="ballad_quat", accent_stop=True)
+        self.assertEqual(stop_bar, [(0.0, "accent")])  # `G7!` dramatic stop!
+
+        # 1c. Explicit beat notation (`C:2 G7!:2 | -:1 Am:3`) preserves beats, accent_stop, rest & phrase_end
+        phrased = parse_chord_sheet("C:2 G7!:2 | -:1 Am:3")
+        self.assertEqual([(e.symbol, e.beats, e.accent_stop, e.phrase_end) for e in phrased.events], [
+            ("C", 2.0, False, False),
+            ("G7", 2.0, True, True),
+            ("-", 1.0, False, False),
+            ("Am", 3.0, False, True),
+        ])
 
         # 2. Melody Recorder 7-note Jianpu & letter sheet
         rec = parse_chord_sheet("1 1 5 5 6 6 5:2", instrument="recorder_notes", beats_per_chord=1.0)
@@ -1291,7 +1308,7 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertGreaterEqual(len(hits), 1)
         self.assertIn("Nơi Này Có Anh", hits[0]["title"])
 
-        # 4. MusicPlayerTask lead-in -> 60 FPS beat scheduling -> single strum & ballad_2 -> completion!
+        # 4. MusicPlayerTask non-blocking hold_start/hold_end scheduling -> clean key-up articulation & completion!
         cfg, vis, inp, logs = self._make_env()
         cfg.save_user_overrides(
             {
@@ -1299,9 +1316,9 @@ class TestPurePixelPipelines(unittest.TestCase):
                     "music_player": {
                         "instrument": "guitar_chords",
                         "song_title": "Test Song",
-                        "song_sheet": "C G Am F",
+                        "song_sheet": "C:2 G:2 | Am:2 F:2",
                         "bpm": 120,  # 0.5s per beat
-                        "beats_per_chord": 2,  # 1.0s per chord
+                        "beats_per_chord": 2,
                         "strum_pattern": "single",
                         "lead_in_sec": 1.0,
                         "loop_song": False,
@@ -1314,13 +1331,18 @@ class TestPurePixelPipelines(unittest.TestCase):
         f_plain = Frame(width=1280, height=720)
         self.assertEqual(mtask.step(f_plain, now=500.0), "lead_in")
         self.assertEqual(len(inp.history), 0)
-        # At t=501.0 -> chord #1 C ('a'); t=502.0 -> G ('j'); t=503.0 -> Am ('k'); t=504.0 -> F ('f'); t=505.1 -> completed!
+        # Chord #1 C ('a') at 501.0 -> released at 501.20 -> G ('j') at 502.0 -> Am ('k') at 503.0 -> F ('f') at 504.0 -> done at 505.1
         self.assertEqual(mtask.step(f_plain, now=501.05), "playing")
+        self.assertIn("a", inp.held_inputs)
+        self.assertEqual(mtask.step(f_plain, now=501.20), "playing")
+        self.assertNotIn("a", inp.held_inputs)
         self.assertEqual(mtask.step(f_plain, now=502.05), "playing")
         self.assertEqual(mtask.step(f_plain, now=503.05), "playing")
         self.assertEqual(mtask.step(f_plain, now=504.05), "playing")
         self.assertEqual(mtask.step(f_plain, now=505.10), "completed")
-        self.assertEqual([h["target"] for h in inp.history], ["a", "j", "k", "f"])
+        self.assertEqual(len(inp.held_inputs), 0)
+        pressed_keys = [h["target"] for h in inp.history if h["action"] == "hold_start"]
+        self.assertEqual(pressed_keys, ["a", "j", "k", "f"])
 
         # 5. REST API endpoints: /api/music/presets, /api/music/parse, /api/music/search
         td = tempfile.TemporaryDirectory()
@@ -1332,7 +1354,7 @@ class TestPurePixelPipelines(unittest.TestCase):
 
         c1, _, r1 = app.handle_request("GET", "/api/music/presets")
         self.assertEqual(c1, 200)
-        self.assertGreaterEqual(len(json.loads(r1.decode("utf-8"))["songs"]), 10)
+        self.assertGreaterEqual(len(json.loads(r1.decode("utf-8"))["songs"]), 14)
 
         c2, _, r2 = app.handle_request(
             "POST",
