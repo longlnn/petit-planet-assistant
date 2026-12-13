@@ -218,8 +218,9 @@
       "auto_pickup": true,
       "pickup_all": true,
       "pickup_ocr_enabled": true,
-      "hold_pickup_enabled": false,
-      "hold_pickup_ms": 900,
+      "pickup_action": "hold_vacuum",
+      "hold_pickup_enabled": true,
+      "hold_pickup_ms": 1000,
       "auto_hook_bite": true,
       "pickup_keywords": [
         "nhặt",

@@ -214,17 +214,24 @@ class ExploreAssistTask(BaseTask):
         )
         dialogue_open = bool(dstate is not None and dstate.active)
 
-        # 2. Instant Auto-Pickup on ANY 'Nhặt' icon / text (zero _pace sleep!)
+        # 2. Instant Auto-Pickup on ANY 'Nhặt' icon / text (defaults to Hold-F multi-item vacuum!)
         if bool(cfg.get("auto_pickup", True)) and not dialogue_open:
-            gap = max(0.08, float(cfg.get("pickup_cooldown_sec", 0.09)))
+            raw_p_act = str(cfg.get("pickup_action", "")).strip().lower()
+            use_hold_vacuum = (
+                raw_p_act != "quick_tap"
+                if raw_p_act in ("hold_vacuum", "quick_tap")
+                else bool(cfg.get("hold_pickup_enabled", True))
+            )
+            base_gap = max(0.08, float(cfg.get("pickup_cooldown_sec", 0.09)))
+            gap = max(base_gap, 0.22) if use_hold_vacuum else base_gap
             if (ts - self.last_pickup_ts) >= gap:
                 found, source_note, cached_txt = self._detect_pickup_prompt(frame, ts, thresh)
                 if found:
                     allowed, filter_note = self._is_pickup_allowed(frame, cached_ocr_text=cached_txt)
                     if allowed:
                         ikey = self.keybinds.get("interact", "f")
-                        if bool(cfg.get("hold_pickup_enabled", False)):
-                            hold_ms = max(350, min(2500, int(cfg.get("hold_pickup_ms", 900))))
+                        if use_hold_vacuum:
+                            hold_ms = max(350, min(2500, int(cfg.get("hold_pickup_ms", 1000))))
                             try:
                                 self.input_ctrl.press(ikey, hold_ms=hold_ms, fast=True)
                             except TypeError:
@@ -236,7 +243,8 @@ class ExploreAssistTask(BaseTask):
                         else:
                             self.input_ctrl.press(ikey, hold_ms=48)
                             action_tag = f"✨ Tự nhặt ({ikey.upper()})"
-                        self.last_pickup_ts = ts
+                        # Record post-hold timestamp so cooldown starts AFTER F is released (avoids double-hold on fading UI)
+                        self.last_pickup_ts = time.monotonic() if now is None else ts
                         self.metrics.actions_performed += 1
                         self.metrics.cycles_completed += 1
                         self.metrics.extra["picked_up"] = self.metrics.extra.get("picked_up", 0) + 1

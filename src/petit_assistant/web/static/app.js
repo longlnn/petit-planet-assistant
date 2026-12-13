@@ -247,7 +247,9 @@ async function saveExploreConfig(silent = false) {
         .filter(Boolean);
     const autoDialogue = document.getElementById("exp-auto-dialogue").checked;
     const pickupOcr = document.getElementById("exp-pickup-ocr").checked;
-    const holdPickup = Boolean(document.getElementById("exp-hold-pickup")?.checked);
+    const pickupAction = document.getElementById("exp-pickup-action")?.value || "hold_vacuum";
+    const holdPickup = pickupAction !== "quick_tap";
+    const holdMs = Math.max(400, Math.min(2500, Math.round(Number(document.getElementById("exp-hold-ms")?.value) || 1000)));
     const autoHook = document.getElementById("exp-auto-hook")?.checked !== false;
     const res = await api("/api/config", {
       method: "POST",
@@ -261,7 +263,9 @@ async function saveExploreConfig(silent = false) {
             auto_pickup: document.getElementById("exp-auto-pickup").checked,
             pickup_all: document.getElementById("exp-pickup-all").checked,
             pickup_ocr_enabled: pickupOcr,
+            pickup_action: pickupAction,
             hold_pickup_enabled: holdPickup,
+            hold_pickup_ms: holdMs,
             auto_dialogue: autoDialogue,
             auto_hook_bite: autoHook,
             auto_eat_stamina: document.getElementById("exp-auto-eat").checked,
@@ -1668,8 +1672,11 @@ async function loadConfig() {
     document.getElementById("exp-auto-pickup").checked = ex.auto_pickup !== false;
     document.getElementById("exp-pickup-all").checked = ex.pickup_all !== false;
     document.getElementById("exp-pickup-ocr").checked = ex.pickup_ocr_enabled !== false;
-    if (document.getElementById("exp-hold-pickup")) {
-      document.getElementById("exp-hold-pickup").checked = Boolean(ex.hold_pickup_enabled);
+    if (document.getElementById("exp-pickup-action")) {
+      document.getElementById("exp-pickup-action").value = ex.pickup_action || "hold_vacuum";
+    }
+    if (document.getElementById("exp-hold-ms")) {
+      document.getElementById("exp-hold-ms").value = ex.hold_pickup_ms ?? 1000;
     }
     document.getElementById("exp-auto-dialogue").checked = ex.auto_dialogue !== false;
     if (document.getElementById("exp-auto-hook")) {

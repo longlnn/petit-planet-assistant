@@ -263,11 +263,12 @@ class TestPurePixelPipelines(unittest.TestCase):
         task = ExploreAssistTask(cfg, vision, inp, lambda lv, t, m: logs.append(m))
         task.reset()
         t = 200.0
-        # 1. Pure-pixel `[F]` charcoal pill -> instant fast_tap('f')
+        # 1. Pure-pixel `[F]` charcoal pill -> defaults to Hold-F vacuum (`hold_pickup_ms=1000`)!
         st = task.step(Frame(width=1280, height=720, mock_signals={"pixel_pickup": True}), now=t)
         self.assertEqual(st, "picked")
         self.assertEqual(task.metrics.extra["picked_up"], 1)
         self.assertEqual(inp.history[-1]["target"], "f")
+        self.assertEqual(inp.history[-1]["hold_ms"], 1000)
 
         # 2. Dialogue with NPC Choice pills -> MUST PAUSE (do not send Space!)
         t += 0.6
@@ -1046,16 +1047,19 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual(gtask.step(f_plain, now=t), "completed")
         self.assertEqual(gtask.metrics.extra["trees_chopped"], 2)
 
-        # 3. Explore Assist optional Hold-F multi-pickup mode sends long press (`hold_ms=900`)
+        # 3. Explore Assist defaults to Hold-F multi-pickup vacuum & respects quick_tap option
         cfg_e, vis_e, inp_e, logs_e = self._make_env()
         cfg_e.save_user_overrides(
-            {"tasks": {"explore_assist": {"hold_pickup_enabled": True, "hold_pickup_ms": 900}}}
+            {"tasks": {"explore_assist": {"pickup_action": "hold_vacuum", "hold_pickup_ms": 900}}}
         )
         etask = ExploreAssistTask(cfg_e, vis_e, inp_e, lambda lv, t, m: logs_e.append(m))
         etask.reset()
         self.assertEqual(etask.step(f_still_drop, now=200.0), "picked")
         self.assertEqual(inp_e.history[-1]["target"], "f")
         self.assertEqual(inp_e.history[-1]["hold_ms"], 900)
+        cfg_e.save_user_overrides({"tasks": {"explore_assist": {"pickup_action": "quick_tap"}}})
+        self.assertEqual(etask.step(f_still_drop, now=201.0), "picked")
+        self.assertEqual(inp_e.history[-1]["action"], "fast_tap")
 
         # 4. Continuous hold_axe mode holds mouse_left for swings_per_tree * swing_interval_sec then releases cleanly
         cfg_h, vis_h, inp_h, logs_h = self._make_env()

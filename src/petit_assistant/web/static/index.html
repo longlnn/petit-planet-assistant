@@ -349,7 +349,7 @@
                   <h3>🧭 Thám hiểm &amp; Tự nhặt mọi vật phẩm</h3>
                   <span class="hint-tag">100% Quét Pixel 40 FPS · 0 ảnh mẫu · Mouse4</span>
                 </div>
-                <p class="desc">Quét pixel siêu tốc (&lt;0.5ms) nhận diện thanh tương tác <code>[F]</code> nền than + chữ trắng để bấm <code>F</code> tức thì, tự qua hộp thoại nền kem (tự dừng khi gặp nút chọn NPC hoặc dấu <code>○ ○ ○</code>), không cần cắt bất kỳ ảnh mẫu nào.</p>
+                <p class="desc">Quét pixel siêu tốc (&lt;0.5ms) nhận diện thanh tương tác <code>[F]</code> nền than + chữ trắng để <strong>tự động nhấn GIỮ phím <code>F</code> hút sạch nhiều vật phẩm cùng lúc</strong>, tự qua hộp thoại nền kem (tự dừng khi gặp nút chọn NPC hoặc dấu <code>○ ○ ○</code>), không cần cắt bất kỳ ảnh mẫu nào.</p>
 
                 <div class="setting-list">
                   <div class="setting-row">
@@ -387,10 +387,24 @@
                   </div>
                   <div class="setting-row">
                     <div class="setting-label">
-                      <span>🧲 Nhấn GIỮ phím <code>F</code> để hút nhiều vật phẩm cùng lúc</span>
-                      <span class="setting-sub">Tận dụng cơ chế nhấn giữ F hút vòng tròn khi gom gỗ / quả rơi nhiều chỗ</span>
+                      <span>🧲 Cách bấm phím <code>F</code> khi quét thấy chữ "Nhặt"</span>
+                      <span class="setting-sub">Mặc định nhấn GIỮ phím F để hút sạch nhiều đồ rơi xung quanh trong 1 lần</span>
                     </div>
-                    <div class="setting-ctrl"><label class="mp-switch"><input type="checkbox" id="exp-hold-pickup" onchange="saveExploreConfig()" /></label></div>
+                    <div class="setting-ctrl">
+                      <select id="exp-pickup-action" onchange="saveExploreConfig()">
+                        <option value="hold_vacuum">🧲 Nhấn GIỮ phím F hút nhiều đồ (Mặc định)</option>
+                        <option value="quick_tap">⚡ Bấm nhanh 1 lần phím F (nhặt từng món)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>⏱️ Thời gian nhấn GIỮ phím <code>F</code> hút đồ (ms)</span>
+                      <span class="setting-sub">Mặc định 1000ms — đủ để vòng hút gom hết gỗ, quả, hoa xung quanh</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="number" id="exp-hold-ms" value="1000" min="400" max="2500" step="100" onchange="saveExploreConfig()" />
+                    </div>
                   </div>
                   <div class="setting-row">
                     <div class="setting-label"><span>🔤 Tự nhận diện chữ "Nhặt" / "Hái" bằng OCR dự phòng</span></div>
