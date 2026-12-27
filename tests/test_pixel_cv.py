@@ -396,13 +396,20 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual(task.step(f_kitchen, now=t), "waiting_anim")
         self.assertEqual((inp.history[-1]["x"], inp.history[-1]["y"]), (1044, 630))
 
-        # Step 4 (Loop #1 WITH Esc): Esc appears -> presses Escape -> reward banner -> clicks screen!
+        # Step 4 (Loop #1 WITH Esc + Stage 2 Showcase fast-skip -> Stage 3 Reward -> Back to Kitchen!):
         t += 0.8
         self.assertEqual(task.step(Frame(width=1280, height=720, mock_signals={"pixel_cook_esc": True}), now=t), "pressing_esc")
         t += 0.1
         self.assertEqual(task.step(Frame(width=1280, height=720), now=t), "pressing_esc")
         self.assertEqual(inp.history[-1]["target"], "escape")
-        t += 0.5
+        # Stage 2 Dish Showcase screen appears -> rapid safe-floor click advances straight through it!
+        t += 0.25
+        self.assertEqual(task.step(Frame(width=1280, height=720, mock_signals={"showcase_screen": True}), now=t), "pressing_esc")
+        self.assertEqual(inp.history[-1]["action"], "click_at")
+        self.assertLess(abs(inp.history[-1]["x"] - 590), 5)
+        self.assertLess(abs(inp.history[-1]["y"] - 660), 5)
+        # Stage 3 Reward screen appears -> confirming -> cooldown!
+        t += 0.25
         self.assertEqual(task.step(Frame(width=1280, height=720, mock_signals={"pixel_cook_reward": True}), now=t), "confirming")
         t += 0.1
         self.assertEqual(task.step(Frame(width=1280, height=720, mock_signals={"pixel_cook_reward": True}), now=t), "cooldown")
@@ -657,6 +664,30 @@ class TestPurePixelPipelines(unittest.TestCase):
         cv2.rectangle(f_gray_btn, (150, 560), (310, 602), (138, 138, 138), -1)
         cv2.putText(f_gray_btn, "Nau An", (180, 588), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (65, 65, 65), 2)
         self.assertIsNone(cbtask._find_cook_button_any(Frame(width=1280, height=720, image=f_gray_btn), ts=901.0, thresh=0.68))
+
+        # 4b2. Real-BGR Turbo 3-Stage Cooking Skip: menu disappears into cutscene -> auto-Esc at >=0.85s ->
+        # Stage 2 showcase rapid safe-floor clicks -> kitchen button returns -> instant next dish (0 wasted wait)!
+        cfg_sk, vis_sk, inp_sk, logs_sk = self._make_env()
+        cfg_sk.save_user_overrides({"tasks": {"cooking": {"mode": "petit_loop", "open_kitchen_with_f": False, "target_count": 2}}})
+        sktask = CookingTask(cfg_sk, vis_sk, inp_sk, lambda lv, t, m: logs_sk.append(m))
+        sktask.reset()
+        f_kit_bgr = base.copy()
+        cv2.rectangle(f_kit_bgr, (960, 610), (1128, 651), (50, 200, 240), -1)  # Golden Nấu Ăn button
+        f_cut_bgr = np.full((720, 1280, 3), (38, 52, 78), dtype=np.uint8)      # Cutscene (no kitchen button, high motion!)
+        cv2.circle(f_cut_bgr, (640, 360), 120, (120, 180, 230), -1)
+        self.assertEqual(sktask.step(Frame(width=1280, height=720, image=f_kit_bgr), now=950.0), "waiting_anim")
+        # 0.90s into cutscene (even WITHOUT top-right Esc badge) -> auto-detects cutscene & jumps to pressing_esc!
+        self.assertEqual(sktask.step(Frame(width=1280, height=720, image=f_cut_bgr), now=950.90), "pressing_esc")
+        self.assertEqual(sktask.step(Frame(width=1280, height=720, image=f_cut_bgr), now=950.95), "pressing_esc")
+        self.assertEqual(inp_sk.history[-1]["target"], "escape")
+        # 0.25s later still on Dish Showcase -> clicks SAFE_CONTINUE_CLICK (590, 660) automatically!
+        self.assertEqual(sktask.step(Frame(width=1280, height=720, image=f_cut_bgr), now=951.20), "pressing_esc")
+        self.assertEqual(inp_sk.history[-1]["action"], "click_at")
+        self.assertLess(abs(inp_sk.history[-1]["x"] - 590), 4)
+        self.assertLess(abs(inp_sk.history[-1]["y"] - 660), 4)
+        # Kitchen returns -> IMMEDIATELY counts dish #1 and returns straight to clicking_cook!
+        self.assertEqual(sktask.step(Frame(width=1280, height=720, image=f_kit_bgr), now=951.40), "clicking_cook")
+        self.assertEqual(sktask.metrics.extra["dishes_cooked"], 1)
 
         # 4c. MaaPetit Safe Cooking: purple/gold rare ingredient card in right-side ingredient panel!
         self.assertFalse(pixel_cv.detect_rare_ingredient_slot_pixel(base).found)

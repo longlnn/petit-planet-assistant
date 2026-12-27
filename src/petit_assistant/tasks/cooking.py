@@ -119,6 +119,10 @@ class CookingTask(BaseTask):
         self._dish_selected: bool = False
         self._dish_reselect_tried: bool = False
         self._esc_sent: bool = False
+        self._esc_press_count: int = 0
+        self._last_esc_press_ts: float = 0.0
+        self._last_showcase_click_ts: float = 0.0
+        self._showcase_clicks: int = 0
         self._reward_dismiss_retries: int = 0
         self._pre_cook_frame: Frame | None = None
         self._esc_baseline: Any = None
@@ -144,6 +148,10 @@ class CookingTask(BaseTask):
         self._dish_reselect_tried = False
         self._cook_click_retried = False
         self._esc_sent = False
+        self._esc_press_count = 0
+        self._last_esc_press_ts = 0.0
+        self._last_showcase_click_ts = 0.0
+        self._showcase_clicks = 0
         self._reward_dismiss_retries = 0
         self._pre_cook_frame = None
         self._esc_baseline = None
@@ -190,6 +198,28 @@ class CookingTask(BaseTask):
         mode = str(self.cfg.get("mode", "petit_loop"))
         confirm_action = str(self.cfg.get("confirm_action", "esc_then_click"))
         return mode == "petit_loop" or confirm_action == "esc_then_click"
+
+    def _safe_continue_point(self, frame: Frame) -> tuple[int, int]:
+        """Neutral empty-floor coordinate (MaaPetit SAFE_CONTINUE_CLICK: 590,660 on 1280x720).
+
+        Safely advances Stage 2 Dish Showcase / Proficiency / Perfect / Miracle Feast & Stage 3
+        'Ấn bất kỳ để tiếp tục' without ever hitting recipe cards, sliders, or closing the kitchen!
+        """
+        return self._clamp_to_frame(
+            frame.to_screen(frame.width * 0.461, frame.height * 0.917),
+            frame,
+        )
+
+    def _is_kitchen_menu_back(self, frame: Frame, ts: float, thresh: float) -> bool:
+        """Check whether the kitchen screen has returned (Nấu Ăn button or selected dish photo visible)."""
+        if self._find_cook_button_any(frame, ts, thresh) is not None:
+            return True
+        explicit_dish = str(self.cfg.get("target_dish_template", "")).strip()
+        if explicit_dish and self._has_template(frame, explicit_dish):
+            dish_thresh = max(0.55, thresh - 0.05)
+            if self._find_template_anywhere(frame, explicit_dish, "cooking_recipe_area", dish_thresh, ts=ts).found:
+                return True
+        return False
 
     @staticmethod
     def _is_inside_frame(pt: tuple[int, int] | None, frame: Frame, margin: int = 4) -> bool:
@@ -962,6 +992,7 @@ class CookingTask(BaseTask):
             early_done = False
             early_reward_direct = False
             early_reason = ""
+            fast_skip = bool(cfg.get("fast_skip_showcase", True))
             if use_esc_click:
                 has_mock_esc = (
                     "cook_esc_prompt.png" in frame.mock_signals.get("templates", {})
@@ -969,19 +1000,32 @@ class CookingTask(BaseTask):
                     or "ocr_text" in frame.mock_signals
                     or "ocr_boxes" in frame.mock_signals
                 )
-                if has_mock_esc or elapsed >= 0.20:
+                if has_mock_esc or elapsed >= 0.16:
                     found_esc, esc_src = self._detect_esc_prompt(frame, ts, thresh)
                     if found_esc:
                         early_done = True
                         early_reason = esc_src
                 # If the "Nhận vật phẩm / Ấn bất kỳ vào màn hình để tiếp tục" banner appears directly WITHOUT Esc,
                 # jump straight to confirming (click screen to continue) without pressing Esc unnecessarily!
-                if not early_done and (elapsed >= 0.40 or "pixel_cook_reward" in frame.mock_signals):
+                if not early_done and (elapsed >= 0.35 or "pixel_cook_reward" in frame.mock_signals):
                     found_rw, _, rw_src = self._detect_reward_banner(frame, ts, thresh)
                     if found_rw:
                         early_done = True
                         early_reward_direct = True
                         early_reason = rw_src
+                # MaaPetit #687 Turbo Cutscene Skip: on live frames, once the kitchen "Nấu Ăn" button
+                # is GONE and animation motion is confirmed (>= 0.85s), press Esc immediately even if the
+                # translucent top-right `[Esc]` badge wasn't caught on bright/HDR backgrounds!
+                if (
+                    not early_done
+                    and fast_skip
+                    and frame.image is not None
+                    and elapsed >= 0.85
+                    and self._max_cook_motion >= 1.2
+                    and self._find_cook_button_any(frame, ts, thresh) is None
+                ):
+                    early_done = True
+                    early_reason = "đã vào hoạt ảnh nấu (menu bếp đã ẩn)"
             else:
                 has_mock_confirm = "cook_confirm.png" in frame.mock_signals.get("templates", {})
                 if has_mock_confirm or (elapsed >= 0.5 and (ts - self._last_confirm_scan_ts) >= 0.18):
@@ -1019,49 +1063,120 @@ class CookingTask(BaseTask):
                 elif use_esc_click:
                     if early_reason:
                         self.metrics.last_detection = f"Thấy {early_reason}"
-                        self.log("info", f"⏭️ Phát hiện nút Esc ({early_reason}) -> bấm Esc bỏ qua ngay!")
+                        self.log("info", f"⏭️ Phát hiện hoạt ảnh nấu ({early_reason}) -> bấm Esc & skip nhanh thành phẩm!")
                     self._esc_sent = False
+                    self._esc_press_count = 0
+                    self._last_esc_press_ts = 0.0
+                    self._last_showcase_click_ts = 0.0
+                    self._showcase_clicks = 0
                     self._transition("pressing_esc", ts)
                 else:
                     self._transition("confirming", ts)
             self.prev_frame = frame
             return self.state
 
-        # -------------------- 3A. PRESS [ESC] & SCAN FOR REWARD / CONTINUE MODAL --------------------
+        # -------------------- 3A. STAGE 1 ESC + STAGE 2 FAST SHOWCASE SKIP -> STAGE 3 REWARD --------------------
         if self.state == "pressing_esc":
+            fast_skip = bool(cfg.get("fast_skip_showcase", True))
             if not self._esc_sent:
                 try:
-                    self.input_ctrl.press("escape", hold_ms=65, fast=True)
+                    self.input_ctrl.press("escape", hold_ms=55, fast=True)
                 except TypeError:
-                    self.input_ctrl.press("escape", hold_ms=65)
+                    self.input_ctrl.press("escape", hold_ms=55)
                 self._esc_sent = True
+                self._esc_press_count = 1
+                self._last_esc_press_ts = ts
+                self._last_showcase_click_ts = ts
+                self._showcase_clicks = 0
                 self.metrics.actions_performed += 1
-                self.metrics.last_action = f"Đã nhấn Esc (món #{self._dishes_cooked + 1}) -> đang quét bảng Nhận vật phẩm..."
+                self.metrics.last_action = f"⏭️ Nhấn Esc bỏ qua hoạt ảnh nấu (món #{self._dishes_cooked + 1})..."
                 self.log("info", self.metrics.last_action)
                 self.state_entered_at = ts
                 self.prev_frame = frame
                 return self.state
 
-            esc_wait = max(0.25, float(cfg.get("esc_to_summary_sec", 0.5)))
-            if frame.image is not None:
-                esc_wait = max(esc_wait, self._step_delay_sec(frame))
-            max_reward_wait = max(esc_wait, 1.6) if self.vision.has_ocr else esc_wait
+            # 1. If the kitchen menu ("Nấu Ăn" / dish photo) ALREADY returned (e.g., Stage 2+3 finished!),
+            # finish this dish IMMEDIATELY with zero wasted wait!
+            if fast_skip and (frame.image is not None or "pixel_cook_btn" in frame.mock_signals) and elapsed >= 0.14:
+                still_rw_now, _, _ = self._detect_reward_banner(frame, ts, thresh)
+                if not still_rw_now and self._is_kitchen_menu_back(frame, ts, thresh):
+                    self._dishes_cooked += 1
+                    self.metrics.cycles_completed += 1
+                    self.metrics.extra["dishes_cooked"] = self._dishes_cooked
+                    total_txt = f"/{target_count}" if target_count > 0 else ""
+                    self.metrics.last_action = f"⚡ Đã skip xong thành phẩm (#{self._dishes_cooked}{total_txt}) -> quay lại nấu ngay!"
+                    self.log("info", self.metrics.last_action)
+                    if target_count > 0 and self._dishes_cooked >= target_count:
+                        self.state = "completed"
+                        self.metrics.state = self.state
+                        self.prev_frame = frame
+                        return "completed"
+                    self._transition("clicking_cook", ts)
+                    self.prev_frame = frame
+                    return self.state
+
+            # 2. If `[Esc] Bỏ qua` is STILL visible (1st Esc fired during fade-in), press Esc cleanly again (max 2 retries)
+            if fast_skip and self._esc_press_count < 3 and (ts - self._last_esc_press_ts) >= 0.28:
+                still_esc, esc_src = self._detect_esc_prompt(frame, ts, thresh)
+                if still_esc:
+                    try:
+                        self.input_ctrl.press("escape", hold_ms=55, fast=True)
+                    except TypeError:
+                        self.input_ctrl.press("escape", hold_ms=55)
+                    self._esc_press_count += 1
+                    self._last_esc_press_ts = ts
+                    self.metrics.actions_performed += 1
+                    self.metrics.last_detection = f"⏭️ Bấm lại Esc ({esc_src})"
+                    self.prev_frame = frame
+                    return self.state
+
+            # 3. Stage 3 Reward Banner detected -> jump immediately to confirming (dismiss reward)!
+            esc_wait = max(0.20, float(cfg.get("esc_to_summary_sec", 0.35)))
             has_mock_reward = (
                 "cook_confirm.png" in frame.mock_signals.get("templates", {})
+                or "pixel_cook_reward" in frame.mock_signals
                 or "ocr_text" in frame.mock_signals
                 or "ocr_boxes" in frame.mock_signals
             )
             summary_ready = False
             reward_reason = ""
-            if has_mock_reward or elapsed >= 0.12:
+            if has_mock_reward or elapsed >= 0.10:
                 found_rw, _, rw_src = self._detect_reward_banner(frame, ts, thresh)
                 if found_rw:
                     summary_ready = True
                     reward_reason = rw_src
 
-            if summary_ready or elapsed >= max_reward_wait:
-                if reward_reason:
-                    self.metrics.last_detection = f"Thấy bảng nhận đồ ({reward_reason})"
+            if summary_ready:
+                self.metrics.last_detection = f"🎁 Thấy bảng nhận đồ ({reward_reason})"
+                self._reward_dismiss_retries = 0
+                self._transition("confirming", ts)
+                self.prev_frame = frame
+                return self.state
+
+            # 4. Stage 2 Showcase Accelerator (Petit Planet Dish Reveal / Hoàn hảo / Miracle Feast / Mastery!):
+            # Rapidly click SAFE_CONTINUE_CLICK (neutral floor point — NEVER exits kitchen!) every 0.18s
+            # to blow straight through Stage 2 Thành phẩm -> Stage 3 Nhận vật phẩm -> Back to Kitchen!
+            if (
+                fast_skip
+                and (frame.image is not None or frame.mock_signals.get("showcase_screen"))
+                and elapsed >= 0.22
+                and (ts - self._last_showcase_click_ts) >= 0.18
+                and self._showcase_clicks < 14
+            ):
+                safe_pt = self._safe_continue_point(frame)
+                try:
+                    self.input_ctrl.click_at(safe_pt[0], safe_pt[1], fast=True)
+                except TypeError:
+                    self.input_ctrl.click_at(safe_pt[0], safe_pt[1])
+                self._last_showcase_click_ts = ts
+                self._showcase_clicks += 1
+                self.metrics.actions_performed += 1
+                self.metrics.last_detection = f"⚡ Đang skip màn hình thành phẩm (click #{self._showcase_clicks})..."
+                self.prev_frame = frame
+                return self.state
+
+            max_reward_wait = 3.2 if (fast_skip and frame.image is not None) else max(esc_wait, 1.4 if self.vision.has_ocr else esc_wait)
+            if elapsed >= max_reward_wait:
                 self._reward_dismiss_retries = 0
                 self._transition("confirming", ts)
             self.prev_frame = frame
@@ -1082,11 +1197,7 @@ class CookingTask(BaseTask):
                     self.input_ctrl.click_at(pt[0], pt[1])
                 self.metrics.last_detection = f"{rw_src}"
             elif use_esc_click:
-                # Safe center-bottom click strictly inside the game window ("ấn bất kỳ vào màn hình để tiếp tục")
-                dismiss_pt = self._clamp_to_frame(
-                    frame.to_screen(frame.width * 0.50, frame.height * 0.80),
-                    frame,
-                )
+                dismiss_pt = self._safe_continue_point(frame)
                 try:
                     self.input_ctrl.click_at(dismiss_pt[0], dismiss_pt[1], fast=True)
                 except TypeError:
@@ -1124,32 +1235,38 @@ class CookingTask(BaseTask):
 
         # -------------------- 4. COOLDOWN BEFORE LOOPING BACK TO "NẤU ĂN" --------------------
         if self.state == "cooldown":
-            wait_sec = max(0.25, float(cfg.get("confirm_wait_sec", 0.5)))
-            if frame.image is not None:
+            fast_skip = bool(cfg.get("fast_skip_showcase", True))
+            wait_sec = max(0.18, float(cfg.get("confirm_wait_sec", 0.30)))
+            if frame.image is not None and not fast_skip:
                 wait_sec = max(wait_sec, self._step_delay_sec(frame))
             # Fast-path on live frames: as soon as reward banner is gone AND the kitchen "Nấu Ăn" button
-            # is already visible again (>= 0.25s), immediately loop to the next dish!
+            # is already visible again (>= 0.12s), immediately loop to the next dish!
             early_kitchen_ready = False
-            if frame.image is not None and elapsed >= 0.25:
+            if frame.image is not None and elapsed >= 0.12:
                 still_rw, _, _ = self._detect_reward_banner(frame, ts, thresh)
-                if not still_rw and self._find_cook_button_any(frame, ts, thresh) is not None:
+                if not still_rw and self._is_kitchen_menu_back(frame, ts, thresh):
                     early_kitchen_ready = True
 
             if early_kitchen_ready or elapsed >= wait_sec:
-                # If the reward "ấn bất kỳ để tiếp tục" banner is STILL up (click happened during fade-in), click once more
-                if not early_kitchen_ready and self._uses_esc_then_click() and self._reward_dismiss_retries < 2:
+                # If the reward / showcase screen is STILL up (or kitchen hasn't returned yet on live frames),
+                # keep clicking SAFE_CONTINUE_CLICK cleanly up to 5 times until the kitchen returns!
+                max_dismiss = 5 if fast_skip else 2
+                if not early_kitchen_ready and self._uses_esc_then_click() and self._reward_dismiss_retries < max_dismiss:
                     still_up, _, rw_src = self._detect_reward_banner(frame, ts, thresh)
-                    if still_up:
+                    kitchen_still_gone = (
+                        fast_skip
+                        and frame.image is not None
+                        and not self._is_kitchen_menu_back(frame, ts, thresh)
+                    )
+                    if still_up or kitchen_still_gone:
                         self._reward_dismiss_retries += 1
-                        dismiss_pt = self._clamp_to_frame(
-                            frame.to_screen(frame.width * 0.50, frame.height * 0.80),
-                            frame,
-                        )
+                        dismiss_pt = self._safe_continue_point(frame)
                         try:
                             self.input_ctrl.click_at(dismiss_pt[0], dismiss_pt[1], fast=True)
                         except TypeError:
                             self.input_ctrl.click_at(dismiss_pt[0], dismiss_pt[1])
-                        self.log("info", f"Bảng nhận vật phẩm ({rw_src}) vẫn đang mở -> click thêm 1 lần để về bếp.")
+                        why = rw_src if still_up else "màn hình thành phẩm chưa đóng"
+                        self.log("info", f"⚡ Click tiếp tục ({why}, lần {self._reward_dismiss_retries}/{max_dismiss}) để về bếp ngay.")
                         self.state_entered_at = ts
                         self.prev_frame = frame
                         return self.state

@@ -1459,6 +1459,7 @@ async function saveCookingConfig(silent = false) {
             confirm_wait_sec: Number(document.getElementById("cook-confirm-wait").value) || 0.5,
             stop_on_ocr_empty: document.getElementById("cook-stop-ocr").checked,
             stop_on_static_screen: document.getElementById("cook-stop-static").checked,
+            fast_skip_showcase: document.getElementById("cook-fast-skip")?.checked !== false,
             protect_rare_ingredients: Boolean(document.getElementById("cook-protect-rare")?.checked),
           },
         },
@@ -1947,6 +1948,9 @@ async function loadConfig() {
     document.getElementById("cook-confirm-action").value = ck.confirm_action || "esc_then_click";
     document.getElementById("cook-open-f").checked = ck.open_kitchen_with_f !== false;
     document.getElementById("cook-stop-ocr").checked = ck.stop_on_ocr_empty !== false;
+    if (document.getElementById("cook-fast-skip")) {
+      document.getElementById("cook-fast-skip").checked = ck.fast_skip_showcase !== false;
+    }
     if (document.getElementById("cook-protect-rare")) {
       document.getElementById("cook-protect-rare").checked = Boolean(ck.protect_rare_ingredients);
     }

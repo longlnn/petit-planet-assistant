@@ -1058,12 +1058,12 @@ def detect_cook_esc_pixel(
 
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     if baseline_gray is not None and getattr(baseline_gray, "shape", None) == gray.shape:
-        if float(np.mean(cv2.absdiff(gray, baseline_gray))) < 5.0:
+        if float(np.mean(cv2.absdiff(gray, baseline_gray))) < 3.5:
             return PixelHit(found=False, source="pixel_cook_esc")
 
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    dark = (hsv[:, :, 2] <= 122) & (hsv[:, :, 1] <= 105)
-    bright = (hsv[:, :, 2] >= 175) & (hsv[:, :, 1] <= 80)
+    dark = (hsv[:, :, 2] <= 145) & (hsv[:, :, 1] <= 125)
+    bright = (hsv[:, :, 2] >= 165) & (hsv[:, :, 1] <= 95)
 
     # Compact dark `[Esc]` keycap badge (real `cook_esc_prompt.png` = 27x14, dark=53%, white=11%)
     closed = cv2.morphologyEx(dark.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 5), dtype=np.uint8))
@@ -1134,18 +1134,18 @@ def detect_cook_reward_pixel(frame_bgr: Any) -> PixelHit:
         & (thsv[:, :, 2] >= 150)
     )
     title_gold_ratio = float(np.mean(gold_title))
-    title_dark_ratio = float(np.mean(thsv[:, :, 2] <= 135))
-    if title_gold_ratio < 0.032 or title_dark_ratio < 0.35:
+    title_dark_ratio = float(np.mean(thsv[:, :, 2] <= 155))
+    if title_gold_ratio < 0.022 or title_dark_ratio < 0.30:
         return PixelHit(found=False, source="pixel_cook_reward")
 
     # 2. Bottom-center dimmed strip with centered bright cream/white continue prompt (real `cook_confirm.png`)
     chsv = cv2.cvtColor(cont_bgr, cv2.COLOR_BGR2HSV)
-    cont_dark_ratio = float(np.mean(chsv[:, :, 2] <= 130))
-    cont_bright = (chsv[:, :, 2] >= 165) & (chsv[:, :, 1] <= 85)
+    cont_dark_ratio = float(np.mean(chsv[:, :, 2] <= 148))
+    cont_bright = (chsv[:, :, 2] >= 160) & (chsv[:, :, 1] <= 95)
     cont_bright_ratio = float(np.mean(cont_bright))
     v_flat = chsv[:, :, 2].ravel()
     cont_contrast = float(np.percentile(v_flat, 99) - np.percentile(v_flat, 25))
-    if cont_dark_ratio < 0.45 or not (0.012 <= cont_bright_ratio <= 0.32) or cont_contrast < 55.0:
+    if cont_dark_ratio < 0.38 or not (0.008 <= cont_bright_ratio <= 0.35) or cont_contrast < 48.0:
         return PixelHit(found=False, source="pixel_cook_reward")
 
     click_pt = (cx + cw // 2, cy + ch // 2)
