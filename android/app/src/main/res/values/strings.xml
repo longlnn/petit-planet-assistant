@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Petit Planet Assistant</string>
+    <string name="accessibility_service_label">Petit Planet Assistant (Tự động chạm)</string>
+    <string name="accessibility_service_description">Cho phép Petit Planet Assistant thực hiện thao tác chạm, nhấn giữ và vuốt theo chế độ tự động bạn bật (Câu cá, Nấu ăn, Nhặt đồ, Chặt gỗ, Nhảy nhịp điệu).</string>
+</resources>
