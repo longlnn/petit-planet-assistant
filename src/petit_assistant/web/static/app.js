@@ -1970,11 +1970,14 @@ async function saveFeedbackSettings() {
       method: "POST",
       body: JSON.stringify({
         hud_enabled: document.getElementById("fb-hud").checked,
+        hide_hud_while_running: document.getElementById("fb-hide-running")
+          ? document.getElementById("fb-hide-running").checked
+          : true,
         hud_corner: document.getElementById("fb-corner").value,
         sound_enabled: document.getElementById("fb-sound").checked,
       }),
     });
-    showToast("Đã cập nhật tín hiệu HUD & Âm thanh trong game!");
+    showToast("Đã cập nhật cài đặt HUD & Âm thanh!");
   } catch (err) {
     showToast("Lỗi lưu cài đặt tín hiệu: " + err.message);
   }
@@ -2170,7 +2173,10 @@ async function loadConfig() {
   const wn = state.config.window || {};
 
   if (document.getElementById("fb-hud")) {
-    document.getElementById("fb-hud").checked = Boolean(fb.hud_enabled);
+    document.getElementById("fb-hud").checked = fb.hud_enabled !== false;
+    if (document.getElementById("fb-hide-running")) {
+      document.getElementById("fb-hide-running").checked = fb.hide_hud_while_running !== false;
+    }
     document.getElementById("fb-corner").value = fb.hud_corner || "top-center";
     document.getElementById("fb-sound").checked = fb.sound_enabled !== false;
   }

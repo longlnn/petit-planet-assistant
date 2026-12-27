@@ -2,8 +2,8 @@
 # Windows PE version metadata for PetitPlanetAssistant.exe
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(2, 0, 0, 0),
-    prodvers=(2, 0, 0, 0),
+    filevers=(2, 0, 1, 0),
+    prodvers=(2, 0, 1, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -19,11 +19,11 @@ VSVersionInfo(
           [
             StringStruct('CompanyName', 'Petit Planet Community Tools'),
             StringStruct('FileDescription', 'Petit Planet Assistant - Companion & Automation Dashboard'),
-            StringStruct('FileVersion', '2.0.0.0'),
+            StringStruct('FileVersion', '2.0.1.0'),
             StringStruct('InternalName', 'PetitPlanetAssistant'),
             StringStruct('OriginalFilename', 'PetitPlanetAssistant.exe'),
             StringStruct('ProductName', 'Petit Planet Assistant'),
-            StringStruct('ProductVersion', '2.0.0'),
+            StringStruct('ProductVersion', '2.0.1'),
           ]
         )
       ]

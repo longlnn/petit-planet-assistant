@@ -916,6 +916,8 @@ class TaskOrchestrator:
             return dict(self._last_hud_state)
         try:
             safety_cfg = self.config_manager.data.get("safety", {})
+            fb_cfg = self.config_manager.data.get("feedback", {})
+            hide_while_running = bool(fb_cfg.get("hide_hud_while_running", True))
             hk_switch = str(safety_cfg.get("switch_task_hotkey", "F7")).strip() or "F7"
             hk_toggle = str(safety_cfg.get("toggle_hotkey", "F9")).strip() or "F9"
             hk_stop = str(safety_cfg.get("emergency_stop_key", "F12")).strip() or "F12"
@@ -936,7 +938,12 @@ class TaskOrchestrator:
                 )
                 headline = f"{prefix} · {metrics.cycles_completed} lượt"
                 detail = metrics.last_action or metrics.last_detection or f"Trạng thái: {metrics.state}"
-                res: dict[str, Any] = {"color": color, "headline": headline, "detail": detail, "visible": False}
+                res: dict[str, Any] = {
+                    "color": color,
+                    "headline": headline,
+                    "detail": detail,
+                    "visible": not hide_while_running,
+                }
                 self._last_hud_state = res
                 return res
             if self.status == BotStatus.PAUSED_FOCUS:
@@ -944,7 +951,7 @@ class TaskOrchestrator:
                     "color": "#ffbe5c",
                     "headline": f"CHỜ GAME: {tname} [{mode_tag}]",
                     "detail": f"Alt+Tab vào game để tự chạy tiếp · {hk_toggle} Tắt",
-                    "visible": False,
+                    "visible": not hide_while_running,
                 }
                 self._last_hud_state = res
                 return res
@@ -953,7 +960,7 @@ class TaskOrchestrator:
                     "color": "#ff5d73",
                     "headline": "ĐÃ DỪNG KHẨN CẤP / CẢNH BÁO",
                     "detail": self.status_message[:54],
-                    "visible": False,
+                    "visible": True,
                 }
                 self._last_hud_state = res
                 return res
@@ -965,7 +972,7 @@ class TaskOrchestrator:
                 "color": "#9aa7cc",
                 "headline": f"TẮT · {last_label} [{f7_pos} {hk_switch}]",
                 "detail": f"{hk_toggle} Chạy · {hk_switch} Đổi ({len(f7_list)} mục) · {hk_stop} Dừng",
-                "visible": False,
+                "visible": True,
             }
             self._last_hud_state = res
             return res
@@ -1208,7 +1215,7 @@ class TaskOrchestrator:
                     "recognition": reco_info,
                 },
                 "capture_hotkey": str(self.config_manager.data.get("safety", {}).get("capture_hotkey", "F10")),
-                "feedback": self.config_manager.data.get("feedback", {"hud_enabled": False, "hud_corner": "top-center", "sound_enabled": True}),
+                "feedback": self.config_manager.data.get("feedback", {"hud_enabled": True, "hide_hud_while_running": True, "hud_corner": "top-center", "sound_enabled": True}),
                 "hud_preview": self.get_hud_state(),
                 "beach_route": self.route_recorder.get_info("beach"),
                 "routes": self.route_recorder.get_all_routes_info(),

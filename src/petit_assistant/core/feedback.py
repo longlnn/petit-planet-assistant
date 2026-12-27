@@ -120,7 +120,7 @@ class HudOverlay:
     def __init__(
         self,
         state_provider: Callable[[], dict[str, Any]],
-        enabled: bool = False,
+        enabled: bool = True,
         corner: str = "top-center",
     ) -> None:
         self.state_provider = state_provider

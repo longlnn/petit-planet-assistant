@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Petit Planet Assistant v2.0</title>
+  <title>PP Companion — Petit Planet Assistant v2.0</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -1191,20 +1191,23 @@
 
                   <div class="sub-card mt-16">
                     <div class="card-head" style="margin-bottom:8px;">
-                      <h4>🔔 Tín hiệu âm thanh (HUD đã tắt khi chạy)</h4>
+                      <h4>🔔 Thanh HUD nổi &amp; Âm thanh</h4>
                     </div>
-                    <p class="desc" style="margin-bottom:10px;">Khi chạy quá trình tự động, ứng dụng <strong>không hiển thị HUD đè lên game</strong> để tránh che tầm nhìn.</p>
+                    <p class="desc" style="margin-bottom:10px;">Hiện HUD khi chờ để xem mục chuyển bằng phím tắt; mặc định <strong>tự ẩn HUD khi quá trình đang chạy</strong> để không che màn hình game.</p>
                     <div class="form-grid">
+                      <label class="checkbox-inline"><input type="checkbox" id="fb-hud" checked onchange="saveFeedbackSettings()" /> Bật thanh HUD nổi</label>
+                      <label class="checkbox-inline"><input type="checkbox" id="fb-hide-running" checked onchange="saveFeedbackSettings()" /> 🙈 Tự ẩn HUD khi đang chạy</label>
+                      <label>Vị trí HUD
+                        <select id="fb-corner" onchange="saveFeedbackSettings()" class="select-sm">
+                          <option value="top-left">Trên-Trái</option>
+                          <option value="top-center" selected>Giữa-Trên</option>
+                          <option value="top-right">Trên-Phải</option>
+                          <option value="bottom-left">Dưới-Trái</option>
+                          <option value="bottom-center">Giữa-Dưới</option>
+                          <option value="bottom-right">Dưới-Phải</option>
+                        </select>
+                      </label>
                       <label class="checkbox-inline"><input type="checkbox" id="fb-sound" checked onchange="saveFeedbackSettings()" /> Bật âm bíp báo bật/tắt</label>
-                      <label class="checkbox-inline hidden"><input type="checkbox" id="fb-hud" onchange="saveFeedbackSettings()" /> HUD nổi</label>
-                      <select id="fb-corner" onchange="saveFeedbackSettings()" class="select-sm hidden">
-                        <option value="top-left">Trên-Trái</option>
-                        <option value="top-center" selected>Giữa-Trên</option>
-                        <option value="top-right">Trên-Phải</option>
-                        <option value="bottom-left">Dưới-Trái</option>
-                        <option value="bottom-center">Giữa-Dưới</option>
-                        <option value="bottom-right">Dưới-Phải</option>
-                      </select>
                     </div>
                   </div>
 

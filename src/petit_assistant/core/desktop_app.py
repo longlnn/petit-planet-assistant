@@ -18,9 +18,9 @@ IS_WINDOWS = sys.platform == "win32"
 CREATE_NO_WINDOW = 0x08000000
 
 APP_PROFILE_DIRNAME = "pp_app_profile"
-# Unique marker present in our HTML <title> ("PP Companion — Petit Planet Assistant")
+# Unique markers present in our HTML <title> ("PP Companion — Petit Planet Assistant")
 # so we never accidentally match VS Code, Explorer, or terminal windows.
-APP_WINDOW_TITLE_MARKERS = ("pp companion",)
+APP_WINDOW_TITLE_MARKERS = ("pp companion", "petit planet assistant")
 
 SW_SHOW = 5
 SW_RESTORE = 9

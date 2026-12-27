@@ -56,6 +56,14 @@ class TestWebAPI(unittest.TestCase):
         self.assertIn('id="tab-hotkeys"', html_txt)
         self.assertIn('id="tab-update"', html_txt)
         self.assertNotIn("startRouteRecord", html_txt)
+        # Critical guard: HTML <title> MUST match DesktopAppLauncher APP_WINDOW_TITLE_MARKERS (prevents auto-hide-to-tray!)
+        import re as _re
+        from petit_assistant.core.desktop_app import APP_WINDOW_TITLE_MARKERS
+
+        m_title = _re.search(r"<title>(.*?)</title>", html_txt, _re.IGNORECASE | _re.DOTALL)
+        self.assertIsNotNone(m_title)
+        title_low = m_title.group(1).strip().lower()
+        self.assertTrue(any(mk in title_low for mk in APP_WINDOW_TITLE_MARKERS))
 
         code, ctype, js = self._get("/static/app.js")
         self.assertEqual(code, 200)
@@ -73,8 +81,10 @@ class TestWebAPI(unittest.TestCase):
         status = json.loads(raw.decode("utf-8"))
         self.assertEqual(status["status"], "idle")
         self.assertFalse(status["dry_run"])
-        self.assertFalse(status["feedback"]["hud_enabled"])
-        self.assertFalse(status["hud_preview"]["visible"])
+        self.assertTrue(status["feedback"]["hud_enabled"])
+        self.assertTrue(status["feedback"]["hide_hud_while_running"])
+        # HUD is visible when idle (F7 switching), and auto-hides while a task is actively running!
+        self.assertTrue(status["hud_preview"]["visible"])
         self.assertIn("hotkeys", status)
         self.assertEqual(status["hotkeys"]["toggle"], "F9")
 

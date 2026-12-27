@@ -15,7 +15,8 @@
     "resource_dir": "data/maafw_resource"
   },
   "feedback": {
-    "hud_enabled": false,
+    "hud_enabled": true,
+    "hide_hud_while_running": true,
     "hud_corner": "top-center",
     "sound_enabled": true,
     "hide_to_tray_on_close": true,

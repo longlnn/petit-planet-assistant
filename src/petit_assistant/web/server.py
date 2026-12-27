@@ -312,6 +312,8 @@ class AssistantWebApp:
             fb_update: dict[str, Any] = {}
             if "hud_enabled" in body:
                 fb_update["hud_enabled"] = bool(body["hud_enabled"])
+            if "hide_hud_while_running" in body:
+                fb_update["hide_hud_while_running"] = bool(body["hide_hud_while_running"])
             if "hud_corner" in body:
                 fb_update["hud_corner"] = str(body["hud_corner"])
             if "sound_enabled" in body:
