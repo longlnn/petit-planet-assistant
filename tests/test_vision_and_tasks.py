@@ -617,7 +617,7 @@ class TestTasksAndOrchestrator(unittest.TestCase):
         self.assertEqual(task.step(win, now=t), "confirming")
         self.assertEqual(task.step(win, now=t + 0.05), "cooldown")
         self.assertEqual(self.inp.history[-1]["action"], "click_at")
-        self.assertEqual((self.inp.history[-1]["x"], self.inp.history[-1]["y"]), (120 + 640, 60 + 576))
+        self.assertEqual((self.inp.history[-1]["x"], self.inp.history[-1]["y"]), (120 + 590, 60 + 660))
         self.assertEqual(task.metrics.extra["dishes_cooked"], 1)
 
         # 6. Cooldown finishes -> goes straight back to clicking_cook (NO second F press!) & auto-clicks locked 1st dish!

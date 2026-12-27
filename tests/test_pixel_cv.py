@@ -673,6 +673,7 @@ class TestPurePixelPipelines(unittest.TestCase):
         sktask.reset()
         f_kit_bgr = base.copy()
         cv2.rectangle(f_kit_bgr, (960, 610), (1128, 651), (50, 200, 240), -1)  # Golden Nấu Ăn button
+        cv2.putText(f_kit_bgr, "Nau An", (992, 637), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (55, 50, 42), 2)
         f_cut_bgr = np.full((720, 1280, 3), (38, 52, 78), dtype=np.uint8)      # Cutscene (no kitchen button, high motion!)
         cv2.circle(f_cut_bgr, (640, 360), 120, (120, 180, 230), -1)
         self.assertEqual(sktask.step(Frame(width=1280, height=720, image=f_kit_bgr), now=950.0), "waiting_anim")
