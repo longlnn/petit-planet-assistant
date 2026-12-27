@@ -48,7 +48,7 @@ function fmtDuration(sec) {
   return `${m}p ${String(r).padStart(2, "0")}s`;
 }
 
-// ---------- Theme (Dark / Light MaaPetit-style) ----------
+// ---------- Theme (Dark / Light Desktop Mode) ----------
 function applyTheme(theme) {
   const mode = theme === "light" ? "light" : "dark";
   if (mode === "light") {
@@ -57,7 +57,7 @@ function applyTheme(theme) {
     document.documentElement.removeAttribute("data-theme");
   }
   const btn = document.getElementById("btn-theme-toggle");
-  if (btn) btn.textContent = mode === "light" ? "🌙" : "☀️";
+  if (btn) btn.textContent = mode === "light" ? "🌙 Giao diện Tối" : "☀️ Giao diện Sáng";
   try {
     localStorage.setItem("pp_theme", mode);
   } catch (_) {}
@@ -135,10 +135,271 @@ document.getElementById("btn-shutdown").addEventListener("click", async () => {
 });
 
 window.addEventListener("keydown", (e) => {
-  if (e.key === "F12") {
-    document.getElementById("btn-emergency-stop").click();
+  if (hotkeyCaptureTarget) return;
+  const stopKey = String(state.config?.safety?.emergency_stop_key || "F12").toLowerCase();
+  if (String(e.key || "").toLowerCase() === stopKey) {
+    document.getElementById("btn-emergency-stop")?.click();
   }
 });
+
+// ---------- Custom Hotkeys Tab (Click-to-Capture + Live Reload) ----------
+const HOTKEY_OPTIONS = [
+  ["F1", "Phím F1"],
+  ["F2", "Phím F2"],
+  ["F3", "Phím F3"],
+  ["F4", "Phím F4"],
+  ["F5", "Phím F5"],
+  ["F6", "Phím F6"],
+  ["F7", "Phím F7"],
+  ["F8", "Phím F8"],
+  ["F9", "Phím F9"],
+  ["F10", "Phím F10"],
+  ["F11", "Phím F11"],
+  ["F12", "Phím F12"],
+  ["mouse_x1", "Mouse4 (Nút hông lùi)"],
+  ["mouse_x2", "Mouse5 (Nút hông tiến)"],
+  ["mouse_middle", "Chuột giữa (Middle)"],
+  ["Insert", "Phím Insert"],
+  ["Home", "Phím Home"],
+  ["End", "Phím End"],
+  ["PageUp", "Phím PageUp"],
+  ["PageDown", "Phím PageDown"],
+  ["Pause", "Phím Pause"],
+  ["PrintScreen", "Phím PrintScreen"],
+  ["Numpad0", "Numpad 0"],
+  ["Numpad1", "Numpad 1"],
+  ["Numpad2", "Numpad 2"],
+  ["Numpad3", "Numpad 3"],
+  ["Numpad4", "Numpad 4"],
+  ["Numpad5", "Numpad 5"],
+  ["Numpad6", "Numpad 6"],
+  ["Numpad7", "Numpad 7"],
+  ["Numpad8", "Numpad 8"],
+  ["Numpad9", "Numpad 9"],
+];
+
+let hotkeyCaptureTarget = null;
+
+function _prettyHotkeyLabel(keyVal) {
+  const k = String(keyVal || "").trim();
+  const low = k.toLowerCase();
+  if (low === "mouse_x1") return "Mouse4";
+  if (low === "mouse_x2") return "Mouse5";
+  if (low === "mouse_middle") return "Middle";
+  return k.toUpperCase();
+}
+
+function _ensureSelectHasValue(sel, val) {
+  if (!sel || !val) return;
+  const v = String(val).trim();
+  const found = Array.from(sel.options).some((o) => o.value.toLowerCase() === v.toLowerCase());
+  if (!found) {
+    const opt = document.createElement("option");
+    opt.value = v;
+    opt.textContent = `Phím ${v.toUpperCase()}`;
+    sel.appendChild(opt);
+  }
+  const exact = Array.from(sel.options).find((o) => o.value.toLowerCase() === v.toLowerCase());
+  if (exact) sel.value = exact.value;
+}
+
+function initHotkeySelectors() {
+  document.querySelectorAll(".hk-select").forEach((sel) => {
+    if (sel.options.length > 0) return;
+    sel.innerHTML = HOTKEY_OPTIONS.map(
+      ([val, lbl]) => `<option value="${escapeHtml(val)}">${escapeHtml(lbl)}</option>`
+    ).join("");
+  });
+}
+
+function _syncHotkeyLabels(hotkeys) {
+  const hk = hotkeys || {};
+  const toggleK = _prettyHotkeyLabel(hk.toggle || state.config?.safety?.toggle_hotkey || "F9");
+  const switchK = _prettyHotkeyLabel(hk.switch || state.config?.safety?.switch_task_hotkey || "F7");
+  const stopK = _prettyHotkeyLabel(hk.stop || state.config?.safety?.emergency_stop_key || "F12");
+
+  const startEl = document.getElementById("btn-start-hk");
+  if (startEl) startEl.textContent = toggleK;
+  const stopEl = document.getElementById("btn-stop-hk");
+  if (stopEl) stopEl.textContent = stopK;
+  const swEl = document.getElementById("lbl-switch-key");
+  if (swEl) swEl.textContent = switchK;
+  const badge = document.getElementById("f7-count-badge");
+  if (badge) {
+    const curTxt = badge.textContent || "";
+    const m = curTxt.match(/(\d+\/\d+\s*mục)/);
+    if (m) badge.textContent = `${switchK}: ${m[1]}`;
+  }
+}
+
+function syncHotkeyControls(cfg) {
+  initHotkeySelectors();
+  const sf = cfg?.safety || {};
+  const kb = cfg?.keybinds || {};
+  const ae = cfg?.auto_eat || {};
+  _ensureSelectHasValue(document.getElementById("hk-toggle"), sf.toggle_hotkey || "F9");
+  _ensureSelectHasValue(document.getElementById("hk-switch"), sf.switch_task_hotkey || "F7");
+  _ensureSelectHasValue(document.getElementById("hk-resident"), sf.resident_hotkey || "mouse_x1");
+  _ensureSelectHasValue(document.getElementById("hk-capture"), sf.capture_hotkey || "F10");
+  _ensureSelectHasValue(document.getElementById("hk-stop"), sf.emergency_stop_key || "F12");
+  if (document.getElementById("hk-interact")) {
+    document.getElementById("hk-interact").value = kb.interact || "f";
+  }
+  if (document.getElementById("hk-food")) {
+    document.getElementById("hk-food").value = ae.food_key || "z";
+  }
+  _syncHotkeyLabels({
+    toggle: sf.toggle_hotkey || "F9",
+    switch: sf.switch_task_hotkey || "F7",
+    stop: sf.emergency_stop_key || "F12",
+  });
+}
+
+function _stopHotkeyCapture() {
+  hotkeyCaptureTarget = null;
+  document.querySelectorAll(".hk-capture-btn").forEach((b) => {
+    b.classList.remove("capturing");
+    b.textContent = "🎯 Gán phím";
+  });
+  const banner = document.getElementById("hk-capture-banner");
+  if (banner) banner.classList.add("hidden");
+  window.removeEventListener("keydown", _onHotkeyKeydown, true);
+  window.removeEventListener("mousedown", _onHotkeyMousedown, true);
+}
+
+function _normalizeCapturedKey(e) {
+  const k = String(e.key || "");
+  const code = String(e.code || "");
+  if (/^F([1-9]|1[0-2])$/i.test(k)) return k.toUpperCase();
+  if (/^Numpad[0-9]$/.test(code)) return code;
+  if (["Insert", "Home", "End", "PageUp", "PageDown", "Pause", "PrintScreen", "Delete", "Tab", "Space"].includes(k)) {
+    return k;
+  }
+  if (k === " ") return "space";
+  if (/^[a-zA-Z0-9]$/.test(k)) return k.toLowerCase();
+  return "";
+}
+
+function _applyCapturedKey(keyName) {
+  const targetId = hotkeyCaptureTarget;
+  _stopHotkeyCapture();
+  if (!targetId || !keyName) return;
+  const el = document.getElementById(targetId);
+  if (!el) return;
+  if (el.tagName === "SELECT") {
+    _ensureSelectHasValue(el, keyName);
+  } else {
+    el.value = keyName.toLowerCase();
+  }
+  showToast(`🎯 Đã chọn phím ${_prettyHotkeyLabel(keyName)} — bấm "💾 Lưu phím tắt" để áp dụng ngay!`);
+}
+
+function _onHotkeyKeydown(e) {
+  if (!hotkeyCaptureTarget) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.key === "Escape") {
+    _stopHotkeyCapture();
+    showToast("Đã hủy gán phím.");
+    return;
+  }
+  const norm = _normalizeCapturedKey(e);
+  if (!norm) {
+    showToast("Phím này chưa được hỗ trợ — hãy chọn phím F1–F12, chữ/số, Insert/Home/End hoặc nút hông chuột.");
+    return;
+  }
+  _applyCapturedKey(norm);
+}
+
+function _onHotkeyMousedown(e) {
+  if (!hotkeyCaptureTarget) return;
+  // Ignore left-click on the capture button itself; capture Middle (1), Mouse4 (3), Mouse5 (4)
+  let mouseKey = "";
+  if (e.button === 1) mouseKey = "mouse_middle";
+  else if (e.button === 3) mouseKey = "mouse_x1";
+  else if (e.button === 4) mouseKey = "mouse_x2";
+  if (!mouseKey) return;
+  e.preventDefault();
+  e.stopPropagation();
+  _applyCapturedKey(mouseKey);
+}
+
+function startHotkeyCapture(targetInputId) {
+  if (hotkeyCaptureTarget === targetInputId) {
+    _stopHotkeyCapture();
+    return;
+  }
+  _stopHotkeyCapture();
+  hotkeyCaptureTarget = targetInputId;
+  const btn = document.querySelector(`.hk-capture-btn[data-hk-target="${targetInputId}"]`);
+  if (btn) {
+    btn.classList.add("capturing");
+    btn.textContent = "⏳ Bấm phím...";
+  }
+  const banner = document.getElementById("hk-capture-banner");
+  if (banner) banner.classList.remove("hidden");
+  window.addEventListener("keydown", _onHotkeyKeydown, true);
+  window.addEventListener("mousedown", _onHotkeyMousedown, true);
+}
+
+async function saveHotkeysConfig() {
+  _stopHotkeyCapture();
+  const toggleK = (document.getElementById("hk-toggle")?.value || "F9").trim();
+  const switchK = (document.getElementById("hk-switch")?.value || "F7").trim();
+  const residentK = (document.getElementById("hk-resident")?.value || "mouse_x1").trim();
+  const captureK = (document.getElementById("hk-capture")?.value || "F10").trim();
+  const stopK = (document.getElementById("hk-stop")?.value || "F12").trim();
+  const interactK = (document.getElementById("hk-interact")?.value || "f").trim().toLowerCase() || "f";
+  const foodK = (document.getElementById("hk-food")?.value || "z").trim().toLowerCase() || "z";
+
+  const globalList = [toggleK, switchK, residentK, captureK, stopK].map((k) => k.toLowerCase());
+  if (new Set(globalList).size !== globalList.length) {
+    showToast("⚠️ Có 2 chức năng đang dùng trùng cùng một phím tắt — hãy đổi phím khác nhau trước khi lưu!");
+    return;
+  }
+
+  try {
+    const res = await api("/api/config", {
+      method: "POST",
+      body: JSON.stringify({
+        safety: {
+          toggle_hotkey: toggleK,
+          switch_task_hotkey: switchK,
+          resident_hotkey: residentK,
+          capture_hotkey: captureK,
+          emergency_stop_key: stopK,
+        },
+        keybinds: { interact: interactK },
+        auto_eat: { food_key: foodK },
+      }),
+    });
+    if (res && res.config) {
+      state.config = res.config;
+      syncHotkeyControls(res.config);
+      if (document.getElementById("exp-hotkey")) {
+        _ensureSelectHasValue(document.getElementById("exp-hotkey"), residentK);
+      }
+      if (document.getElementById("cfg-interact")) document.getElementById("cfg-interact").value = interactK;
+      if (document.getElementById("ae-key")) document.getElementById("ae-key").value = foodK;
+    }
+    showToast(`✅ Đã lưu phím tắt! (Chạy: ${_prettyHotkeyLabel(toggleK)} · Đổi: ${_prettyHotkeyLabel(switchK)} · Dừng: ${_prettyHotkeyLabel(stopK)})`);
+    await pollStatus();
+  } catch (err) {
+    showToast("Lỗi lưu phím tắt: " + err.message);
+  }
+}
+
+async function resetHotkeysDefault() {
+  _stopHotkeyCapture();
+  _ensureSelectHasValue(document.getElementById("hk-toggle"), "F9");
+  _ensureSelectHasValue(document.getElementById("hk-switch"), "F7");
+  _ensureSelectHasValue(document.getElementById("hk-resident"), "mouse_x1");
+  _ensureSelectHasValue(document.getElementById("hk-capture"), "F10");
+  _ensureSelectHasValue(document.getElementById("hk-stop"), "F12");
+  if (document.getElementById("hk-interact")) document.getElementById("hk-interact").value = "f";
+  if (document.getElementById("hk-food")) document.getElementById("hk-food").value = "z";
+  await saveHotkeysConfig();
+}
 
 // ---------- Bot Control ----------
 let selectedQuickTask = "fishing";
@@ -181,7 +442,8 @@ function syncHudTaskCheckboxes(hudTasks) {
     if (pill) pill.classList.toggle("f7-off", !on);
   });
   const badge = document.getElementById("f7-count-badge");
-  if (badge) badge.textContent = `F7: ${count}/${chks.length} mục`;
+  const swKey = _prettyHotkeyLabel(state.config?.safety?.switch_task_hotkey || "F7");
+  if (badge) badge.textContent = `${swKey}: ${count}/${chks.length} mục`;
 }
 
 async function saveHudTasks() {
@@ -269,8 +531,7 @@ async function saveExploreConfig(silent = false) {
             hold_pickup_ms: holdMs,
             auto_dialogue: autoDialogue,
             auto_hook_bite: autoHook,
-            auto_eat_stamina: document.getElementById("exp-auto-eat").checked,
-            route_loop: document.getElementById("exp-route-loop").checked,
+            auto_eat_stamina: Boolean(document.getElementById("exp-auto-eat")?.checked),
             food_hotkey: document.getElementById("exp-food-key").value.trim() || "z",
             pickup_blacklist: parseList(document.getElementById("exp-blacklist").value),
             pickup_whitelist: parseList(document.getElementById("exp-whitelist").value),
@@ -1666,40 +1927,6 @@ async function saveAndStartFishing() {
   }
 }
 
-async function startRouteRecord(routeName = "home_gather") {
-  try {
-    await api("/api/route/start", { method: "POST", body: JSON.stringify({ route_name: routeName }) });
-    showToast(`🔴 Đang GHI lộ trình [${routeName}]! Đi 1 vòng bằng WASD + chuột rồi nhấn F8 để lưu.`);
-    await pollStatus();
-  } catch (err) {
-    showToast("Lỗi bắt đầu ghi lộ trình: " + err.message);
-  }
-}
-
-async function stopRouteRecord() {
-  try {
-    const info = await api("/api/route/stop", { method: "POST", body: "{}" });
-    showToast(
-      info.has_route
-        ? `✅ Đã lưu lộ trình [${info.route_name}] (${info.segment_count} đoạn · ${info.total_duration_sec}s)!`
-        : "Đã dừng ghi lộ trình."
-    );
-    await Promise.all([pollStatus(), loadConfig()]);
-  } catch (err) {
-    showToast("Lỗi lưu lộ trình: " + err.message);
-  }
-}
-
-async function clearRoute(routeName = "home_gather") {
-  try {
-    await api(`/api/route?name=${encodeURIComponent(routeName)}`, { method: "DELETE" });
-    showToast(`Đã xóa lộ trình [${routeName}].`);
-    await pollStatus();
-  } catch (err) {
-    showToast("Lỗi xóa lộ trình: " + err.message);
-  }
-}
-
 async function saveSmartNavSettings() {
   try {
     await api("/api/config", {
@@ -1893,29 +2120,9 @@ function renderStatus(data) {
     }
   }
 
-  const allRoutes = data.routes || {};
-  const renderNamedRoute = (info, label, textId, startId, stopId) => {
-    const tEl = document.getElementById(textId);
-    const sBtn = document.getElementById(startId);
-    const eBtn = document.getElementById(stopId);
-    if (!info || !tEl) return;
-    if (info.is_recording) {
-      tEl.innerHTML = `🔴 <strong>ĐANG GHI ${label} (${info.recording_elapsed_sec}s)...</strong> Nhấn <code>F8</code> để lưu`;
-      if (sBtn) sBtn.classList.add("hidden");
-      if (eBtn) eBtn.classList.remove("hidden");
-    } else if (info.has_route) {
-      const cam = info.has_mouse_turns ? " · 🖱️ có camera" : "";
-      tEl.innerHTML = `✅ ${label}: <strong>${info.segment_count} đoạn · ${info.total_duration_sec}s${cam}</strong>`;
-      if (sBtn) sBtn.classList.remove("hidden");
-      if (eBtn) eBtn.classList.add("hidden");
-    } else {
-      tEl.innerHTML = `${label}: <strong>Chưa ghi</strong>`;
-      if (sBtn) sBtn.classList.remove("hidden");
-      if (eBtn) eBtn.classList.add("hidden");
-    }
-  };
-  renderNamedRoute(allRoutes.home_gather, "Lộ trình Thám hiểm", "route-explore-text", "btn-explore-rec-start", "btn-explore-rec-stop");
-  renderNamedRoute(allRoutes.wood_forest, "Lộ trình Rừng cây", "route-wood-text", "btn-wood-rec-start", "btn-wood-rec-stop");
+  if (data.hotkeys) {
+    _syncHotkeyLabels(data.hotkeys);
+  }
 
   for (const [key, info] of Object.entries(data.tasks || {})) {
     const stEl = document.getElementById(`state-${key}`);
@@ -1963,10 +2170,11 @@ async function loadConfig() {
   const wn = state.config.window || {};
 
   if (document.getElementById("fb-hud")) {
-    document.getElementById("fb-hud").checked = fb.hud_enabled !== false;
+    document.getElementById("fb-hud").checked = Boolean(fb.hud_enabled);
     document.getElementById("fb-corner").value = fb.hud_corner || "top-center";
     document.getElementById("fb-sound").checked = fb.sound_enabled !== false;
   }
+  syncHotkeyControls(state.config);
   syncHudTaskCheckboxes(fb.hud_tasks);
   if (document.getElementById("ae-enabled")) {
     document.getElementById("ae-enabled").checked = ae.enabled !== false;
@@ -2030,7 +2238,9 @@ async function loadConfig() {
       document.getElementById("exp-auto-hook").checked = ex.auto_hook_bite !== false;
     }
     document.getElementById("exp-auto-eat").checked = Boolean(ex.auto_eat_stamina);
-    document.getElementById("exp-route-loop").checked = Boolean(ex.route_loop);
+    if (document.getElementById("exp-route-loop")) {
+      document.getElementById("exp-route-loop").checked = Boolean(ex.route_loop);
+    }
   }
   // Sync inline Cooking controls & dish photo gallery
   state.selectedDishTemplate = ck.target_dish_template || "";
@@ -2623,33 +2833,45 @@ let updatePollTimer = null;
 
 function renderUpdateStatus(st) {
   if (!st) return;
-  const pill = document.getElementById("btn-update-pill");
+  const navBadge = document.getElementById("nav-update-badge");
   const badge = document.getElementById("upd-ver-badge");
+  const curEl = document.getElementById("upd-current-ver");
+  const latestEl = document.getElementById("upd-latest-ver");
+  const assetEl = document.getElementById("upd-asset-meta");
+  const notesEl = document.getElementById("upd-release-notes");
+  const openRelEl = document.getElementById("btn-open-release");
   const msgEl = document.getElementById("upd-status-msg");
   const progWrap = document.getElementById("upd-progress-wrap");
   const progFill = document.getElementById("upd-progress-fill");
   const applyBtn = document.getElementById("btn-apply-update");
   const checkBtn = document.getElementById("btn-check-update");
 
-  const cur = st.current_version || document.getElementById("upd-ver-badge")?.textContent || "v1.0.43";
+  const cur = st.current_version || badge?.textContent || "v2.0.0";
   const latest = st.latest_version || "";
+  if (curEl) curEl.textContent = cur;
+  if (latestEl) latestEl.textContent = latest || (st.state === "checking" ? "Đang kiểm tra..." : cur);
+  if (assetEl) {
+    assetEl.textContent = st.asset_name
+      ? `${st.asset_name}${st.total_mb ? ` (${st.total_mb} MB)` : ""}`
+      : "—";
+  }
+  if (openRelEl && st.release_url) openRelEl.href = st.release_url;
+  if (notesEl && st.release_notes) notesEl.textContent = st.release_notes;
+
   if (badge) {
     badge.textContent = st.update_available && latest ? `${cur} → ${latest}` : cur;
     badge.className = st.update_available ? "badge badge-ready" : "badge";
   }
-  if (pill) {
-    if (st.state === "downloading" || st.state === "extracting" || st.state === "applying") {
-      pill.textContent = `⬇️ ${st.progress_pct || 0}%`;
-      pill.style.borderColor = "var(--accent)";
-      pill.style.color = "var(--accent)";
+  if (navBadge) {
+    const busyNav = st.state === "downloading" || st.state === "extracting" || st.state === "applying";
+    if (busyNav) {
+      navBadge.textContent = `${st.progress_pct || 0}%`;
+      navBadge.classList.remove("hidden");
     } else if (st.update_available && latest) {
-      pill.textContent = `⬆ Bản mới ${latest}`;
-      pill.style.borderColor = "var(--accent)";
-      pill.style.color = "var(--accent)";
+      navBadge.textContent = latest;
+      navBadge.classList.remove("hidden");
     } else {
-      pill.textContent = `🔄 ${cur}`;
-      pill.style.borderColor = "";
-      pill.style.color = "";
+      navBadge.classList.add("hidden");
     }
   }
   if (msgEl) msgEl.textContent = st.message || "";
@@ -2663,10 +2885,10 @@ function renderUpdateStatus(st) {
   if (applyBtn) {
     applyBtn.disabled = busy;
     applyBtn.textContent = busy
-      ? `⏳ ${st.progress_pct || 0}%...`
+      ? `⏳ Đang cập nhật ${st.progress_pct || 0}%...`
       : st.update_available
-        ? `⬇️ Tải ${latest}`
-        : "⬇️ Tải đè bản mới";
+        ? `⬇️ Tải & Cập nhật ${latest}`
+        : "⬇️ Tải lại bản mới nhất";
   }
 
   if (busy && !updatePollTimer) {
@@ -2716,20 +2938,7 @@ async function applyAutoUpdate() {
   }
 }
 
-async function handleTopUpdateClick() {
-  try {
-    const st = await api("/api/update/status");
-    if (st.update_available) {
-      await applyAutoUpdate();
-    } else {
-      await checkForUpdates(true);
-    }
-  } catch (_) {
-    await checkForUpdates(true);
-  }
-}
-
-// ---------- MaaPetit Offline Planning Workbenches (N-P-K Compost + Reverse Recipe Finder) ----------
+// ---------- Offline Planning Workbenches (N-P-K Compost + Reverse Recipe Finder) ----------
 const wbState = {
   catalog: null,
   ownedIngredients: new Set(["wheat", "butter", "egg", "milk", "mushroom", "salt"]),
@@ -2880,6 +3089,7 @@ async function pollStatus() {
 
 async function init() {
   try {
+    initHotkeySelectors();
     renderLiveCountdowns();
   } catch (_) {}
   await Promise.allSettled([

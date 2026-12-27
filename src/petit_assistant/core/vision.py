@@ -782,7 +782,7 @@ class VisionEngine:
         cc_threshold: float = 0.72,
         sq_threshold: float = 0.58,
     ) -> MatchResult:
-        """MaaPetit-grade 0.5ms half-res gold pre-filter + 8-scale exact dual-metric bite detector.
+        """0.5ms half-res gold pre-filter + 8-scale exact dual-metric bite detector.
 
         1. Subsamples ROI at 0.5x and filters bright golden hook pixels (`R>=200, G>=150, R-B>=65, G-B>=35`).
            Returns immediately in ~0.5ms on empty water frames with zero template matching!
@@ -1610,7 +1610,7 @@ class VisionEngine:
         return MatchResult(found=False, confidence=0.0, template_name="collectible", source="opencv")
 
     def detect_golden_fish_shadow(self, frame: Frame, roi: Rect | None = None) -> MatchResult:
-        """Detect rare/stellar golden-rimmed fish shadows in the water ROI (MaaPetit-style priority filter)."""
+        """Detect rare/stellar golden-rimmed fish shadows in the water ROI (priority filter)."""
         if "golden_fish_shadow" in frame.mock_signals:
             info = frame.mock_signals["golden_fish_shadow"]
             if not info:
@@ -1842,7 +1842,7 @@ class VisionEngine:
         return self._pixel_hit_to_match(hit, "pixel_cook_btn")
 
     def detect_rare_ingredient_slot_pixel(self, frame: Frame) -> MatchResult:
-        """MaaPetit Safe Cooking (<0.3ms): detect Epic Purple / Legendary Gold ingredient cards."""
+        """Safe Cooking (<0.3ms): detect Epic Purple / Legendary Gold ingredient cards."""
         if "pixel_rare_ingredient" in frame.mock_signals:
             val = frame.mock_signals["pixel_rare_ingredient"]
             if not val:

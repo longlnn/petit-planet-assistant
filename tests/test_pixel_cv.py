@@ -974,7 +974,7 @@ class TestPurePixelPipelines(unittest.TestCase):
         )
         self.assertEqual(ctask.step(f_rare, now=10.0), "completed")
         self.assertEqual(len(inp.history), 0)
-        self.assertTrue(any("MaaPetit Bảo vệ" in m for m in logs))
+        self.assertTrue(any("Bảo vệ NL hiếm" in m for m in logs))
 
         # 2. Explore Assist Resident Auto-Hook Bite triggers reel automatically on bite badge
         cfg_e, vis_e, inp_e, logs_e = self._make_env()

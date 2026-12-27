@@ -3,103 +3,140 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PP Companion — Petit Planet Assistant</title>
+  <title>Petit Planet Assistant v2.0</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- TOP EDGE-TO-EDGE TAB BAR (MAAPETIT DESKTOP STYLE) -->
-    <header class="topbar">
-      <div class="topbar-left">
-        <div class="brand-mini">
-          <span class="brand-dot">🪐</span>
-          <span>Petit Planet</span>
-        </div>
-        <nav class="tabs">
-          <button class="tab active" data-tab="automation">🤖 Tự động</button>
-          <button class="tab" data-tab="calibration">⚙️ Cài đặt</button>
-          <button class="tab" data-tab="flowers">🌸 Lai tạo Hoa</button>
-          <button class="tab" data-tab="workbenches">🧪 Bàn tính</button>
-          <button class="tab" data-tab="daily">🌱 Hằng ngày</button>
-        </nav>
-      </div>
-
-      <div class="topbar-controls">
-        <span id="admin-status-pill" class="pill pill-running" title="Trạng thái quyền Administrator của ứng dụng">🛡️ Admin</span>
-        <button id="btn-update-pill" class="icon-btn" onclick="handleTopUpdateClick()" title="Kiểm tra hoặc tải bản cập nhật mới từ GitHub">🔄 {{APP_VERSION}}</button>
-        <button id="btn-theme-toggle" class="icon-btn" onclick="toggleTheme()" title="Chuyển giao diện Sáng / Tối">☀️</button>
-        <button id="btn-hide-tray" class="icon-btn" onclick="hideToTray()" title="Ẩn bảng hệ thống xuống khay (nhấp chuột phải biểu tượng dưới khay -> Open để mở lại)">🗕 Ẩn khay</button>
-        <button id="btn-shutdown" class="icon-btn icon-btn-danger" title="End Task toàn bộ ứng dụng, HUD và đóng cửa sổ app">⏻ Tắt hẳn</button>
-      </div>
-    </header>
-
     <div id="toast" class="toast hidden"></div>
 
-    <!-- 2-COLUMN DESKTOP BODY: LEFT MAIN WORKSPACE + RIGHT UTILITY RAIL -->
+    <!-- 3-ZONE V2.0 DESKTOP SHELL: LEFT VERTICAL MENU + MAIN WORKSPACE + RIGHT CONSOLE RAIL -->
     <div class="app-body">
-      <!-- ==================== LEFT MAIN WORKSPACE ==================== -->
+      <!-- ==================== LEFT VERTICAL NAVIGATION SIDEBAR ==================== -->
+      <aside class="left-nav">
+        <div class="nav-brand">
+          <div class="nav-brand-top">
+            <span class="brand-dot">🪐</span>
+            <div class="nav-brand-text">
+              <div class="nav-brand-name">Petit Planet</div>
+              <div class="nav-brand-ver">{{APP_VERSION}}</div>
+            </div>
+          </div>
+          <div class="nav-status-row">
+            <span id="status-pill" class="pill pill-idle">Sẵn sàng</span>
+            <span id="admin-status-pill" class="pill pill-running" title="Trạng thái quyền Administrator">🛡️ Admin</span>
+          </div>
+        </div>
+
+        <nav class="vnav-list" aria-label="Menu chính">
+          <div class="vnav-group-label">CHÍNH</div>
+          <button class="tab vnav-item active" data-tab="automation">
+            <span class="vnav-ico">🤖</span>
+            <span class="vnav-label">Tự động</span>
+          </button>
+          <button class="tab vnav-item" data-tab="hotkeys">
+            <span class="vnav-ico">⌨️</span>
+            <span class="vnav-label">Phím tắt</span>
+          </button>
+          <button class="tab vnav-item" data-tab="calibration">
+            <span class="vnav-ico">⚙️</span>
+            <span class="vnav-label">Cài đặt</span>
+          </button>
+
+          <div class="vnav-group-label">TIỆN ÍCH</div>
+          <button class="tab vnav-item" data-tab="flowers">
+            <span class="vnav-ico">🌸</span>
+            <span class="vnav-label">Lai tạo Hoa</span>
+          </button>
+          <button class="tab vnav-item" data-tab="workbenches">
+            <span class="vnav-ico">🧪</span>
+            <span class="vnav-label">Bàn tính</span>
+          </button>
+          <button class="tab vnav-item" data-tab="daily">
+            <span class="vnav-ico">🌱</span>
+            <span class="vnav-label">Hằng ngày</span>
+          </button>
+
+          <div class="vnav-group-label">HỆ THỐNG</div>
+          <button class="tab vnav-item" data-tab="update">
+            <span class="vnav-ico">🔄</span>
+            <span class="vnav-label">Cập nhật</span>
+            <span id="nav-update-badge" class="vnav-badge hidden">Mới</span>
+          </button>
+        </nav>
+
+        <div class="nav-footer">
+          <button id="btn-theme-toggle" class="nav-util-btn" onclick="toggleTheme()" title="Chuyển giao diện Sáng / Tối">☀️ Giao diện</button>
+          <div class="nav-util-row">
+            <button id="btn-hide-tray" class="nav-util-btn" onclick="hideToTray()" title="Ẩn xuống khay hệ thống (chuột phải -> Open để mở lại)">🗕 Ẩn khay</button>
+            <button id="btn-shutdown" class="nav-util-btn nav-util-danger" title="Tắt hoàn toàn ứng dụng và tiến trình nền">⏻ Tắt</button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- ==================== CENTER MAIN WORKSPACE ==================== -->
       <div class="main-col">
         <main class="main-scroll">
           <div id="input-error-banner" class="alert-banner hidden"></div>
 
           <!-- =========================================================
-               TAB 1: AUTOMATION
+               TAB 1: AUTOMATION (MINIMALIST WORKSPACE)
                ========================================================= -->
           <section id="tab-automation" class="tab-panel active">
-            <!-- MODE SELECTOR STRIP + F7 PINS -->
+            <!-- COMPACT MODE SELECTOR STRIP + QUICK-SWITCH PINS -->
             <div class="mode-strip-card">
               <div class="mode-strip-head">
                 <div class="section-label">
                   <span>Chế độ tự động</span>
                   <span class="kbd-hint" id="f7-count-badge">F7: 7/7 mục</span>
                 </div>
-                <span class="muted" style="font-size:11.5px;">Tick ô trái để ghim vào HUD &amp; xoay nhanh bằng phím <code>F7</code></span>
+                <span class="muted" style="font-size:11.5px;">Tick ô trái để đưa vào danh sách xoay nhanh bằng phím <code id="lbl-switch-key">F7</code></span>
               </div>
               <div class="mode-list">
                 <div class="mode-row">
-                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="fishing" checked onchange="saveHudTasks()" /></label>
+                  <label class="f7-pin" title="Đưa vào danh sách xoay nhanh bằng phím tắt"><input type="checkbox" class="f7-pin-chk" value="fishing" checked onchange="saveHudTasks()" /></label>
                   <button class="mode-pill selected" data-mode-pick="fishing" onclick="selectQuickTask('fishing')">
                     <span class="mode-name">🎣 Câu cá tự động</span>
                     <span class="badge badge-mini" id="state-fishing">idle</span>
                   </button>
                 </div>
                 <div class="mode-row">
-                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="cooking" checked onchange="saveHudTasks()" /></label>
+                  <label class="f7-pin" title="Đưa vào danh sách xoay nhanh bằng phím tắt"><input type="checkbox" class="f7-pin-chk" value="cooking" checked onchange="saveHudTasks()" /></label>
                   <button class="mode-pill" data-mode-pick="cooking" onclick="selectQuickTask('cooking')">
                     <span class="mode-name">🍳 Tự động Nấu ăn</span>
                     <span class="badge badge-mini" id="state-cooking">idle</span>
                   </button>
                 </div>
                 <div class="mode-row">
-                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="explore_assist" checked onchange="saveHudTasks()" /></label>
+                  <label class="f7-pin" title="Đưa vào danh sách xoay nhanh bằng phím tắt"><input type="checkbox" class="f7-pin-chk" value="explore_assist" checked onchange="saveHudTasks()" /></label>
                   <button class="mode-pill" data-mode-pick="explore_assist" onclick="selectQuickTask('explore_assist')">
                     <span class="mode-name">🧭 Thám hiểm &amp; Nhặt đồ</span>
                     <span class="badge badge-mini" id="state-explore_assist">idle</span>
                   </button>
                 </div>
                 <div class="mode-row">
-                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="rhythm_dance" checked onchange="saveHudTasks()" /></label>
+                  <label class="f7-pin" title="Đưa vào danh sách xoay nhanh bằng phím tắt"><input type="checkbox" class="f7-pin-chk" value="rhythm_dance" checked onchange="saveHudTasks()" /></label>
                   <button class="mode-pill" data-mode-pick="rhythm_dance" onclick="selectQuickTask('rhythm_dance')">
                     <span class="mode-name">💃 Nhảy nhịp điệu</span>
                     <span class="badge badge-mini" id="state-rhythm_dance">idle</span>
                   </button>
                 </div>
                 <div class="mode-row">
-                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="wood_chop" checked onchange="saveHudTasks()" /></label>
+                  <label class="f7-pin" title="Đưa vào danh sách xoay nhanh bằng phím tắt"><input type="checkbox" class="f7-pin-chk" value="wood_chop" checked onchange="saveHudTasks()" /></label>
                   <button class="mode-pill" data-mode-pick="wood_chop" onclick="selectQuickTask('wood_chop')">
                     <span class="mode-name">🪓 Chặt gỗ &amp; Hút nhặt</span>
                     <span class="badge badge-mini" id="state-wood_chop">idle</span>
                   </button>
                 </div>
                 <div class="mode-row">
-                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="uno_auto" checked onchange="saveHudTasks()" /></label>
+                  <label class="f7-pin" title="Đưa vào danh sách xoay nhanh bằng phím tắt"><input type="checkbox" class="f7-pin-chk" value="uno_auto" checked onchange="saveHudTasks()" /></label>
                   <button class="mode-pill" data-mode-pick="uno_auto" onclick="selectQuickTask('uno_auto')">
                     <span class="mode-name">🃏 AI Đánh bài UNO</span>
                     <span class="badge badge-mini" id="state-uno_auto">idle</span>
                   </button>
                 </div>
                 <div class="mode-row">
-                  <label class="f7-pin" title="Hiện trên HUD &amp; chọn bằng phím F7"><input type="checkbox" class="f7-pin-chk" value="music_player" checked onchange="saveHudTasks()" /></label>
+                  <label class="f7-pin" title="Đưa vào danh sách xoay nhanh bằng phím tắt"><input type="checkbox" class="f7-pin-chk" value="music_player" checked onchange="saveHudTasks()" /></label>
                   <button class="mode-pill" data-mode-pick="music_player" onclick="selectQuickTask('music_player')">
                     <span class="mode-name">🎸 Tự đàn nhạc</span>
                     <span class="badge badge-mini" id="state-music_player">idle</span>
@@ -345,7 +382,7 @@
                   </div>
                   <div class="setting-row">
                     <div class="setting-label">
-                      <span>🛡️ Bảo vệ nguyên liệu hiếm Tím / Vàng (MaaPetit)</span>
+                      <span>🛡️ Bảo vệ nguyên liệu hiếm Tím / Vàng</span>
                       <span class="setting-sub">Kiểm tra 2 khung hình liên tiếp — tự dừng ngay nếu ô nấu xuất hiện nguyên liệu Tím/Vàng hiếm</span>
                     </div>
                     <div class="setting-ctrl">
@@ -395,7 +432,6 @@
                     <div class="setting-ctrl">
                       <select id="exp-mode" onchange="saveExploreConfig()">
                         <option value="resident">🕹️ Thường trực (tự đi WASD, bot tự nhặt)</option>
-                        <option value="explore_route">🗺️ Đi theo lộ trình đã ghi (F8) + tự nhặt</option>
                       </select>
                     </div>
                   </div>
@@ -455,7 +491,7 @@
                   </div>
                   <div class="setting-row">
                     <div class="setting-label">
-                      <span>🎣 Tự giật cần khi câu thủ công (MaaPetit Resident)</span>
+                      <span>🎣 Tự giật cần khi câu thủ công</span>
                       <span class="setting-sub">Trong lúc đang chạy Thám hiểm, nếu bạn tự quăng cần câu mà cá cắn sẽ tự giật ngay (&lt;0.3ms)</span>
                     </div>
                     <div class="setting-ctrl"><label class="mp-switch"><input type="checkbox" id="exp-auto-hook" checked onchange="saveExploreConfig()" /></label></div>
@@ -463,17 +499,8 @@
                 </div>
 
                 <details class="adv-box">
-                  <summary>⚙️ Lộ trình tự đi (F8) &amp; Bộ lọc Blacklist / Whitelist (tùy chọn)</summary>
-                  <div class="route-bar mt-10">
-                    <span id="route-explore-text">Lộ trình Thám hiểm: Chưa ghi</span>
-                    <div class="btn-inline">
-                      <button class="btn btn-secondary btn-sm" id="btn-explore-rec-start" onclick="startRouteRecord('home_gather')">🔴 Ghi lộ trình</button>
-                      <button class="btn btn-primary btn-sm hidden" id="btn-explore-rec-stop" onclick="stopRouteRecord()">⏹ Lưu</button>
-                      <button class="btn btn-secondary btn-sm" onclick="clearRoute('home_gather')">🗑</button>
-                    </div>
-                  </div>
+                  <summary>⚙️ Bộ lọc Blacklist / Whitelist &amp; Tự ăn thể lực (tùy chọn)</summary>
                   <div class="form-grid mt-10">
-                    <label class="checkbox-inline"><input type="checkbox" id="exp-route-loop" onchange="saveExploreConfig()" /> Lặp lại lộ trình liên tục</label>
                     <label class="checkbox-inline"><input type="checkbox" id="exp-auto-eat" onchange="saveExploreConfig()" /> 🍱 Tự ăn khi thể lực &lt;18%</label>
                     <label>Phím ăn đồ hồi thể lực
                       <input type="text" id="exp-food-key" value="z" placeholder="z / 1..9" onchange="saveExploreConfig()" />
@@ -500,7 +527,7 @@
                   <h3>💃 Tự nhảy Nhịp điệu Chợ Ngân Hà</h3>
                   <span class="hint-tag">60 FPS · &lt;0.35ms · A / W / D · Không cần âm thanh</span>
                 </div>
-                <p class="desc">Tự động bắt nhịp mini-game khiêu vũ sân khấu <strong>Chợ Ngân Hà (Aleo's Stage / Beat &amp; Boogie)</strong> ở tốc độ <strong>60 FPS</strong>: hỗ trợ <strong>quét trực tiếp 3/4 ô nhịp A / W / D</strong> (kể cả liên kích nhanh ở độ khó Hard) và chế độ <strong>nhìn Host nhảy mẫu → bấm lại đúng nhịp</strong> kiểu MaaPetit.</p>
+                <p class="desc">Tự động bắt nhịp mini-game khiêu vũ sân khấu <strong>Chợ Ngân Hà (Aleo's Stage / Beat &amp; Boogie)</strong> ở tốc độ <strong>60 FPS</strong>: hỗ trợ <strong>quét trực tiếp 3/4 ô nhịp A / W / D</strong> (kể cả liên kích nhanh ở độ khó Hard) và chế độ <strong>nhìn Host nhảy mẫu → bấm lại đúng nhịp</strong>.</p>
 
                 <!-- INLINE VISUAL LANE CALIBRATOR -->
                 <div class="dish-picker-box">
@@ -543,7 +570,7 @@
                     <div class="setting-ctrl">
                       <select id="rhythm-mode" onchange="saveRhythmConfig()">
                         <option value="lane_pulse">🎯 Quét trực tiếp ô nhịp A / W / D (60 FPS — Khuyên dùng)</option>
-                        <option value="demo_replay">🐰 Nhìn Host nhảy mẫu → Nhảy lại đúng nhịp (MaaPetit)</option>
+                        <option value="demo_replay">🐰 Nhìn Host nhảy mẫu → Nhảy lại đúng nhịp</option>
                         <option value="template_match">🖼️ Đối chiếu ảnh nút rhythm_left/up/right.png (60 FPS)</option>
                       </select>
                     </div>
@@ -613,7 +640,7 @@
               <div class="card task-card" data-task="wood_chop">
                 <div class="card-head">
                   <h3>🪓 Tự động Chặt gỗ &amp; Giữ F hút nhặt</h3>
-                  <span class="hint-tag">Nhấn giữ F hút nhiều gỗ · Auto-Ăn [Z] · Hỗ trợ lộ trình F8 &amp; Lưới vườn</span>
+                  <span class="hint-tag">Nhấn giữ F hút nhiều gỗ · Auto-Ăn [Z] · Hỗ trợ Vườn lưới</span>
                 </div>
                 <p class="desc">Cầm sẵn rìu (Mattock/Axe) → bot vừa chặt đủ <strong>3 nhát/cây</strong> vừa <strong>chủ động quét chữ <code>[F] Nhặt</code> xung quanh bất cứ lúc nào</strong> (không cần chờ hết thứ tự chặt mới hút), tự quay/nhích quanh gốc cây tìm gỗ rơi rồi <strong>nhấn GIỮ phím <code>F</code></strong> hút sạch toàn bộ gỗ, nhựa cây và trái rơi!</p>
 
@@ -621,12 +648,11 @@
                   <div class="setting-row">
                     <div class="setting-label">
                       <span>Chế độ chặt gỗ</span>
-                      <span class="setting-sub">Chặt tại chỗ (bạn chỉ cần nhích WASD sang cây kế), hoặc chạy lộ trình F8 / vườn thẳng hàng 100% AFK</span>
+                      <span class="setting-sub">Chặt tại chỗ (bạn chỉ cần nhích WASD sang cây kế), hoặc chạy vườn thẳng hàng theo lưới R×C</span>
                     </div>
                     <div class="setting-ctrl">
                       <select id="wood-mode" onchange="saveWoodConfig()">
                         <option value="spot_assist">🚶 Tự chặt &amp; Giữ F hút gỗ → Chờ đi cây tiếp (Nhàn nhất)</option>
-                        <option value="route_chop">🗺️ Chạy lộ trình rừng cây đã ghi (F8) — 100% AFK</option>
                         <option value="orchard_grid">🌳 Vườn cây thẳng hàng (Lưới R×C) — 100% AFK</option>
                       </select>
                     </div>
@@ -718,16 +744,7 @@
                 </div>
 
                 <details class="adv-box">
-                  <summary>⚙️ Lộ trình rừng cây (F8) &amp; Thông số Vườn cây lưới R×C (100% AFK)</summary>
-                  <div class="route-bar mt-10">
-                    <span id="route-wood-text">Lộ trình Rừng cây: <strong>Chưa ghi</strong></span>
-                    <div class="btn-inline">
-                      <button class="btn btn-secondary btn-sm" id="btn-wood-rec-start" onclick="startRouteRecord('wood_forest')">🔴 Ghi lộ trình rừng</button>
-                      <button class="btn btn-primary btn-sm hidden" id="btn-wood-rec-stop" onclick="stopRouteRecord()">⏹ Lưu</button>
-                      <button class="btn btn-secondary btn-sm" onclick="clearRoute('wood_forest')">🗑</button>
-                    </div>
-                  </div>
-                  <div class="setting-sub mt-8">Mẹo ghi lộ trình <code>F8</code>: Đi tới sát gốc từng cây rồi <strong>đứng yên ~0.5 giây</strong> để đánh dấu điểm chặt — khi chạy lại bot sẽ tự dừng đúng từng cây để chặt 3 nhát &amp; giữ F hút sạch gỗ!</div>
+                  <summary>⚙️ Thông số Vườn cây lưới R×C (100% AFK)</summary>
                   <div class="form-grid mt-10">
                     <label>Số cây mỗi hàng (Lưới vườn)
                       <input type="number" id="wood-grid-cols" value="4" min="1" max="20" onchange="saveWoodConfig()" />
@@ -741,7 +758,7 @@
                     <label>Chờ nhát cuối rơi gỗ trước khi giữ F (giây)
                       <input type="number" id="wood-settle-sec" value="0.95" min="0.2" max="2.0" step="0.05" onchange="saveWoodConfig()" />
                     </label>
-                    <label class="checkbox-inline"><input type="checkbox" id="wood-route-loop" onchange="saveWoodConfig()" /> Lặp lại lộ trình / vườn liên tục</label>
+                    <label class="checkbox-inline"><input type="checkbox" id="wood-route-loop" onchange="saveWoodConfig()" /> Lặp lại lưới vườn liên tục</label>
                   </div>
                 </details>
 
@@ -1044,6 +1061,105 @@
           </section>
 
           <!-- =========================================================
+               TAB 1B: CUSTOM HOTKEYS (PHÍM TẮT TÙY CHỈNH)
+               ========================================================= -->
+          <section id="tab-hotkeys" class="tab-panel">
+            <div class="card">
+              <div class="card-head">
+                <h3>⌨️ Phím tắt tùy chỉnh toàn cục &amp; trong game</h3>
+                <span class="hint-tag">Áp dụng tức thì · Không cần khởi động lại</span>
+              </div>
+              <p class="desc">Bấm <strong>🎯 Gán phím</strong> rồi nhấn bất kỳ phím bàn phím (<code>F1–F12</code>, <code>Insert</code>, <code>Home</code>, <code>End</code>, <code>Numpad</code>, chữ/số...) hoặc <strong>nút hông chuột</strong> (<code>Mouse4 / Mouse5 / Chuột giữa</code>), hoặc chọn nhanh từ danh sách. Mọi thay đổi có hiệu lực ngay sau khi bấm <strong>Lưu phím tắt</strong>.</p>
+
+              <div class="setting-list mt-10">
+                <div class="setting-row">
+                  <div class="setting-label">
+                    <span>▶ Bật / Tắt chế độ đang chọn</span>
+                    <span class="setting-sub">Nhấn khi đang ở trong game để khởi chạy hoặc tạm dừng nhanh</span>
+                  </div>
+                  <div class="setting-ctrl hotkey-ctrl">
+                    <select id="hk-toggle" class="hk-select" data-hk-field="toggle"></select>
+                    <button type="button" class="btn btn-secondary btn-sm hk-capture-btn" data-hk-target="hk-toggle" onclick="startHotkeyCapture('hk-toggle')">🎯 Gán phím</button>
+                  </div>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-label">
+                    <span>🔀 Chuyển nhanh chế độ tự động</span>
+                    <span class="setting-sub">Xoay vòng qua các mục đã tick ở màn hình chính</span>
+                  </div>
+                  <div class="setting-ctrl hotkey-ctrl">
+                    <select id="hk-switch" class="hk-select" data-hk-field="switch"></select>
+                    <button type="button" class="btn btn-secondary btn-sm hk-capture-btn" data-hk-target="hk-switch" onclick="startHotkeyCapture('hk-switch')">🎯 Gán phím</button>
+                  </div>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-label">
+                    <span>🧭 Bật / Tắt nhanh Thám hiểm &amp; Nhặt đồ</span>
+                    <span class="setting-sub">Khuyên dùng nút hông chuột (Mouse4 / Mouse5) để bật tắt siêu tiện khi chạy map</span>
+                  </div>
+                  <div class="setting-ctrl hotkey-ctrl">
+                    <select id="hk-resident" class="hk-select" data-hk-field="resident"></select>
+                    <button type="button" class="btn btn-secondary btn-sm hk-capture-btn" data-hk-target="hk-resident" onclick="startHotkeyCapture('hk-resident')">🎯 Gán phím</button>
+                  </div>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-label">
+                    <span>📸 Chụp nhanh màn hình game</span>
+                    <span class="setting-sub">Lưu ảnh khung hình hiện tại vào bộ nhớ đệm không làm mất focus game</span>
+                  </div>
+                  <div class="setting-ctrl hotkey-ctrl">
+                    <select id="hk-capture" class="hk-select" data-hk-field="capture"></select>
+                    <button type="button" class="btn btn-secondary btn-sm hk-capture-btn" data-hk-target="hk-capture" onclick="startHotkeyCapture('hk-capture')">🎯 Gán phím</button>
+                  </div>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-label">
+                    <span>⛔ Dừng khẩn cấp (nhả toàn bộ phím/chuột)</span>
+                    <span class="setting-sub">Ưu tiên cao nhất — lập tức dừng mọi tiến trình và giải phóng mọi phím đang giữ</span>
+                  </div>
+                  <div class="setting-ctrl hotkey-ctrl">
+                    <select id="hk-stop" class="hk-select" data-hk-field="stop"></select>
+                    <button type="button" class="btn btn-secondary btn-sm hk-capture-btn" data-hk-target="hk-stop" onclick="startHotkeyCapture('hk-stop')">🎯 Gán phím</button>
+                  </div>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-label">
+                    <span>🖐️ Phím tương tác trong game (Nhặt / Vào bếp)</span>
+                    <span class="setting-sub">Phải trùng với phím tương tác bạn đặt trong Petit Planet (mặc định <code>F</code>)</span>
+                  </div>
+                  <div class="setting-ctrl hotkey-ctrl">
+                    <input type="text" id="hk-interact" value="f" style="width:90px;text-align:center;" />
+                    <button type="button" class="btn btn-secondary btn-sm hk-capture-btn" data-hk-target="hk-interact" onclick="startHotkeyCapture('hk-interact')">🎯 Gán phím</button>
+                  </div>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-label">
+                    <span>🍱 Phím ăn đồ hồi thể lực</span>
+                    <span class="setting-sub">Dùng chung cho chức năng Tự ăn khi đói trên mọi chế độ (mặc định <code>Z</code>)</span>
+                  </div>
+                  <div class="setting-ctrl hotkey-ctrl">
+                    <input type="text" id="hk-food" value="z" style="width:90px;text-align:center;" />
+                    <button type="button" class="btn btn-secondary btn-sm hk-capture-btn" data-hk-target="hk-food" onclick="startHotkeyCapture('hk-food')">🎯 Gán phím</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="hk-capture-banner" class="hint-box hidden mt-10">🎯 Đang chờ bạn bấm phím bàn phím hoặc nút chuột (Mouse4 / Mouse5 / Giữa)... Nhấn <code>Esc</code> để hủy.</div>
+
+              <div class="card-actions mt-12">
+                <button type="button" class="btn btn-primary" onclick="saveHotkeysConfig()">💾 Lưu phím tắt</button>
+                <button type="button" class="btn btn-secondary" onclick="resetHotkeysDefault()">↺ Khôi phục mặc định</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- =========================================================
                TAB 2: GAME SETTINGS & PURE-PIXEL DIAGNOSTICS
                ========================================================= -->
           <section id="tab-calibration" class="tab-panel">
@@ -1063,7 +1179,7 @@
 
                 <div class="card">
                   <div class="card-head">
-                    <h3>⚙️ Phím tắt &amp; An toàn chung</h3>
+                    <h3>⚙️ An toàn &amp; Âm thanh thông báo</h3>
                   </div>
                   <form id="config-form" class="form-grid" onsubmit="saveQuickConfig(event)">
                     <label>Phím tương tác <input type="text" id="cfg-interact" value="f" /></label>
@@ -1075,14 +1191,33 @@
 
                   <div class="sub-card mt-16">
                     <div class="card-head" style="margin-bottom:8px;">
-                      <h4>⚡ MaaFramework Engine (C++ Capture &amp; Recognition)</h4>
+                      <h4>🔔 Tín hiệu âm thanh (HUD đã tắt khi chạy)</h4>
+                    </div>
+                    <p class="desc" style="margin-bottom:10px;">Khi chạy quá trình tự động, ứng dụng <strong>không hiển thị HUD đè lên game</strong> để tránh che tầm nhìn.</p>
+                    <div class="form-grid">
+                      <label class="checkbox-inline"><input type="checkbox" id="fb-sound" checked onchange="saveFeedbackSettings()" /> Bật âm bíp báo bật/tắt</label>
+                      <label class="checkbox-inline hidden"><input type="checkbox" id="fb-hud" onchange="saveFeedbackSettings()" /> HUD nổi</label>
+                      <select id="fb-corner" onchange="saveFeedbackSettings()" class="select-sm hidden">
+                        <option value="top-left">Trên-Trái</option>
+                        <option value="top-center" selected>Giữa-Trên</option>
+                        <option value="top-right">Trên-Phải</option>
+                        <option value="bottom-left">Dưới-Trái</option>
+                        <option value="bottom-center">Giữa-Dưới</option>
+                        <option value="bottom-right">Dưới-Phải</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="sub-card mt-16">
+                    <div class="card-head" style="margin-bottom:8px;">
+                      <h4>⚡ Lõi chụp &amp; nhận diện tốc độ cao (C++)</h4>
                       <span id="maafw-status-badge" class="badge">Đang kiểm tra...</span>
                     </div>
                     <p id="maafw-backend-detail" class="desc" style="margin-bottom:10px;">
-                      Tích hợp lõi <strong>MaaFramework C++</strong>: chụp màn hình phần cứng <code>Win32Controller</code> (FramePool/WGC/DXGI) + nhận diện C++ <code>ColorMatch / FeatureMatch / OCR</code> kết hợp Pixel CV thuần.
+                      Chụp màn hình phần cứng <code>Win32Controller</code> (FramePool/WGC/DXGI) kết hợp bộ quét Pixel CV thuần.
                     </p>
                     <div class="form-grid">
-                      <label class="full-span">Chế độ chụp Win32 (MaaFramework)
+                      <label class="full-span">Chế độ chụp Win32
                         <select id="maafw-screencap-method">
                           <option value="framepool">⚡ FramePool (WGC · GPU · Chụp nền tốt nhất)</option>
                           <option value="background">🛡️ Background (FramePool + PrintWindow)</option>
@@ -1091,9 +1226,9 @@
                           <option value="gdi">🪟 GDI Classic (Tương thích cao)</option>
                         </select>
                       </label>
-                      <label class="checkbox-inline full-span"><input type="checkbox" id="maafw-capture-toggle" checked /> Dùng MaaFramework Win32Controller chụp khung hình game (tự fallback MSS nếu lỗi)</label>
-                      <label class="checkbox-inline full-span"><input type="checkbox" id="maafw-reco-toggle" checked /> Bật lõi nhận diện C++ MaaFramework (ColorMatch / SIFT / OCR)</label>
-                      <div class="full-span"><button type="button" class="btn btn-primary btn-sm" onclick="saveMaafwConfig()">⚡ Lưu cài đặt MaaFramework</button></div>
+                      <label class="checkbox-inline full-span"><input type="checkbox" id="maafw-capture-toggle" checked /> Dùng Win32Controller phần cứng chụp khung hình game (tự fallback MSS nếu lỗi)</label>
+                      <label class="checkbox-inline full-span"><input type="checkbox" id="maafw-reco-toggle" checked /> Bật tăng tốc nhận diện C++ (ColorMatch / SIFT / OCR)</label>
+                      <div class="full-span"><button type="button" class="btn btn-primary btn-sm" onclick="saveMaafwConfig()">⚡ Lưu cài đặt chụp hình</button></div>
                     </div>
                   </div>
                 </div>
@@ -1101,14 +1236,14 @@
 
               <div class="card">
                 <div class="card-head">
-                  <h3>⚡ MaaFramework C++ &amp; Bộ quét Pixel thuần</h3>
+                  <h3>⚡ Bộ quét Pixel thuần &amp; Đo hiệu năng</h3>
                   <div class="btn-inline">
                     <button class="btn btn-primary btn-sm" onclick="runPixelDiagnostics(true)">⚡ Quét Pixel thử</button>
                     <button class="btn btn-secondary btn-sm" onclick="runPixelDiagnostics(false)">🔄 Quét lại</button>
                   </div>
                 </div>
                 <p class="desc">
-                  Toàn bộ tính năng chạy bằng <strong>quét pixel màu &amp; hình học trực tiếp (&lt;1ms/khung)</strong> — không cần hiệu chỉnh hay cắt bất kỳ ảnh mẫu nào.
+                  Toàn bộ tính năng chạy bằng <strong>quét pixel màu &amp; hình học trực tiếp (&lt;1ms/khung)</strong> — không cần hiệu chỉnh rườm rà.
                 </p>
                 <div id="pixel-diag-summary" class="muted small" style="margin-bottom:10px;">Bấm <strong>⚡ Quét Pixel thử</strong> khi đang mở game để đo tốc độ thực tế (ms) của từng cảm biến pixel.</div>
                 <div id="pixel-diag-list" class="list-stack scroll-list">
@@ -1172,13 +1307,13 @@
           </section>
 
           <!-- =========================================================
-               TAB 3B: MAAPETIT OFFLINE WORKBENCHES (COMPOST N-P-K + RECIPE FINDER)
+               TAB 3B: OFFLINE WORKBENCHES (COMPOST N-P-K + RECIPE FINDER)
                ========================================================= -->
           <section id="tab-workbenches" class="tab-panel">
             <div class="grid-2">
               <div class="card">
                 <div class="card-head">
-                  <h3>🧪 Máy tính Phân bón N-P-K (MaaPetit)</h3>
+                  <h3>🧪 Máy tính Phân bón N-P-K</h3>
                   <span class="hint-tag">Zero-Overflow · Offline</span>
                 </div>
                 <p class="desc">Tính tổ hợp nguyên liệu ủ phân đạt đúng chỉ số <strong>N - P - K</strong> với <strong>0 tràn lãng phí</strong> cho từng mục tiêu trồng trọt &amp; đột biến quả Vua.</p>
@@ -1205,7 +1340,7 @@
 
               <div class="card">
                 <div class="card-head">
-                  <h3>📖 Tra cứu Món ăn từ Nguyên liệu (MaaPetit)</h3>
+                  <h3>📖 Tra cứu Món ăn từ Nguyên liệu</h3>
                   <span id="wb-recipe-summary" class="badge">0 món nấu ngay</span>
                 </div>
                 <p class="desc">Tick các nguyên liệu bạn đang có trong túi — tự động suy luận nhóm cha (<code>Bất kỳ Cá</code>, <code>Bất kỳ Nấm</code>, <code>Bất kỳ Trái cây</code>) và báo món <strong>nấu được ngay</strong> hoặc <strong>chỉ thiếu 1 món</strong>.</p>
@@ -1267,85 +1402,79 @@
               </div>
             </div>
           </section>
+          <!-- =========================================================
+               TAB 5: DEDICATED SOFTWARE UPDATE (CẬP NHẬT PHẦN MỀM)
+               ========================================================= -->
+          <section id="tab-update" class="tab-panel">
+            <div class="card">
+              <div class="card-head">
+                <h3>🔄 Cập nhật Petit Planet Assistant</h3>
+                <span id="upd-ver-badge" class="badge">{{APP_VERSION}}</span>
+              </div>
+              <p class="desc">Tự động kiểm tra bản phát hành mới nhất trên GitHub, tải gói cập nhật, ghi đè an toàn và tự mở lại ứng dụng. Toàn bộ cài đặt (<code>config/</code>), dữ liệu (<code>data/</code>) và ảnh mẫu (<code>templates/</code>) của bạn được giữ nguyên 100%.</p>
+
+              <div class="update-hero mt-10">
+                <div class="update-meta-grid">
+                  <div class="update-stat">
+                    <span class="update-stat-label">Phiên bản hiện tại</span>
+                    <strong id="upd-current-ver">{{APP_VERSION}}</strong>
+                  </div>
+                  <div class="update-stat">
+                    <span class="update-stat-label">Phiên bản mới nhất</span>
+                    <strong id="upd-latest-ver">Đang kiểm tra...</strong>
+                  </div>
+                  <div class="update-stat">
+                    <span class="update-stat-label">Gói cài đặt</span>
+                    <strong id="upd-asset-meta">—</strong>
+                  </div>
+                </div>
+
+                <div id="upd-status-msg" class="update-status-line mt-10">Sẵn sàng kiểm tra phiên bản mới từ GitHub.</div>
+                <div id="upd-progress-wrap" class="progress-bar hidden mt-8"><div id="upd-progress-fill" class="progress-fill"></div></div>
+
+                <div class="card-actions mt-12">
+                  <button class="btn btn-secondary" id="btn-check-update" onclick="checkForUpdates(true)">🔄 Kiểm tra bản mới</button>
+                  <button class="btn btn-primary" id="btn-apply-update" onclick="applyAutoUpdate()">⬇️ Tải &amp; Cập nhật ngay</button>
+                  <a class="btn btn-secondary" id="btn-open-release" href="https://github.com/longlnn/petit-planet-assistant/releases" target="_blank" rel="noopener noreferrer">🌐 Trang Releases</a>
+                </div>
+              </div>
+
+              <div class="sub-card mt-16">
+                <div class="card-head" style="margin-bottom:8px;">
+                  <h4>📝 Ghi chú phiên bản mới nhất</h4>
+                </div>
+                <pre id="upd-release-notes" class="release-notes-box">Bấm "🔄 Kiểm tra bản mới" để tải thông tin chi tiết bản phát hành.</pre>
+              </div>
+            </div>
+          </section>
         </main>
 
-        <!-- STICKY BOTTOM ACTION FOOTER (MAAPETIT STYLE) -->
+        <!-- STICKY BOTTOM ACTION FOOTER -->
         <footer class="bottom-bar">
           <div class="bottom-left">
-            <span id="hud-preview-pill" class="pill pill-idle">● Đang tắt</span>
+            <span id="hud-preview-pill" class="pill pill-idle">● Sẵn sàng</span>
             <span id="status-message" class="status-text">Sẵn sàng.</span>
-            <details class="safety-chip">
-              <summary>🛡️ Phím tắt</summary>
-              <div class="safety-popover">
-                <p><strong>An toàn:</strong> Chỉ dùng quét pixel màn hình (OpenCV) và phím chuột chuẩn Windows (<code>SendInput</code>), <strong>không can thiệp bộ nhớ game</strong>. Tự dừng ngay khi gặp CAPTCHA hoặc mất focus.</p>
-                <p><strong>Phím tắt toàn cục:</strong> <code>F7</code> Đổi mục · <code>F8</code> Ghi lộ trình · <code>F9</code> Bật/Tắt · <code>Mouse4</code> Thám hiểm/Nhặt · <code>F12</code> Dừng khẩn cấp.</p>
-              </div>
-            </details>
           </div>
           <div class="bottom-right">
-            <button id="btn-emergency-stop" class="btn btn-danger btn-pill">⛔ Dừng (F12)</button>
-            <button class="btn btn-primary btn-pill" onclick="startSelectedTask()">▶ Bắt đầu nhiệm vụ (F9)</button>
+            <button id="btn-emergency-stop" class="btn btn-danger btn-pill">⛔ Dừng (<span id="btn-stop-hk">F12</span>)</button>
+            <button class="btn btn-primary btn-pill" onclick="startSelectedTask()">▶ Bắt đầu (<span id="btn-start-hk">F9</span>)</button>
           </div>
         </footer>
       </div>
 
-      <!-- ==================== RIGHT UTILITY SIDEBAR ==================== -->
+      <!-- ==================== RIGHT COMPACT TELEMETRY & LOG RAIL ==================== -->
       <aside class="right-rail">
-        <!-- 1. QUICK ASSIST & TIMERS -->
+        <!-- 1. COMPACT STATUS, GAME CONNECTION & QUICK ASSISTS -->
         <div class="rail-section">
-          <div class="rail-head">
-            <span class="rail-title">Petit Planet · Trợ lý nhanh</span>
-            <span id="status-pill" class="pill pill-idle">Đang tải...</span>
-          </div>
           <div class="rail-countdown">
             <span id="timer-reset-pill" class="pill pill-muted" title="Đếm ngược Reset ngày 04:00 &amp; Chợ Greenmarket">⏳ Reset 04:00: --:--</span>
             <span id="env-pill" class="pill pill-muted">Windows</span>
           </div>
 
-          <div class="quick-tile-list">
-            <button class="quick-tile" onclick="switchMainTab('flowers')">
-              <span>🌸 Lai tạo Hoa</span>
-              <span class="quick-tile-sub">Công thức · Sơ đồ</span>
-            </button>
-            <button class="quick-tile" onclick="switchMainTab('workbenches')">
-              <span>🧪 Bàn tính MaaPetit</span>
-              <span class="quick-tile-sub">Phân N-P-K · Tra món</span>
-            </button>
-            <button class="quick-tile" onclick="switchMainTab('calibration')">
-              <span>⚙️ Cài đặt &amp; Pixel</span>
-              <span class="quick-tile-sub">Cửa sổ · Test ms</span>
-            </button>
-            <button class="quick-tile" onclick="switchMainTab('daily')">
-              <span>🌱 Việc hằng ngày</span>
-              <span class="quick-tile-sub">Checklist · Đếm giờ</span>
-            </button>
-          </div>
-
-          <!-- GitHub Auto-Update Box -->
-          <div class="resident-quick-card" style="flex-direction:column;align-items:stretch;gap:6px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-              <span style="font-size:12px;font-weight:700;">🚀 Cập nhật GitHub</span>
-              <span id="upd-ver-badge" class="badge">{{APP_VERSION}}</span>
-            </div>
-            <div id="upd-status-msg" class="resident-quick-sub">Tự kiểm tra Release mới nhất trên GitHub</div>
-            <div id="upd-progress-wrap" class="progress-bar hidden"><div id="upd-progress-fill" class="progress-fill"></div></div>
-            <div class="btn-pair">
-              <button class="btn btn-secondary btn-sm" id="btn-check-update" onclick="checkForUpdates(true)">🔄 Kiểm tra</button>
-              <button class="btn btn-primary btn-sm" id="btn-apply-update" onclick="applyAutoUpdate()">⬇️ Cập nhật ngay</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- 2. CONNECTION & HUD / AUTO-EAT ACCORDION -->
-        <details class="rail-accordion" open>
-          <summary>
-            <span>⚙️ Kết nối game &amp; HUD</span>
-            <span id="ae-count-badge" class="badge">Đã ăn: 0</span>
-          </summary>
-          <div class="rail-acc-body">
-            <div class="conn-line" id="window-info">Chưa tìm thấy</div>
+          <div class="conn-box">
+            <div class="conn-line" id="window-info">Chưa tìm thấy cửa sổ game</div>
             <div class="conn-meta">
-              <span>MaaFW: <strong id="maafw-info">—</strong></span>
+              <span>Lõi C++: <strong id="maafw-info">—</strong></span>
               <span>CV: <strong id="opencv-info">—</strong></span>
               <span>OCR: <strong id="ocr-info">—</strong></span>
               <span>Admin: <strong id="admin-info">—</strong></span>
@@ -1354,40 +1483,31 @@
               <button class="btn btn-secondary btn-sm" onclick="focusGameWindow()">🎮 Vào game</button>
               <button class="btn btn-secondary btn-sm" onclick="testGameInput()">🧪 Test phím D</button>
             </div>
-
-            <div class="pref-group">
-              <span class="pref-title">🍱 Tự ăn khi đói (mọi auto)</span>
-              <label class="checkbox-inline"><input type="checkbox" id="ae-enabled" checked onchange="saveAutoEatSettings()" /> Tự nhấn ăn khi đói</label>
-              <label class="checkbox-inline">Phím:
-                <input type="text" id="ae-key" value="z" onchange="saveAutoEatSettings()" style="width:38px;padding:2px 5px;text-align:center;" />
-              </label>
-              <label class="checkbox-inline"><input type="checkbox" id="ae-stop-empty" onchange="saveAutoEatSettings()" /> Dừng nếu hết đồ ăn</label>
-            </div>
-
-            <div class="pref-group">
-              <span class="pref-title">🔔 HUD &amp; Tín hiệu</span>
-              <label class="checkbox-inline"><input type="checkbox" id="fb-hud" checked onchange="saveFeedbackSettings()" /> HUD nổi</label>
-              <select id="fb-corner" onchange="saveFeedbackSettings()" class="select-sm">
-                <option value="top-left">Trên-Trái</option>
-                <option value="top-center">Giữa-Trên</option>
-                <option value="top-right">Trên-Phải</option>
-                <option value="bottom-left">Dưới-Trái</option>
-                <option value="bottom-center">Giữa-Dưới</option>
-                <option value="bottom-right">Dưới-Phải</option>
-              </select>
-              <label class="checkbox-inline"><input type="checkbox" id="fb-sound" checked onchange="saveFeedbackSettings()" /> Âm bíp</label>
-            </div>
-
-            <div class="pref-group">
-              <span class="pref-title">🧠 Điều hướng thông minh</span>
-              <label class="checkbox-inline"><input type="checkbox" id="sn-stuck" checked onchange="saveSmartNavSettings()" /> Né kẹt</label>
-              <label class="checkbox-inline"><input type="checkbox" id="sn-aim" checked onchange="saveSmartNavSettings()" /> Ngắm cá</label>
-              <label class="checkbox-inline"><input type="checkbox" id="sn-seek" checked onchange="saveSmartNavSettings()" /> Bẻ lái</label>
-            </div>
           </div>
-        </details>
 
-        <!-- 3. LIVE RUN LOGS (MAAPETIT RIGHT-BOTTOM LOG STREAM!) -->
+          <details class="rail-accordion" open>
+            <summary>
+              <span>🍱 Tự ăn &amp; Điều hướng</span>
+              <span id="ae-count-badge" class="badge">Đã ăn: 0</span>
+            </summary>
+            <div class="rail-acc-body">
+              <div class="pref-group">
+                <label class="checkbox-inline"><input type="checkbox" id="ae-enabled" checked onchange="saveAutoEatSettings()" /> Tự nhấn ăn khi đói</label>
+                <label class="checkbox-inline">Phím:
+                  <input type="text" id="ae-key" value="z" onchange="saveAutoEatSettings()" style="width:38px;padding:2px 5px;text-align:center;" />
+                </label>
+                <label class="checkbox-inline"><input type="checkbox" id="ae-stop-empty" onchange="saveAutoEatSettings()" /> Dừng khi hết đồ</label>
+              </div>
+              <div class="pref-group">
+                <label class="checkbox-inline"><input type="checkbox" id="sn-stuck" checked onchange="saveSmartNavSettings()" /> Né kẹt</label>
+                <label class="checkbox-inline"><input type="checkbox" id="sn-aim" checked onchange="saveSmartNavSettings()" /> Ngắm cá</label>
+                <label class="checkbox-inline"><input type="checkbox" id="sn-seek" checked onchange="saveSmartNavSettings()" /> Bẻ lái</label>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- 2. LIVE RUN LOGS -->
         <div class="rail-log-card">
           <div class="rail-head">
             <span class="rail-title">📜 Nhật ký chạy</span>

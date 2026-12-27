@@ -266,7 +266,7 @@ class ExploreAssistTask(BaseTask):
                         self.prev_frame = frame
                         return self.state
 
-        # 2b. MaaPetit Resident Assist: Auto-Hook Fish Bite while manually fishing during exploration (<0.3ms!)
+        # 2b. Resident Assist: Auto-Hook Fish Bite while manually fishing during exploration (<0.3ms!)
         if bool(cfg.get("auto_hook_bite", True)) and not dialogue_open and (ts - self.last_hook_ts) >= 0.35:
             if hasattr(self.vision, "detect_bite_pixel"):
                 bite_hit = self.vision.detect_bite_pixel(frame)

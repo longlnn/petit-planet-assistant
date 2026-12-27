@@ -2,7 +2,7 @@
 
 Replaces slow template matching & CPU OCR across ALL active assistant features with
 direct HSV/BGR color-space + geometric + morphological pixel analysis, calibrated from
-both MaaPetit's 1280x720 Petit Planet UI geometry and real Vietnamese client frames.
+both standard 1280x720 Petit Planet UI geometry and real Vietnamese client frames.
 
 Resolution-independent: all ROIs and pixel size bounds scale proportionally from the
 1280x720 reference layout to any window size (720p, 768p, 900p, 1080p, 1440p).
@@ -13,7 +13,7 @@ Detectors included:
        rejection + internal hook stroke contrast + static scenery baseline suppression.
   2. Fishing Idle / Active Rod HUD (`detect_rod_action_pixel`):
        Bottom-right white fishing-rod silhouette shift between idle `(1118,632)` and
-       active-cast `(1188,632)` (MaaPetit +70px active shift).
+       active-cast `(1188,632)` (+70px active shift).
   3. Auto-Pickup `[F] Nhặt / Hái / 拾取` (`detect_interact_pickup_pixel`):
        Dark uniform charcoal interact pill with crisp white/cream text paired with the
        bright `[F]` keycap badge on its left (zero templates, zero OCR, <0.5ms).
@@ -70,7 +70,7 @@ INTERACT_CORE_X_MAX = 1140
 INTERACT_CORE_Y_MIN = 290
 INTERACT_CORE_Y_MAX = 560
 
-# Dialogue bubble, choice pills, and 3-dot wait indicator (MaaPetit calibrated 1280x720).
+# Dialogue bubble, choice pills, and 3-dot wait indicator (calibrated 1280x720).
 DIALOGUE_BUBBLE_ROI_720 = (360, 535, 560, 145)
 DIALOGUE_CHOICE_ROI_720 = (820, 60, 420, 430)
 DIALOGUE_DOTS_ROI_720 = (610, 666, 62, 22)
@@ -560,10 +560,10 @@ def detect_interact_pickup_pixel(
     """Detect Petit Planet's `[F] Nhặt / Hái / 拾取` interact prompt in <0.5ms (ZERO templates, ZERO OCR).
 
     Calibrated directly from real Petit Planet assets:
-      - `pickup_label.png` (Vietnamese `Nhặt`, 64x33) & MaaPetit `pickup_text.png` (80x34):
+      - `pickup_label.png` (Vietnamese `Nhặt`, 64x33) & `pickup_text.png` (80x34):
           * Espresso-charcoal pill fill: `BGR ≈ (43, 46, 54)` (`V ≈ 53..55`, `S ≈ 51`)
           * Warm-cream bold text:        `BGR ≈ (215, 247, 251)` (`V ≈ 240..255`, `S ≈ 26..53`)
-      - MaaPetit `interact_f.png` (17x14 at 720p):
+      - `interact_f.png` (17x14 at 720p):
           * Dark olive-charcoal `[F]` keycap (`RGB ≈ (81, 72, 57)`, `V ≈ 85`) with bright cream `'F'` glyph (`V ≈ 240`)!
 
     Uses a 2-pass Word-First + Pill-Union architecture so it works reliably across:
@@ -819,7 +819,7 @@ def detect_interact_pickup_pixel(
 
 
 def detect_dialogue_state_pixel(frame_bgr: Any) -> DialoguePixelState:
-    """Pure-pixel MaaPetit DialogueDetector (ZERO templates, <0.4ms).
+    """Pure-pixel DialogueDetector (ZERO templates, <0.4ms).
 
     - Checks warm cream dialogue bubble body (`BGR ~ [212, 234, 236]` >= 60% + text ink >= 0.3%).
     - Pauses cleanly (`action='choice'`) if right-side golden/charcoal choice pills are visible.
@@ -1169,7 +1169,7 @@ def detect_hunger_zero_pixel(
     *,
     roi: Rect | tuple[int, int, int, int] | None = None,
 ) -> PixelHit:
-    """Detect bottom-right bright orange hollow `"0"` hunger digit in <0.05ms (MaaPetit geometry)."""
+    """Detect bottom-right bright orange hollow `"0"` hunger digit in <0.05ms."""
     if not _valid_bgr(frame_bgr):
         return PixelHit(found=False, source="pixel_hunger_zero")
 
@@ -1224,7 +1224,7 @@ def detect_hunger_zero_pixel(
 def detect_low_stamina_toast_pixel(frame_bgr: Any) -> PixelHit:
     """Detect top-center dark charcoal low-stamina toast pill in <0.2ms (matches real `hunger_zero.png`).
 
-    Calibrated from MaaPetit `LOW_STAMINA_TOAST_ROI` + real `hunger_zero.png` (`431x37`,
+    Calibrated from `LOW_STAMINA_TOAST_ROI` + real `hunger_zero.png` (`431x37`,
     top/bot_dark=100%, V_p50=64, S_p50=53, colorful=0.1%, crisp white text=7.2%).
     """
     if not _valid_bgr(frame_bgr):
@@ -1392,7 +1392,7 @@ def run_pixel_diagnostics(frame_bgr: Any) -> dict[str, Any]:
     _bench("cook_btn", "🍳 Nút Nấu Ăn (pill vàng cam)", lambda: detect_cook_button_pixel(frame_bgr))
     _bench("cook_esc", "🍳 Nút bỏ qua Esc (góc trên phải)", lambda: detect_cook_esc_pixel(frame_bgr))
     _bench("cook_reward", "🍳 Bảng nhận món ăn", lambda: detect_cook_reward_pixel(frame_bgr))
-    _bench("cook_rare", "🛡️ Nguyên liệu hiếm Tím/Vàng (MaaPetit)", lambda: detect_rare_ingredient_slot_pixel(frame_bgr))
+    _bench("cook_rare", "🛡️ Nguyên liệu hiếm Tím/Vàng", lambda: detect_rare_ingredient_slot_pixel(frame_bgr))
     _bench("hunger_zero", "🍱 Số 0 cam đói", lambda: detect_hunger_zero_pixel(frame_bgr))
     _bench("stamina_toast", "🍱 Thanh báo hết thể lực", lambda: detect_low_stamina_toast_pixel(frame_bgr))
     _bench("food_empty", "🍱 Ô thức ăn [Z] trống", lambda: detect_food_slot_empty_pixel(frame_bgr))
@@ -1406,14 +1406,14 @@ def run_pixel_diagnostics(frame_bgr: Any) -> dict[str, Any]:
     }
 
 
-# MaaPetit Safe Auto-Cooking: right-panel ingredient slots strip on 1280x720 reference
+# Safe Auto-Cooking: right-panel ingredient slots strip on 1280x720 reference
 COOK_INGREDIENT_SLOTS_ROI_720 = (680, 320, 560, 250)
 
 
 def detect_rare_ingredient_slot_pixel(frame_bgr: Any) -> PixelHit:
     """Detect Epic Purple or Legendary Gold ingredient card frames in the kitchen panel (<0.3ms).
 
-    Inspired by MaaPetit's dual-frame rare ingredient protection: flags high-saturation
+    Dual-frame rare ingredient protection: flags high-saturation
     purple (`H in [126..156]`) or vivid metallic gold/orange (`H in [14..26], S >= 165, V >= 200`)
     ingredient slot cards so batch cooking never accidentally burns rare purple/gold ingredients.
     """

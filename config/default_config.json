@@ -15,7 +15,7 @@
     "resource_dir": "data/maafw_resource"
   },
   "feedback": {
-    "hud_enabled": true,
+    "hud_enabled": false,
     "hud_corner": "top-center",
     "sound_enabled": true,
     "hide_to_tray_on_close": true,
@@ -66,7 +66,6 @@
   "safety": {
     "dry_run": false,
     "switch_task_hotkey": "F7",
-    "record_route_hotkey": "F8",
     "toggle_hotkey": "F9",
     "resident_hotkey": "mouse_x1",
     "capture_hotkey": "F10",

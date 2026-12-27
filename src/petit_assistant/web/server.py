@@ -212,7 +212,7 @@ class AssistantWebApp:
             if jpg is None:
                 return self._json_resp({"error": err or "Không thể chụp màn hình game."}, HTTPStatus.NOT_FOUND)
             return int(HTTPStatus.OK), "image/jpeg", jpg
-        # --- MaaPetit Offline Planning Workbenches ---
+        # --- Offline Planning Workbenches ---
         if path == "/api/workbenches/compost":
             res = solve_compost_npk(
                 target_n=int(body.get("n", 6)),
@@ -541,7 +541,7 @@ class AssistantWebApp:
             res = self.db.toggle_flower_collected(fid, collected=body.get("collected"))
             return self._json_resp(res)
 
-        # --- MaaPetit Offline Planning Workbenches ---
+        # --- Offline Planning Workbenches ---
         if path == "/api/workbenches/compost":
             res = solve_compost_npk(
                 target_n=int(body.get("n", 6)),

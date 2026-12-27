@@ -3,7 +3,7 @@
 Runs at 60 FPS (16ms tick) with zero audio dependencies:
   1. `lane_pulse`     : Real-time adaptive pixel onset detection across 3 (`A/W/D`) or 4 (`A/W/S/D`)
                         hit-target zones (<0.35ms/frame) with rapid double-tap re-attack for Hard mode.
-  2. `demo_replay`    : Call-and-Response (MaaPetit AssistRhythm style) — watches host/cue demo sequence,
+  2. `demo_replay`    : Call-and-Response (AssistRhythm style) — watches host/cue demo sequence,
                         records exact beat intervals, and replays the exact `A/W/D` combo on the beat!
   3. `template_match` : Matches user-captured prompt icons (`rhythm_left.png`, `rhythm_up.png`,
                         `rhythm_right.png`, `rhythm_down.png`) with scale-locked `fast_mode=True`.
@@ -174,7 +174,7 @@ class RhythmDanceTask(BaseTask):
                     self.prev_frame = frame
                     return self.state
 
-        # 2. MODE A: CALL-AND-RESPONSE DEMO REPLAY (MaaPetit AssistRhythm style)
+        # 2. MODE A: CALL-AND-RESPONSE DEMO REPLAY (AssistRhythm style)
         if mode == "demo_replay":
             # 2a. Currently replaying a recorded host sequence on-beat!
             if self._replay_queue:

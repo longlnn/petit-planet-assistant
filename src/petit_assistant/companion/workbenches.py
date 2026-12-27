@@ -1,4 +1,4 @@
-"""MaaPetit-inspired offline planning workbenches for Petit Planet:
+"""Offline planning workbenches for Petit Planet:
 1. N-P-K Zero-Overflow Compost Barrel Calculator (`solve_compost_npk`)
 2. Reverse Recipe & Ingredient Finder with parent-category inference (`search_recipes_by_ingredients`)
 """

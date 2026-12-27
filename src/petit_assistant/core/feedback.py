@@ -120,7 +120,7 @@ class HudOverlay:
     def __init__(
         self,
         state_provider: Callable[[], dict[str, Any]],
-        enabled: bool = True,
+        enabled: bool = False,
         corner: str = "top-center",
     ) -> None:
         self.state_provider = state_provider
@@ -360,6 +360,15 @@ class HudOverlay:
                             u32.ShowWindow(hwnd, SW_HIDE)
                             state["visible"] = False
                         return 0
+                    try:
+                        info = overlay.state_provider() or {}
+                    except Exception:
+                        info = {}
+                    if info.get("visible") is False:
+                        if state["visible"]:
+                            u32.ShowWindow(hwnd, SW_HIDE)
+                            state["visible"] = False
+                        return 0
                     if not state["visible"] or overlay._dirty_geometry:
                         overlay._dirty_geometry = False
                         sw = u32.GetSystemMetrics(0)
@@ -377,7 +386,6 @@ class HudOverlay:
                         u32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
                         state["visible"] = True
                     try:
-                        info = overlay.state_provider() or {}
                         new_color = str(info.get("color", "#9aa7cc"))
                         new_head = str(info.get("headline", "Đang tắt"))[:36]
                         new_det = str(info.get("detail", "F7 Đổi · F9 Chạy · F12 Dừng"))[:44]

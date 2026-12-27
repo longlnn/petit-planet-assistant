@@ -1,4 +1,4 @@
-"""Unified, 100% Pure-Pixel (ZERO templates) MaaPetit-grade Fishing engine for Petit Planet PC.
+"""Unified, 100% Pure-Pixel (ZERO templates) Fishing engine for Petit Planet PC.
 
 Every stage runs purely on fast (<1ms) OpenCV HSV/BGR/geometry pixel scanning — zero template images:
   1. Scan & Closed-Loop Cast (`auto_cast=True`):
@@ -8,7 +8,7 @@ Every stage runs purely on fast (<1ms) OpenCV HSV/BGR/geometry pixel scanning �
   2. Pure-Pixel Bite Detection (<0.6ms):
        - Half-res luminous-gold pre-filter + compact badge geometry + outer-halo & static-scenery suppression
          (`detect_bite_pixel`) — instant 1-frame hookset with zero wave false positives and zero templates.
-  3. 1:1 MaaPetit Reeling & Anti-Snap Engine:
+  3. Geometric Reeling & Anti-Snap Engine:
        - Unconditional `1.10s` initial hookset hold (`initial_lift_sec`).
        - Pure geometric taut red-line detection (`HoughLinesP` + cross-section thinness + flank isolation +
          `LineRegionLock` + full-ROI fallback).
@@ -1066,7 +1066,7 @@ class FishingTask(BaseTask):
             self.prev_frame = frame
             return self.state
 
-        # -------------------- 3. REELING (SINGLE 1:1 MAAPETIT GEOMETRIC ENGINE) --------------------
+        # -------------------- 3. REELING (SINGLE GEOMETRIC ENGINE) --------------------
         if self.state == "reeling":
             reel_key = self.keybinds.get("reel", "mouse_left")
             reel_max = float(cfg.get("reel_max_sec", 22.0))
@@ -1279,7 +1279,7 @@ class FishingTask(BaseTask):
                     else:
                         self.metrics.last_action = f"🛑 Cá vùng vẫy ({red_src}) -> đang buông cần chờ hết đỏ..."
                 else:
-                    # Optional MaaPetit 78% duty cycle (`160ms HOLD / 45ms FLUSH`)
+                    # Optional 78% duty cycle (`160ms HOLD / 45ms FLUSH`)
                     if not self._red_alert:
                         self._red_alert = True
                         self._fish_state = "struggling"

@@ -204,7 +204,7 @@ class CookingTask(BaseTask):
         return mode == "petit_loop" or confirm_action == "esc_then_click"
 
     def _safe_continue_point(self, frame: Frame) -> tuple[int, int]:
-        """Neutral empty-floor coordinate (MaaPetit SAFE_CONTINUE_CLICK: 590,660 on 1280x720).
+        """Neutral empty-floor coordinate (SAFE_CONTINUE_CLICK: 590,660 on 1280x720).
 
         Safely advances Stage 2 Dish Showcase / Proficiency / Perfect / Miracle Feast & Stage 3
         'Ấn bất kỳ để tiếp tục' without ever hitting recipe cards, sliders, or closing the kitchen!
@@ -267,7 +267,7 @@ class CookingTask(BaseTask):
         return None
 
     def _check_rare_ingredient_guard(self, frame: Frame) -> str | None:
-        """MaaPetit Safe Cooking: dual-frame Epic Purple / Legendary Gold ingredient protection (<0.3ms)."""
+        """Safe Cooking: dual-frame Epic Purple / Legendary Gold ingredient protection (<0.3ms)."""
         if not bool(self.cfg.get("protect_rare_ingredients", False)):
             self._rare_slot_streak = 0
             return None
@@ -820,7 +820,7 @@ class CookingTask(BaseTask):
                     self.prev_frame = frame
                     return self.state
 
-                # Step 2: MaaPetit Rare Ingredient Guard + Direct detection of active "Nấu Ăn" button!
+                # Step 2: Rare Ingredient Guard + Direct detection of active "Nấu Ăn" button!
                 rare_hit = self._check_rare_ingredient_guard(frame)
                 if rare_hit == "pending":
                     self.prev_frame = frame
@@ -828,7 +828,7 @@ class CookingTask(BaseTask):
                 if rare_hit:
                     self.log(
                         "warning",
-                        f"🛡️ [MaaPetit Bảo vệ] Phát hiện {rare_hit} trong ô nấu -> tự dừng an toàn tránh đốt nguyên liệu hiếm ({self._dishes_cooked} món)!",
+                        f"🛡️ [Bảo vệ NL hiếm] Phát hiện {rare_hit} trong ô nấu -> tự dừng an toàn tránh đốt nguyên liệu hiếm ({self._dishes_cooked} món)!",
                     )
                     self.metrics.last_detection = f"🛡️ Chặn: {rare_hit}"
                     self.state = "completed"
@@ -979,7 +979,7 @@ class CookingTask(BaseTask):
                 self.prev_frame = frame
                 return self.state
 
-            # MaaPetit Rare Ingredient Guard before clicking "Nấu Ăn"
+            # Rare Ingredient Guard before clicking "Nấu Ăn"
             rare_hit = self._check_rare_ingredient_guard(frame)
             if rare_hit == "pending":
                 self.prev_frame = frame
@@ -987,7 +987,7 @@ class CookingTask(BaseTask):
             if rare_hit:
                 self.log(
                     "warning",
-                    f"🛡️ [MaaPetit Bảo vệ] Phát hiện {rare_hit} sau khi chọn món -> tự dừng an toàn tránh đốt nguyên liệu hiếm!",
+                    f"🛡️ [Bảo vệ NL hiếm] Phát hiện {rare_hit} sau khi chọn món -> tự dừng an toàn tránh đốt nguyên liệu hiếm!",
                 )
                 self.metrics.last_detection = f"🛡️ Chặn: {rare_hit}"
                 self.state = "completed"
@@ -1112,7 +1112,7 @@ class CookingTask(BaseTask):
                         early_done = True
                         early_reward_direct = True
                         early_reason = rw_src
-                # MaaPetit #687 Turbo Cutscene Skip: on live frames, once the kitchen "Nấu Ăn" button
+                # Turbo Cutscene Skip: on live frames, once the kitchen "Nấu Ăn" button
                 # is GONE and animation motion is confirmed (>= 0.85s), press Esc immediately even if the
                 # translucent top-right `[Esc]` badge wasn't caught on bright/HDR backgrounds!
                 if (

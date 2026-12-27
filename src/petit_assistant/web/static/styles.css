@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Petit Planet Assistant — MaaPetit-Inspired Clean Desktop App Theme
+   Petit Planet Assistant v2.0 — Clean Minimalist Desktop App Theme
    Supports both sleek Dark Mode (default) and airy Light Mode via [data-theme="light"]
    ========================================================================== */
 
@@ -78,7 +78,7 @@ html, body {
 ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 
 /* ==========================================================================
-   DESKTOP APP SHELL (Top Tab Header + 2-Column Split + Sticky Footer)
+   DESKTOP APP SHELL v2.0 (Left Vertical Sidebar + Main Workspace + Right Rail)
    ========================================================================== */
 
 .app-shell {
@@ -89,130 +89,196 @@ html, body {
   background: var(--bg);
 }
 
-/* ---------- Top Navigation Tab Strip (MaaPetit-style) ---------- */
-.topbar {
-  flex: 0 0 46px;
+/* ---------- Main 3-Column Desktop App Body ---------- */
+.app-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 206px minmax(0, 1fr) 288px;
+}
+
+@media (max-width: 1080px) {
+  .app-body { grid-template-columns: 184px minmax(0, 1fr) 256px; }
+}
+
+@media (max-width: 900px) {
+  .app-body { grid-template-columns: 1fr; overflow-y: auto; }
+  .left-nav { border-right: none; border-bottom: 1px solid var(--border); }
+  .right-rail { border-left: none; border-top: 1px solid var(--border); }
+}
+
+/* ---------- Left Vertical Navigation Sidebar ---------- */
+.left-nav {
   display: flex;
-  align-items: stretch;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 14px 0 6px;
+  flex-direction: column;
+  min-height: 0;
   background: var(--bg-elevated);
-  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  padding: 12px 10px;
+  gap: 10px;
   user-select: none;
 }
 
-.topbar-left {
+.nav-brand {
   display: flex;
-  align-items: stretch;
-  gap: 2px;
-  min-width: 0;
-  overflow-x: auto;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 6px 10px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
-.brand-mini {
+.nav-brand-top {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 12px 0 8px;
-  margin-right: 4px;
-  border-right: 1px solid var(--border-subtle);
-  font-weight: 700;
-  font-size: 13px;
-  color: var(--text);
-  white-space: nowrap;
+  gap: 9px;
 }
+
 .brand-dot {
-  width: 22px;
-  height: 22px;
-  border-radius: 7px;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
   display: grid;
   place-items: center;
   background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
   color: var(--accent);
-  font-size: 13px;
+  font-size: 15px;
+  flex-shrink: 0;
 }
 
-.tabs {
+.nav-brand-text {
   display: flex;
-  align-items: stretch;
-  gap: 2px;
+  flex-direction: column;
+  min-width: 0;
+}
+.nav-brand-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.2;
+}
+.nav-brand-ver {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
 }
 
-.tab {
-  position: relative;
-  display: inline-flex;
+.nav-status-row {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 15px;
-  border: none;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.vnav-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.vnav-group-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  padding: 10px 10px 4px;
+}
+.vnav-group-label:first-child { padding-top: 2px; }
+
+.vnav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
   background: transparent;
   color: var(--text-secondary);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  white-space: nowrap;
-  transition: color 0.14s ease, background 0.14s ease;
+  text-align: left;
+  transition: color 0.14s ease, background 0.14s ease, border-color 0.14s ease;
 }
-.tab:hover {
+.vnav-item:hover {
   color: var(--text);
   background: var(--surface-hover);
 }
-.tab.active {
+.vnav-item.active {
   color: var(--accent);
-  background: var(--surface);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
 }
-.tab.active::after {
+.vnav-item.active::before {
   content: "";
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2.5px;
+  left: -1px;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
   background: var(--accent);
-  border-radius: 2px 2px 0 0;
 }
-
-.topbar-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.vnav-ico {
+  font-size: 14px;
+  width: 20px;
+  text-align: center;
   flex-shrink: 0;
 }
+.vnav-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vnav-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+}
 
-.icon-btn {
+.nav-footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+.nav-util-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.nav-util-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
   height: 30px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.14s ease;
 }
-.icon-btn:hover { color: var(--text); background: var(--surface-hover); border-color: var(--accent-border); }
-.icon-btn-danger:hover { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
+.nav-util-btn:hover { color: var(--text); background: var(--surface-hover); border-color: var(--accent-border); }
+.nav-util-danger:hover { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
 
-/* ---------- Main 2-Column App Body ---------- */
-.app-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 322px;
-}
-
-@media (max-width: 920px) {
-  .app-body { grid-template-columns: 1fr; overflow-y: auto; }
-  .right-rail { border-left: none; border-top: 1px solid var(--border); }
-}
-
-/* Left Main Workspace Column */
+/* Center Main Workspace Column */
 .main-col {
   display: flex;
   flex-direction: column;
@@ -231,7 +297,7 @@ html, body {
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
 
-/* Bottom Sticky Action Footer (MaaPetit signature bar!) */
+/* Bottom Sticky Action Footer */
 .bottom-bar {
   flex: 0 0 54px;
   display: flex;
@@ -267,8 +333,20 @@ html, body {
   flex-shrink: 0;
 }
 
+/* Compact Connection Card inside Right Rail */
+.conn-box {
+  margin-top: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
 /* ==========================================================================
-   RIGHT UTILITY SIDEBAR (Quick Assist + Connection + Live Run Logs)
+   RIGHT TELEMETRY & LOG SIDEBAR
    ========================================================================== */
 
 .right-rail {
@@ -343,7 +421,7 @@ html, body {
   color: var(--muted);
 }
 
-/* Resident Quick Card inside right rail (like MaaPetit 常驻辅助!) */
+/* Quick Card inside right rail */
 .resident-quick-card {
   margin-top: 8px;
   padding: 9px 10px;
@@ -459,7 +537,7 @@ html, body {
 }
 
 /* ==========================================================================
-   TASK CARDS & MAAPETIT SETTING ROWS
+   TASK CARDS & CLEAN SETTING ROWS
    ========================================================================== */
 
 .mode-strip-card {
@@ -546,7 +624,7 @@ html, body {
 .mode-pill.selected { color: var(--accent); opacity: 1; }
 .mode-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Main Detail Card (exact MaaPetit clean white/dark card with horizontal setting rows!) */
+/* Main Detail Card (clean surface card with horizontal setting rows) */
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -573,7 +651,7 @@ html, body {
   line-height: 1.5;
 }
 
-/* MaaPetit-style Setting Row List (label left, switch/select right, thin divider between rows) */
+/* Clean Setting Row List (label left, switch/select right, thin divider between rows) */
 .setting-list {
   display: flex;
   flex-direction: column;
@@ -612,7 +690,7 @@ html, body {
   min-width: 190px;
 }
 
-/* Pure CSS Pill Toggle Switch (exact MaaPetit blue toggle!) */
+/* Pure CSS Pill Toggle Switch */
 .mp-switch {
   position: relative;
   display: inline-flex;
@@ -1143,7 +1221,7 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
   margin-right: 5px;
 }
 
-/* MaaPetit Offline Workbenches (N-P-K Compost & Reverse Recipe Finder) */
+/* Offline Workbenches (N-P-K Compost & Reverse Recipe Finder) */
 .wb-chip-row {
   display: flex;
   flex-wrap: wrap;
@@ -1263,4 +1341,71 @@ code {
   font-size: 12px;
   line-height: 1.5;
   word-break: break-word;
+}
+
+/* Custom Hotkeys Tab */
+.hotkey-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hk-select {
+  min-width: 165px !important;
+}
+.hk-capture-btn.capturing {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* Dedicated Software Update Tab */
+.update-hero {
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+.update-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 680px) {
+  .update-meta-grid { grid-template-columns: 1fr; }
+}
+.update-stat {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.update-stat-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+.update-stat strong {
+  font-size: 13.5px;
+  color: var(--text);
+}
+.update-status-line {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.release-notes-box {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  max-height: 260px;
+  overflow-y: auto;
 }

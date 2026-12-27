@@ -1,4 +1,4 @@
-"""MaaPetit-inspired Flower Crossbreeding Workbench & Optimal Garden Grid Generator.
+"""Flower Crossbreeding Workbench & Optimal Garden Grid Generator.
 
 Provides:
   - Curated Petit Planet flower catalog (Wild + Tier 1/2/3 Hybrids) with Dough sell values

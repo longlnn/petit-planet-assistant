@@ -349,13 +349,6 @@ class TaskOrchestrator:
         if action_id == "switch":
             self.cycle_task()
             return
-        if action_id == "record":
-            if self.route_recorder.is_recording:
-                self.stop_route_recording()
-            else:
-                route_slot = self._default_route_for_selected_task()
-                self.start_route_recording(route_name=route_slot, focus_game=False)
-            return
         if action_id == "toggle":
             is_running = bool(self._thread and self._thread.is_alive())
             if is_running:
@@ -381,8 +374,8 @@ class TaskOrchestrator:
     def _hotkey_loop(self) -> None:
         """Dual-layer Windows global hotkey listener: Win32 RegisterHotKey (WM_HOTKEY) + 20ms GetAsyncKeyState.
 
-        - RegisterHotKey captures F7/F8/F9/F10/F12 instantaneously across the game AND Desktop App window
-          (preventing Edge/Chrome from swallowing F7/F10/F12).
+        - RegisterHotKey captures customizable global hotkeys instantaneously across the game AND Desktop App window
+          (preventing Edge/Chrome from swallowing F-keys).
         - Fast 20ms GetAsyncKeyState with (0x8000 | 0x0001) captures Mouse4/Mouse5 and serves as fallback
           for any key another program already registered.
         """
@@ -391,7 +384,6 @@ class TaskOrchestrator:
 
         id_to_action = {
             1: "switch",
-            2: "record",
             3: "toggle",
             4: "capture",
             5: "stop",
@@ -406,7 +398,6 @@ class TaskOrchestrator:
             safety_cfg = self.config_manager.data.get("safety", {})
             return {
                 "switch": str(safety_cfg.get("switch_task_hotkey", "F7")).strip(),
-                "record": str(safety_cfg.get("record_route_hotkey", "F8")).strip(),
                 "toggle": str(safety_cfg.get("toggle_hotkey", "F9")).strip(),
                 "capture": str(safety_cfg.get("capture_hotkey", "F10")).strip(),
                 "stop": str(safety_cfg.get("emergency_stop_key", "F12")).strip(),
@@ -559,7 +550,7 @@ class TaskOrchestrator:
         return self._start_task_internal(task_name, focus_game=focus_game, clear_routine=True)
 
     def start_routine(self, task_names: list[str], focus_game: bool | None = None) -> dict[str, Any]:
-        """MaaPetit-style One-Click Chained Routine: runs tasks sequentially as each completes."""
+        """One-Click Chained Routine: runs tasks sequentially as each completes."""
         cleaned: list[str] = []
         for raw in task_names:
             name = self._resolve_task_name(str(raw))
@@ -906,8 +897,8 @@ class TaskOrchestrator:
             }
         return self.vision.run_pixel_diagnostics(frame)
 
-    def get_hud_state(self) -> dict[str, str]:
-        """Non-blocking real-time state dictionary rendered by the native Win32 HUD overlay."""
+    def get_hud_state(self) -> dict[str, Any]:
+        """Non-blocking real-time state dictionary (auto-hides floating HUD while tasks are running)."""
         task_labels = {
             "fishing": "CÂU CÁ",
             "cooking": "NẤU ĂN",
@@ -924,16 +915,11 @@ class TaskOrchestrator:
         if not self._lock.acquire(blocking=False):
             return dict(self._last_hud_state)
         try:
-            if self.route_recorder.is_recording:
-                rname = self.route_recorder.recording_route_name
-                rt = self.route_recorder.get_info(rname)
-                res = {
-                    "color": "#ff5d73",
-                    "headline": f"ĐANG GHI [{rname}] · {rt['recording_elapsed_sec']}s",
-                    "detail": "Đi 1 vòng bằng WASD + chuột rồi nhấn F8 để lưu",
-                }
-                self._last_hud_state = res
-                return res
+            safety_cfg = self.config_manager.data.get("safety", {})
+            hk_switch = str(safety_cfg.get("switch_task_hotkey", "F7")).strip() or "F7"
+            hk_toggle = str(safety_cfg.get("toggle_hotkey", "F9")).strip() or "F9"
+            hk_stop = str(safety_cfg.get("emergency_stop_key", "F12")).strip() or "F12"
+
             mode_tag = "DRY-RUN" if self.input_ctrl.dry_run else "LIVE"
             tname = task_labels.get(self.active_task_name or "", "")
             metrics = (
@@ -948,16 +934,17 @@ class TaskOrchestrator:
                     if self.routine_total > 1
                     else f"CHẠY: {tname}"
                 )
-                headline = f"{prefix} [{mode_tag}] · {metrics.cycles_completed} lượt"
+                headline = f"{prefix} · {metrics.cycles_completed} lượt"
                 detail = metrics.last_action or metrics.last_detection or f"Trạng thái: {metrics.state}"
-                res = {"color": color, "headline": headline, "detail": detail}
+                res: dict[str, Any] = {"color": color, "headline": headline, "detail": detail, "visible": False}
                 self._last_hud_state = res
                 return res
             if self.status == BotStatus.PAUSED_FOCUS:
                 res = {
                     "color": "#ffbe5c",
                     "headline": f"CHỜ GAME: {tname} [{mode_tag}]",
-                    "detail": "Alt+Tab vào game để tự chạy tiếp · F9 Tắt",
+                    "detail": f"Alt+Tab vào game để tự chạy tiếp · {hk_toggle} Tắt",
+                    "visible": False,
                 }
                 self._last_hud_state = res
                 return res
@@ -966,6 +953,7 @@ class TaskOrchestrator:
                     "color": "#ff5d73",
                     "headline": "ĐÃ DỪNG KHẨN CẤP / CẢNH BÁO",
                     "detail": self.status_message[:54],
+                    "visible": False,
                 }
                 self._last_hud_state = res
                 return res
@@ -975,8 +963,9 @@ class TaskOrchestrator:
             f7_pos = f"{f7_list.index(cur_sel) + 1}/{len(f7_list)}" if cur_sel in f7_list else f"0/{len(f7_list)}"
             res = {
                 "color": "#9aa7cc",
-                "headline": f"TẮT · {last_label} [{f7_pos} F7]",
-                "detail": f"F9 Chạy · F7 Đổi ({len(f7_list)} mục) · F12 Dừng",
+                "headline": f"TẮT · {last_label} [{f7_pos} {hk_switch}]",
+                "detail": f"{hk_toggle} Chạy · {hk_switch} Đổi ({len(f7_list)} mục) · {hk_stop} Dừng",
+                "visible": False,
             }
             self._last_hud_state = res
             return res
@@ -1186,6 +1175,13 @@ class TaskOrchestrator:
                 "routine_total": self.routine_total,
                 "routine_step_index": self.routine_step_index,
                 "resident_hotkey": str(self.config_manager.data.get("safety", {}).get("resident_hotkey", "mouse_x1")),
+                "hotkeys": {
+                    "toggle": str(self.config_manager.data.get("safety", {}).get("toggle_hotkey", "F9")),
+                    "switch": str(self.config_manager.data.get("safety", {}).get("switch_task_hotkey", "F7")),
+                    "resident": str(self.config_manager.data.get("safety", {}).get("resident_hotkey", "mouse_x1")),
+                    "capture": str(self.config_manager.data.get("safety", {}).get("capture_hotkey", "F10")),
+                    "stop": str(self.config_manager.data.get("safety", {}).get("emergency_stop_key", "F12")),
+                },
                 "auto_eat_count": self.auto_eat_count,
                 "auto_eat": self.config_manager.data.get("auto_eat", {"enabled": True, "food_key": "z", "stop_when_out_of_food": False}),
                 "dry_run": self.input_ctrl.dry_run,
@@ -1212,7 +1208,7 @@ class TaskOrchestrator:
                     "recognition": reco_info,
                 },
                 "capture_hotkey": str(self.config_manager.data.get("safety", {}).get("capture_hotkey", "F10")),
-                "feedback": self.config_manager.data.get("feedback", {"hud_enabled": True, "hud_corner": "top-left", "sound_enabled": True}),
+                "feedback": self.config_manager.data.get("feedback", {"hud_enabled": False, "hud_corner": "top-center", "sound_enabled": True}),
                 "hud_preview": self.get_hud_state(),
                 "beach_route": self.route_recorder.get_info("beach"),
                 "routes": self.route_recorder.get_all_routes_info(),

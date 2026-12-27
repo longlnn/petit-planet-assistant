@@ -99,8 +99,8 @@ def cmd_serve(
     fb_cfg = cfg_mgr.data.get("feedback", {})
     hud = HudOverlay(
         state_provider=orchestrator.get_hud_state,
-        enabled=bool(fb_cfg.get("hud_enabled", True)),
-        corner=str(fb_cfg.get("hud_corner", "top-left")),
+        enabled=bool(fb_cfg.get("hud_enabled", False)),
+        corner=str(fb_cfg.get("hud_corner", "top-center")),
     )
 
     url = f"http://{host}:{port}"

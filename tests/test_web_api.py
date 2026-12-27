@@ -50,12 +50,20 @@ class TestWebAPI(unittest.TestCase):
         self.assertIn(f"/static/app.js?v={cur_ver}", html_txt)
         self.assertNotIn("{{APP_VERSION}}", html_txt)
         self.assertNotIn("dry-run-toggle", html_txt)
+        # v2.0 redesign regression guards: zero third-party branding, vertical sidebar, hotkeys & update tabs, no F8 UI
+        self.assertNotIn("maapetit", html_txt.lower())
+        self.assertIn('class="left-nav"', html_txt)
+        self.assertIn('id="tab-hotkeys"', html_txt)
+        self.assertIn('id="tab-update"', html_txt)
+        self.assertNotIn("startRouteRecord", html_txt)
 
         code, ctype, js = self._get("/static/app.js")
         self.assertEqual(code, 200)
         self.assertIn("javascript", ctype)
         js_txt = js.decode("utf-8")
         self.assertIn("startTask", js_txt)
+        self.assertNotIn("maapetit", js_txt.lower())
+        self.assertIn("saveHotkeysConfig", js_txt)
         # Regression guard: dead calls that once crashed init() & saveHudTasks() must NEVER return!
         self.assertNotIn("drawCalibCanvas(", js_txt)
         self.assertNotIn("refreshStatus(", js_txt)
@@ -65,6 +73,25 @@ class TestWebAPI(unittest.TestCase):
         status = json.loads(raw.decode("utf-8"))
         self.assertEqual(status["status"], "idle")
         self.assertFalse(status["dry_run"])
+        self.assertFalse(status["feedback"]["hud_enabled"])
+        self.assertFalse(status["hud_preview"]["visible"])
+        self.assertIn("hotkeys", status)
+        self.assertEqual(status["hotkeys"]["toggle"], "F9")
+
+        # Custom hotkeys persist & reflect immediately in /api/status (and F8 record_route is removed!)
+        code, _ = self._post_json(
+            "/api/config",
+            {"safety": {"toggle_hotkey": "F6", "switch_task_hotkey": "Home", "emergency_stop_key": "End"}},
+        )
+        self.assertEqual(code, 200)
+        code, _, raw_hk = self._get("/api/status")
+        st_hk = json.loads(raw_hk.decode("utf-8"))
+        self.assertEqual(st_hk["hotkeys"]["toggle"], "F6")
+        self.assertEqual(st_hk["hotkeys"]["switch"], "Home")
+        self.assertEqual(st_hk["hotkeys"]["stop"], "End")
+        # Triggering removed F8 "record" action must be a safe no-op
+        self.orch._trigger_hotkey_action("record", "F8")
+        self.assertFalse(self.orch.route_recorder.is_recording)
 
         # F7 hud_tasks persistence across reload (ConfigManager restart simulation)
         code, _ = self._post_json("/api/config", {"feedback": {"hud_tasks": ["fishing", "wood_chop"]}})
@@ -95,6 +122,8 @@ class TestWebAPI(unittest.TestCase):
         code, started = self._post_json("/api/bot/start", {"task": "fishing"})
         self.assertEqual(code, 200)
         self.assertEqual(started["active_task"], "fishing")
+        # Running a task MUST NOT display the floating HUD overlay!
+        self.assertFalse(started["hud_preview"]["visible"])
 
         code, stopped = self._post_json("/api/bot/stop", {"emergency": True})
         self.assertEqual(code, 200)
@@ -156,6 +185,9 @@ class TestWebAPI(unittest.TestCase):
 
         self.assertEqual(key_name_to_vk("F10"), 0x79)
         self.assertEqual(key_name_to_vk("PrintScreen"), 0x2C)
+        self.assertEqual(key_name_to_vk("Home"), 0x24)
+        self.assertEqual(key_name_to_vk("End"), 0x23)
+        self.assertEqual(key_name_to_vk("Numpad1"), 0x61)
         self.assertEqual(key_name_to_vk("mouse_x1"), 0x05)
         self.assertEqual(key_name_to_vk("mouse_x2"), 0x06)
 
