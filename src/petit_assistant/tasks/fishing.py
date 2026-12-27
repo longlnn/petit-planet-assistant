@@ -26,7 +26,8 @@ from typing import Any
 
 from ..core.fishing_cv import normalize_target_quality
 from ..core.models import Frame, MatchResult
-from ..core.vision import LineRegionLock
+from ..core.vision import LineRegionLock, ReelBackgroundModel, segments_match_static_bg
+from ..core.window_win import is_windows_hdr_active
 from .base import BaseTask
 
 BITE_OCR_KEYWORDS = ("bite", "got a bite", "cắn câu", "can cau", "上钩", "咬钩")
@@ -63,6 +64,9 @@ class FishingTask(BaseTask):
         self._calm_samples: int = 0
         self._motion_spike_streak: int = 0
         self._line_lock = LineRegionLock()
+        self._bg_model = ReelBackgroundModel()
+        self._bg_ignore_segments: list[tuple[int, int, int, int]] = []
+        self._last_bg_sample_ts: float = -1e9
         self._red_clear_streak: int = 0
         self._red_release_until: float = 0.0
         self._tab_return_streak: int = 0
@@ -166,6 +170,9 @@ class FishingTask(BaseTask):
         self._calm_samples = 0
         self._motion_spike_streak = 0
         self._line_lock.reset()
+        self._bg_model.reset()
+        self._bg_ignore_segments.clear()
+        self._last_bg_sample_ts = -1e9
         self._red_clear_streak = 0
         self._red_release_until = 0.0
         self._tab_return_streak = 0
@@ -338,6 +345,9 @@ class FishingTask(BaseTask):
         self._mash_mode_active = bool(start_in_mash)
         self._red_alert = False
         self._line_lock.reset()
+        self._bg_model.reset()
+        self._bg_ignore_segments.clear()
+        self._last_bg_sample_ts = -1e9
         self._red_clear_streak = 0
         self._red_release_until = 0.0
         self._tab_return_streak = 0
@@ -1220,28 +1230,11 @@ class FishingTask(BaseTask):
                 self.prev_frame = frame
                 return self.state
 
-            # 3e. Dual-Layer Pure-Pixel Red-Struggle Detection (45 FPS!)
-            #     - Layer 1: Geometric taut red line (`detect_taut_red_line` + `LineRegionLock` + full-ROI fallback)
-            #     - Layer 2: Vivid danger-red pixel scanner (`detect_red_struggle_pixel` minus static shore red)
+            # 3e. Dual-Layer Ocean-Calibrated Red-Line Detection (45 FPS!)
+            #     - Layer 1: 3-Tier ocean HSV + redness Top-Hat + peak-centered ridge + ReelBackgroundModel + static lift ignore
+            #     - Layer 2: Ocean danger-red pixel scanner (`detect_red_struggle_pixel` minus static shore red)
             line_roi = self.roi("fishing_line_area", frame)
-            if self._line_lock.locked_rect is not None:
-                taut_red_seg = self.vision.detect_taut_red_line(frame, roi=self._line_lock.locked_rect)
-                if taut_red_seg is None:
-                    taut_red_seg = self.vision.detect_taut_red_line(frame, roi=line_roi)
-                    if taut_red_seg is not None:
-                        self._line_lock.reset()
-            else:
-                taut_red_seg = self.vision.detect_taut_red_line(frame, roi=line_roi)
-            if taut_red_seg is not None:
-                self._line_lock.observe(taut_red_seg, line_roi)
-
-            red_pixel_hit = (
-                self.vision.detect_red_struggle_pixel(frame, static_red_mask=self._static_red_mask)
-                if hasattr(self.vision, "detect_red_struggle_pixel")
-                else MatchResult(found=False, confidence=0.0)
-            )
-
-            red_strategy = str(cfg.get("red_strategy", "release_hold")).strip().lower()
+            red_strategy = str(cfg.get("red_strategy", "pulse_78")).strip().lower()
             default_lift = 0.25 if red_strategy == "release_hold" else 1.10
             initial_lift_s = max(0.0, float(cfg.get("initial_lift_sec", default_lift)))
             red_hold_s = max(0.06, float(cfg.get("red_hold_sec", cfg.get("red_tap_interval_sec", 0.16))))
@@ -1251,23 +1244,82 @@ class FishingTask(BaseTask):
             )
             clear_needed = max(1, int(cfg.get("red_clear_confirm_frames", 1)))
             want_mash = self._mash_mode_active
-            lock_tag = "🔒" if self._line_lock.locked_rect is not None else "🔓"
-            is_red_now = (taut_red_seg is not None) or red_pixel_hit.found
-            red_src = "dây ĐỎ" if taut_red_seg is not None else (red_pixel_hit.template_name or "pixel ĐỎ")
 
+            # Phase 1: Guaranteed safe initial hookset lift (1.10s across all sea fish — min danger is 1.30s!).
+            # Learn static background red segments (piers, buoys, red outfits) & camera-aligned redness baseline!
             if not want_mash and elapsed < initial_lift_s:
-                # Phase 1: Brief crisp hookset hold
+                if frame.image is not None:
+                    if elapsed >= 0.50:
+                        self._bg_model.observe_safe(ts, frame, line_roi)
+                    if (
+                        0.35 <= elapsed <= min(0.95, initial_lift_s - 0.10)
+                        and len(self._bg_ignore_segments) < 6
+                        and (ts - self._last_bg_sample_ts) >= 0.20
+                    ):
+                        self._last_bg_sample_ts = ts
+                        try:
+                            bg_seg = self.vision.detect_taut_red_line(
+                                frame, roi=line_roi, ignore_segments=tuple(self._bg_ignore_segments)
+                            )
+                        except TypeError:
+                            bg_seg = self.vision.detect_taut_red_line(frame, roi=line_roi)
+                        if bg_seg is not None and not any(
+                            segments_match_static_bg(bg_seg, old) for old in self._bg_ignore_segments
+                        ):
+                            self._bg_ignore_segments.append(bg_seg)
                 self._start_reel_hold(ts)
                 self._fish_state = "hookset_lift"
                 self.metrics.extra["fish_state"] = "hookset_lift"
                 self.metrics.last_detection = f"Đóng cá chắc ({elapsed:.2f}/{initial_lift_s:.2f}s)"
                 self.metrics.last_action = f"🎣 Giữ chắc đóng lưỡi ({elapsed:.1f}s)"
-            elif is_red_now:
-                # Phase 2: Fish struggling (RED pixels on screen)
+                self.prev_frame = frame
+                return self.state
+
+            # Anti-recast guard: if idle HUD just appeared on 1st frame, hold steady 1 more tick to confirm exit
+            # rather than releasing & re-pressing LMB into an accidental new cast!
+            if self._tab_return_streak > 0:
+                self.metrics.last_detection = f"Xác nhận kết thúc pha kéo ({self._tab_return_streak}/2)..."
+                self.prev_frame = frame
+                return self.state
+
+            def _detect_ocean_red_seg(search_roi: Any) -> tuple[int, int, int, int] | None:
+                try:
+                    return self.vision.detect_taut_red_line(
+                        frame,
+                        roi=search_roi,
+                        ignore_segments=tuple(self._bg_ignore_segments),
+                        bg_model=self._bg_model if frame.image is not None else None,
+                    )
+                except TypeError:
+                    return self.vision.detect_taut_red_line(frame, roi=search_roi)
+
+            if self._line_lock.locked_rect is not None:
+                taut_red_seg = _detect_ocean_red_seg(self._line_lock.locked_rect)
+                if taut_red_seg is None:
+                    taut_red_seg = _detect_ocean_red_seg(line_roi)
+                    if taut_red_seg is not None:
+                        self._line_lock.reset()
+            else:
+                taut_red_seg = _detect_ocean_red_seg(line_roi)
+            if taut_red_seg is not None:
+                self._line_lock.observe(taut_red_seg, line_roi)
+
+            red_pixel_hit = (
+                self.vision.detect_red_struggle_pixel(frame, static_red_mask=self._static_red_mask)
+                if hasattr(self.vision, "detect_red_struggle_pixel")
+                else MatchResult(found=False, confidence=0.0)
+            )
+
+            lock_tag = "🔒" if self._line_lock.locked_rect is not None else "🔓"
+            is_red_now = (taut_red_seg is not None) or red_pixel_hit.found
+            red_src = "dây ĐỎ" if taut_red_seg is not None else (red_pixel_hit.template_name or "pixel ĐỎ")
+
+            if is_red_now:
+                # Phase 2: Fish struggling (RED danger tension!)
                 self._red_clear_streak = 0
                 self.metrics.last_detection = f"🔴 {red_src} {lock_tag}"
                 if red_strategy != "pulse_78":
-                    # DEFAULT (`release_hold`): IMMEDIATELY RELEASE mouse and send ZERO clicks while RED is visible!
+                    # Optional full-release mode: release mouse completely until red disappears
                     self._release_reel()
                     self._fish_state = "struggling"
                     self.metrics.extra["fish_state"] = "struggling"
@@ -1279,7 +1331,9 @@ class FishingTask(BaseTask):
                     else:
                         self.metrics.last_action = f"🛑 Cá vùng vẫy ({red_src}) -> đang buông cần chờ hết đỏ..."
                 else:
-                    # Optional 78% duty cycle (`160ms HOLD / 45ms FLUSH`)
+                    # DEFAULT Ocean Anti-Snap (`pulse_78`): 160ms HOLD / 45ms crisp FLUSH (~78% duty cycle).
+                    # Grounded in game physics: continuous pull snaps at 0.80s, ANY 45ms non-input frame resets
+                    # snap timer to 0.0s & unlocks red exit, while pulling during red stops sea fish escaping!
                     if not self._red_alert:
                         self._red_alert = True
                         self._fish_state = "struggling"
@@ -1307,7 +1361,7 @@ class FishingTask(BaseTask):
                                 self.metrics.last_action = f"🟡 Xả nhanh {int(red_release_s*1000)}ms chống đứt dây {lock_tag}"
             else:
                 # Phase 3: NO RED on screen -> IMMEDIATELY resume continuous LMB pull so fish NEVER escapes!
-                self.metrics.last_detection = f"🟢 Không thấy đỏ -> kéo cá {lock_tag}"
+                self.metrics.last_detection = f"🟢 Dây an toàn -> kéo cá {lock_tag}"
                 if self._red_alert:
                     self._red_clear_streak += 1
                     if self._red_clear_streak < clear_needed:
@@ -1317,7 +1371,9 @@ class FishingTask(BaseTask):
                         self._red_alert = False
                         self._red_clear_streak = 0
                         self._line_lock.reset()
-                        self.log("info", "🟢 Hết màu đỏ -> KÉO CÁ TIẾP TỤC!")
+                        self.log("info", "🟢 Hết màu đỏ -> KÉO CÁ LIÊN TỤC!")
+                elif frame.image is not None:
+                    self._bg_model.observe_safe(ts, frame, line_roi)
                 if not self._red_alert:
                     if want_mash:
                         self._release_reel()
@@ -1332,7 +1388,10 @@ class FishingTask(BaseTask):
                     else:
                         self._fish_state = "reeling"
                         self.metrics.extra["fish_state"] = "reeling"
-                        use_hdr_hb = bool(cfg.get("hdr_guard", False))
+                        # Auto-engage 480ms/45ms anti-snap safety heartbeat when Windows HDR is active (or user enabled hdr_guard)
+                        use_hdr_hb = bool(cfg.get("hdr_guard", False)) or (
+                            frame.image is not None and is_windows_hdr_active()
+                        )
                         hb_hold_s = max(0.20, float(cfg.get("hdr_heartbeat_hold_sec", 0.48)))
                         if use_hdr_hb:
                             if not self._holding_reel:
@@ -1344,9 +1403,10 @@ class FishingTask(BaseTask):
                                 self._hdr_release_until = ts + red_release_s
                                 self.metrics.last_action = f"🛡️ Nhả nhanh {int(red_release_s*1000)}ms (chống đứt HDR)"
                         elif not self._holding_reel:
-                            self._start_reel_hold(ts)
-                            self.metrics.extra["tired_pulls"] = self.metrics.extra.get("tired_pulls", 0) + 1
-                            self.metrics.last_action = f"🟢 Hết đỏ {lock_tag} -> Kéo cá liên tục!"
+                            if ts >= self._red_release_until:
+                                self._start_reel_hold(ts)
+                                self.metrics.extra["tired_pulls"] = self.metrics.extra.get("tired_pulls", 0) + 1
+                                self.metrics.last_action = f"🟢 Hết đỏ {lock_tag} -> Kéo cá liên tục!"
 
             if elapsed >= reel_max:
                 self._release_reel()

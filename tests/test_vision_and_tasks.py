@@ -62,15 +62,24 @@ class TestTasksAndOrchestrator(unittest.TestCase):
         self.assertEqual(task.step(Frame(1366, 768, mock_signals={"taut_red_line": False}), now=t), "reeling")
         self.assertIn("mouse_left", self.inp.held_inputs)
 
-        # 4. Line turns RED -> releases hold completely with ZERO clicks while red stays visible!
+        # 4. Line turns RED -> default ocean anti-snap (`pulse_78`: 45ms crisp flush -> 160ms hold -> 45ms flush)!
         t += 0.1
         self.assertEqual(task.step(Frame(1366, 768, mock_signals={"taut_red_line": [450, 260, 640, 340]}), now=t), "reeling")
         self.assertNotIn("mouse_left", self.inp.held_inputs)
         self.assertEqual(task.metrics.extra["tension_releases"], 1)
-        t += 0.08
+        # During 45ms flush (+20ms): stays released to guarantee >=1 non-input render frame!
+        t += 0.02
         self.assertEqual(task.step(Frame(1366, 768, mock_signals={"taut_red_line": [452, 262, 642, 342]}), now=t), "reeling")
         self.assertNotIn("mouse_left", self.inp.held_inputs)
-        self.assertEqual(task.metrics.extra["rapid_taps"], 0)
+        # After 45ms flush (+60ms): resumes 160ms high-duty pull so ocean fish never escapes!
+        t += 0.04
+        self.assertEqual(task.step(Frame(1366, 768, mock_signals={"taut_red_line": [452, 262, 642, 342]}), now=t), "reeling")
+        self.assertIn("mouse_left", self.inp.held_inputs)
+        self.assertEqual(task.metrics.extra["rapid_taps"], 1)
+        # At +170ms hold (>=160ms): flushes 45ms again well below 0.80s snap ceiling!
+        t += 0.17
+        self.assertEqual(task.step(Frame(1366, 768, mock_signals={"taut_red_line": [452, 262, 642, 342]}), now=t), "reeling")
+        self.assertNotIn("mouse_left", self.inp.held_inputs)
 
         # 5. Line cools back clean for 2 frames -> resumes holding LMB!
         t += 0.1

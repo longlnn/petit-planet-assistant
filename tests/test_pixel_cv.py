@@ -64,6 +64,7 @@ class TestPurePixelPipelines(unittest.TestCase):
 
     def test_fishing_release_on_red_pixel_and_instant_resume_until_caught(self) -> None:
         cfg, vision, inp, logs = self._make_env()
+        cfg.save_user_overrides({"tasks": {"fishing": {"red_strategy": "release_hold", "initial_lift_sec": 0.25}}})
         task = FishingTask(cfg, vision, inp, lambda lv, t, m: logs.append(m))
         task.reset()
         t = 150.0
@@ -850,12 +851,44 @@ class TestPurePixelPipelines(unittest.TestCase):
         t = 500.0
         ftask.step(Frame(width=1920, height=1080, image=ocean_1080), now=t)
         ftask.step(Frame(width=1920, height=1080, image=ret_frame), now=t + 0.1)
-        # Ensure taut red line + diagnostics + JSON serialization never raise numpy.int32 TypeError
+        # Ensure taut red line + 3-tier ocean red-line CV + ReelBackgroundModel + JSON serialization all pass cleanly!
         f_taut = ocean_1080.copy()
         cv2.line(f_taut, (520, 320), (1120, 490), (42, 42, 250), 3)
         seg = vision.detect_taut_red_line(Frame(width=1920, height=1080, image=f_taut))
-        if seg is not None:
-            self.assertTrue(all(type(v) is int for v in seg))
+        self.assertIsNotNone(seg)
+        assert seg is not None
+        self.assertTrue(all(type(v) is int for v in seg))
+
+        # Ocean Tier 3: thin crimson/magenta line alpha-blended over cyan-blue ocean water (H~153, R-G>=50) MUST be caught!
+        f_ocean_cyan_red = np.full((720, 1280, 3), (190, 150, 45), dtype=np.uint8)
+        cv2.line(f_ocean_cyan_red, (420, 250), (660, 350), (185, 82, 235), 3)
+        self.assertIsNotNone(vision.detect_taut_red_line(Frame(width=1280, height=720, image=f_ocean_cyan_red)))
+
+        # Ocean Tier 2: bright low-saturation AA red line over sunlit foam MUST be caught!
+        f_ocean_aa_red = np.full((720, 1280, 3), (165, 165, 145), dtype=np.uint8)
+        cv2.line(f_ocean_aa_red, (420, 250), (660, 350), (138, 125, 228), 3)
+        self.assertIsNotNone(vision.detect_taut_red_line(Frame(width=1280, height=720, image=f_ocean_aa_red)))
+
+        # Large solid 2D sunset pink sand blob MUST be rejected by continuous redness Top-Hat + ridge filter!
+        f_sunset_blob = np.full((720, 1280, 3), (120, 130, 140), dtype=np.uint8)
+        cv2.rectangle(f_sunset_blob, (200, 180), (900, 520), (80, 75, 225), -1)
+        self.assertIsNone(vision.detect_taut_red_line(Frame(width=1280, height=720, image=f_sunset_blob)))
+
+        # Static red pier railing learned via ReelBackgroundModel MUST be suppressed while a NEW ocean red line is caught!
+        from petit_assistant.core.vision import ReelBackgroundModel
+
+        bg_m = ReelBackgroundModel()
+        lroi = cfg.get_roi("fishing_line_area", 1280, 720)
+        f_pier = np.full((720, 1280, 3), (180, 140, 45), dtype=np.uint8)
+        cv2.line(f_pier, (220, 200), (420, 200), (25, 28, 240), 3)
+        bg_m.observe_safe(10.0, Frame(width=1280, height=720, image=f_pier), lroi)
+        bg_m.observe_safe(10.4, Frame(width=1280, height=720, image=f_pier), lroi)
+        self.assertIsNone(vision.detect_taut_red_line(Frame(width=1280, height=720, image=f_pier), roi=lroi, bg_model=bg_m))
+        f_pier_plus_line = f_pier.copy()
+        cv2.line(f_pier_plus_line, (540, 260), (760, 380), (25, 28, 242), 3)
+        self.assertIsNotNone(
+            vision.detect_taut_red_line(Frame(width=1280, height=720, image=f_pier_plus_line), roi=lroi, bg_model=bg_m)
+        )
         diag = pixel_cv.run_pixel_diagnostics(f_bite)
         code, _, raw = AssistantWebApp._json_resp({"diag": diag, "np_int32": np.int32(42)})
         self.assertEqual(code, 200)

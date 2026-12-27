@@ -6,10 +6,11 @@ synthetic test frames.
 
 from __future__ import annotations
 
+from collections import deque
 import math
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Iterable
 import unicodedata
 
 from .fishing_cv import (
@@ -128,6 +129,206 @@ class LineRegionLock:
             if (rx2 - rx1) >= 120 and (ry2 - ry1) >= 60:
                 self.locked_rect = Rect(x=rx1, y=ry1, width=rx2 - rx1, height=ry2 - ry1)
         return self.locked_rect
+
+
+def segments_match_static_bg(
+    seg: tuple[int, int, int, int],
+    bg_seg: tuple[int, int, int, int],
+    *,
+    max_angle_deg: float = 18.0,
+    max_perp_px: float = 28.0,
+    margin_px: float = 36.0,
+) -> bool:
+    """Return True when `seg` overlaps a static background segment learned during safe white-line lift."""
+    if not LineRegionLock._segments_compatible(
+        seg, bg_seg, max_angle_deg=max_angle_deg, max_perp_px=max_perp_px
+    ):
+        return False
+    bx1, by1, bx2, by2 = bg_seg
+    bvx, bvy = float(bx2 - bx1), float(by2 - by1)
+    blen = math.hypot(bvx, bvy)
+    if blen < 1.0:
+        return False
+    ux, uy = bvx / blen, bvy / blen
+    ax1, ay1, ax2, ay2 = seg
+    p1 = (ax1 - bx1) * ux + (ay1 - by1) * uy
+    p2 = (ax2 - bx1) * ux + (ay2 - by1) * uy
+    lo, hi = (p1, p2) if p1 <= p2 else (p2, p1)
+    return hi >= -margin_px and lo <= blen + margin_px
+
+
+class ReelBackgroundModel:
+    """Camera-aligned dual-snapshot static redness baseline for ocean & shore reeling.
+
+    Tracks recent safe (non-red) frames via 1/4-res phase correlation and builds a dilated
+    pixel-wise `min(aligned_old, latest)` static redness floor across a >=0.30s span:
+    - Static red shore clutter (piers, buoys, sunset pink sand, red outfits) stays red
+      across both snapshots -> preserved in baseline -> suppressed pixel-wise.
+    - A taut fishing line turning red over ocean water is non-red in at least one safe
+      snapshot -> `min ≈ 0` -> full delta signal.
+    - Fails open (`None`) on low correlation or large camera jumps so real tension is never missed.
+    """
+
+    _SUBSAMPLE = 4
+    _OBSERVE_INTERVAL_S = 0.16
+    _MIN_SPAN_S = 0.30
+    _DILATE_KSIZE = 9
+    _MIN_PHASE_RESPONSE = 0.15
+    _MAX_SHIFT_X = 120
+    _MAX_SHIFT_Y = 90
+    MIN_DELTA_RED = 28
+
+    def __init__(self) -> None:
+        self.bounds: Rect | None = None
+        self._sw: int = 16
+        self._sh: int = 16
+        self._hann: Any = None
+        self._kernel: Any = None
+        self._history: deque[tuple[float, Any, Any, Any]] = deque(maxlen=16)
+        self._locked_bg: tuple[Any, Any, Any] | None = None
+        self._last_observe_ts: float = -1e9
+        self._cached_frame_id: int | None = None
+        self._cached_aligned: tuple[Any, Any, Rect] | None = None
+
+    def reset(self) -> None:
+        self.bounds = None
+        self._hann = None
+        self._history.clear()
+        self._locked_bg = None
+        self._last_observe_ts = -1e9
+        self._cached_frame_id = None
+        self._cached_aligned = None
+
+    def _valid_image(self, image: Any, bounds: Rect) -> bool:
+        if cv2 is None or np is None or image is None:
+            return False
+        if not hasattr(image, "ndim") or image.ndim != 3 or image.shape[2] < 3:
+            return False
+        fh, fw = image.shape[:2]
+        return (
+            bounds.left >= 0
+            and bounds.top >= 0
+            and bounds.width >= 32
+            and bounds.height >= 32
+            and bounds.right <= fw
+            and bounds.bottom <= fh
+        )
+
+    def _small_gray(self, image: Any, bounds: Rect) -> Any:
+        sub = image[bounds.top : bounds.bottom : self._SUBSAMPLE, bounds.left : bounds.right : self._SUBSAMPLE]
+        gray = cv2.cvtColor(sub, cv2.COLOR_BGR2GRAY)
+        if gray.shape[1] != self._sw or gray.shape[0] != self._sh:
+            gray = cv2.resize(gray, (self._sw, self._sh), interpolation=cv2.INTER_AREA)
+        return gray.astype(np.float32)
+
+    @staticmethod
+    def _extract_red_maps(image: Any, bounds: Rect) -> tuple[Any, Any]:
+        roi = image[bounds.top : bounds.bottom, bounds.left : bounds.right]
+        b_u8 = roi[:, :, 0]
+        g_u8 = roi[:, :, 1]
+        r_u8 = roi[:, :, 2]
+        red_pos = cv2.subtract(r_u8, cv2.max(g_u8, b_u8))
+        rg_pos = cv2.subtract(r_u8, g_u8)
+        return red_pos, rg_pos
+
+    @staticmethod
+    def _shift_u8(img: Any, dx: int, dy: int) -> Any:
+        if dx == 0 and dy == 0:
+            return img
+        h, w = img.shape[:2]
+        out = np.zeros_like(img)
+        sx0, sx1 = max(0, -dx), min(w, w - dx)
+        sy0, sy1 = max(0, -dy), min(h, h - dy)
+        dx0, dx1 = max(0, dx), min(w, w + dx)
+        dy0, dy1 = max(0, dy), min(h, h + dy)
+        if sx1 > sx0 and sy1 > sy0:
+            out[dy0:dy1, dx0:dx1] = img[sy0:sy1, sx0:sx1]
+        return out
+
+    def _align_shift(self, src_small: Any, dst_small: Any) -> tuple[int, int, float, bool]:
+        if self._hann is None:
+            self._hann = cv2.createHanningWindow((self._sw, self._sh), cv2.CV_32F)
+        (dx_s, dy_s), resp = cv2.phaseCorrelate(src_small, dst_small, self._hann)
+        dx_f, dy_f, resp_f = float(dx_s), float(dy_s), float(resp)
+        if not (math.isfinite(dx_f) and math.isfinite(dy_f) and math.isfinite(resp_f)):
+            return 0, 0, 0.0, False
+        dx = int(round(dx_f * self._SUBSAMPLE))
+        dy = int(round(dy_f * self._SUBSAMPLE))
+        ok = (
+            resp_f >= self._MIN_PHASE_RESPONSE
+            and abs(dx) <= self._MAX_SHIFT_X
+            and abs(dy) <= self._MAX_SHIFT_Y
+        )
+        return dx, dy, resp_f, ok
+
+    def observe_safe(self, ts: float, frame: Frame, bounds: Rect) -> bool:
+        """Record a non-red frame and update the camera-aligned static redness baseline."""
+        if (ts - self._last_observe_ts) < self._OBSERVE_INTERVAL_S:
+            return False
+        image = frame.image
+        if not self._valid_image(image, bounds):
+            return False
+        if self.bounds != bounds:
+            self.reset()
+            self.bounds = bounds
+            self._sw = max(16, bounds.width // self._SUBSAMPLE)
+            self._sh = max(16, bounds.height // self._SUBSAMPLE)
+        self._last_observe_ts = ts
+        small = self._small_gray(image, bounds)
+        red_pos, rg_pos = self._extract_red_maps(image, bounds)
+        self._history.append((ts, small, red_pos, rg_pos))
+
+        old = self._history[0]
+        for item in self._history:
+            if (ts - item[0]) >= self._MIN_SPAN_S:
+                old = item
+        if old is self._history[-1]:
+            min_red, min_rg = red_pos, rg_pos
+        else:
+            dx, dy, _, ok = self._align_shift(old[1], small)
+            if ok:
+                min_red = np.minimum(self._shift_u8(old[2], dx, dy), red_pos)
+                min_rg = np.minimum(self._shift_u8(old[3], dx, dy), rg_pos)
+            else:
+                min_red, min_rg = red_pos, rg_pos
+
+        if self._kernel is None:
+            self._kernel = cv2.getStructuringElement(
+                cv2.MORPH_ELLIPSE, (self._DILATE_KSIZE, self._DILATE_KSIZE)
+            )
+        self._locked_bg = (
+            small,
+            cv2.dilate(min_red, self._kernel),
+            cv2.dilate(min_rg, self._kernel),
+        )
+        self._cached_frame_id = None
+        self._cached_aligned = None
+        return True
+
+    def aligned_bg(self, frame: Frame) -> tuple[Any, Any, Rect] | None:
+        if self._locked_bg is None or self.bounds is None:
+            return None
+        image = frame.image
+        if not self._valid_image(image, self.bounds):
+            return None
+        fid = id(frame)
+        if self._cached_frame_id == fid:
+            return self._cached_aligned
+        ref_small, dil_red, dil_rg = self._locked_bg
+        small_cur = self._small_gray(image, self.bounds)
+        dx, dy, _, ok = self._align_shift(ref_small, small_cur)
+        if not ok:
+            self._cached_frame_id = fid
+            self._cached_aligned = None
+            return None
+        aligned = (
+            self._shift_u8(dil_red, dx, dy),
+            self._shift_u8(dil_rg, dx, dy),
+            self.bounds,
+        )
+        self._cached_frame_id = fid
+        self._cached_aligned = aligned
+        return aligned
 
 
 class VisionEngine:
@@ -1001,13 +1202,20 @@ class VisionEngine:
         self,
         frame: Frame,
         roi: Rect | None = None,
+        *,
+        ignore_segments: Iterable[tuple[int, int, int, int]] = (),
+        bg_model: ReelBackgroundModel | None = None,
     ) -> tuple[int, int, int, int] | None:
-        """Geometric detector for Petit Planet's taut thin red fishing line.
+        """3-Tier ocean-calibrated geometric detector for Petit Planet's taut thin red fishing line.
 
-        Combines dual-band HSV red filtering + HoughLinesP straight-segment extraction +
-        perpendicular cross-section thinness verification + longitudinal bin continuity so
-        red flowers, lanterns, sunset reflections, or NPC outfits never trigger false pauses.
-        Returns `(x1, y1, x2, y2)` in full-frame coordinates when detected, else `None`.
+        - Tier 1 (Vivid red: day/sunset/night): High H[166..179], Pure H[0..2], Warm ACES H[3..8].
+        - Tier 2 (Bright AA red over sunlit teal water & sea foam): lower S[75..110], high V>=165.
+        - Tier 3 (Cool cyan-ocean-blended crimson/magenta): H[146..165], S>=85, V>=165, R-G>=50.
+        - Continuous redness Top-Hat (`R - max(G,B)`, 11x11 ellipse) strips 2D sunset pink beach
+          & red outfit blobs BEFORE HoughLinesP so real ocean lines are never starved out.
+        - Evaluates top 12 Hough candidates with peak-centered cross-section thinness, two-sided
+          continuous redness-ridge contrast (>=45), flank isolation, 9-bin continuity, optional
+          camera-aligned `ReelBackgroundModel` subtraction, and static white-lift segment exclusion.
         """
         if "taut_red_line" in frame.mock_signals:
             sig = frame.mock_signals["taut_red_line"]
@@ -1041,114 +1249,196 @@ class VisionEngine:
             return None
 
         hsv = cv2.cvtColor(sub, cv2.COLOR_BGR2HSV)
-        # Verified 3-band vivid red fishing line mask (excludes purple tiles, salmon sand & sunset wood)
-        mask_high = cv2.inRange(hsv, np.array((165, 110, 145), dtype=np.uint8), np.array((179, 255, 255), dtype=np.uint8))
-        mask_pure = cv2.inRange(hsv, np.array((0, 130, 165), dtype=np.uint8), np.array((2, 255, 255), dtype=np.uint8))
-        mask_warm = cv2.inRange(hsv, np.array((3, 185, 155), dtype=np.uint8), np.array((6, 255, 255), dtype=np.uint8))
-        red_mask = cv2.bitwise_or(cv2.bitwise_or(mask_high, mask_pure), mask_warm)
+        # Tier 1: Vivid red (day/sunset/night, including Unity URP ACES warm H=3..8)
+        mask_high_vivid = cv2.inRange(hsv, np.array((166, 110, 140), dtype=np.uint8), np.array((179, 255, 255), dtype=np.uint8))
+        mask_pure_vivid = cv2.inRange(hsv, np.array((0, 130, 150), dtype=np.uint8), np.array((2, 255, 255), dtype=np.uint8))
+        mask_warm_vivid = cv2.inRange(hsv, np.array((3, 185, 180), dtype=np.uint8), np.array((8, 255, 255), dtype=np.uint8))
+        # Tier 2: Thin anti-aliased bright red over sunlit teal water & white surf foam
+        mask_high_aa = cv2.inRange(hsv, np.array((170, 75, 165), dtype=np.uint8), np.array((179, 255, 255), dtype=np.uint8))
+        mask_pure_aa = cv2.inRange(hsv, np.array((0, 95, 180), dtype=np.uint8), np.array((2, 255, 255), dtype=np.uint8))
+        # Tier 3: Thin crimson/magenta line alpha-blended over cyan-blue ocean water
+        mask_cool_hsv = cv2.inRange(hsv, np.array((146, 85, 165), dtype=np.uint8), np.array((165, 255, 255), dtype=np.uint8))
+
+        raw_core_mask = cv2.bitwise_or(cv2.bitwise_or(mask_high_vivid, mask_pure_vivid), mask_warm_vivid)
+        raw_core_mask = cv2.bitwise_or(raw_core_mask, cv2.bitwise_or(mask_high_aa, mask_pure_aa))
 
         scale = frame.width / 1280.0
-        min_pixels = max(55, int(round(60 * scale * scale)))
+        min_pixels = max(50, int(round(60 * scale * scale)))
+        if int(cv2.countNonZero(cv2.bitwise_or(raw_core_mask, mask_cool_hsv))) < min_pixels:
+            return None
+
+        b_ch = sub[:, :, 0].astype(np.int16)
+        g_ch = sub[:, :, 1].astype(np.int16)
+        r_ch = sub[:, :, 2].astype(np.int16)
+        mask_cool_crimson = cv2.bitwise_and(mask_cool_hsv, ((r_ch - g_ch) >= 50).astype(np.uint8) * 255)
+        raw_red_mask = cv2.bitwise_or(raw_core_mask, mask_cool_crimson)
+        if int(cv2.countNonZero(raw_red_mask)) < min_pixels:
+            return None
+
+        # Optional camera-aligned static redness baseline subtraction
+        if bg_model is not None:
+            aligned_bg = bg_model.aligned_bg(frame)
+            if aligned_bg is not None:
+                bg_red, bg_rg, b_rect = aligned_bg
+                bx_off = ox - b_rect.left
+                by_off = oy - b_rect.top
+                if bx_off >= 0 and by_off >= 0 and (bx_off + rw) <= b_rect.width and (by_off + rh) <= b_rect.height:
+                    r_u8, g_u8, b_u8 = sub[:, :, 2], sub[:, :, 1], sub[:, :, 0]
+                    red_pos_u8 = cv2.subtract(r_u8, cv2.max(g_u8, b_u8))
+                    delta_red = cv2.subtract(red_pos_u8, bg_red[by_off : by_off + rh, bx_off : bx_off + rw])
+                    delta_ok = delta_red >= bg_model.MIN_DELTA_RED
+                    if int(cv2.countNonZero(mask_cool_crimson)) > 0:
+                        rg_pos_u8 = cv2.subtract(r_u8, g_u8)
+                        delta_rg = cv2.subtract(rg_pos_u8, bg_rg[by_off : by_off + rh, bx_off : bx_off + rw])
+                        delta_ok = delta_ok | ((mask_cool_crimson > 0) & (delta_rg >= bg_model.MIN_DELTA_RED))
+                    raw_red_mask = cv2.bitwise_and(raw_red_mask, delta_ok.astype(np.uint8) * 255)
+                    if int(cv2.countNonZero(raw_red_mask)) < min_pixels:
+                        return None
+
+        # Continuous redness Top-Hat strips large solid 2D pink/red sand, roofs, and outfits!
+        redness = r_ch - np.maximum(g_ch, b_ch)
+        redness_u8 = np.clip(redness + 128, 0, 255).astype(np.uint8)
+        th_sz = max(9, int(round(11 * scale)) | 1)
+        tophat_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (th_sz, th_sz))
+        red_tophat = cv2.morphologyEx(redness_u8, cv2.MORPH_TOPHAT, tophat_kernel)
+        red_mask = cv2.bitwise_and(raw_red_mask, (red_tophat >= 28).astype(np.uint8) * 255)
         if int(cv2.countNonZero(red_mask)) < min_pixels:
             return None
 
-        min_len = max(56, int(round(80.0 * scale)))
+        # Chebyshev-safe minLineLength=55*scale so 45-degree close-range lines (75..113px) are kept!
+        hough_min_len = max(42, int(round(55.0 * scale)))
+        min_euclid_len = max(58.0, 75.0 * scale)
         max_gap = max(12, int(round(16.0 * scale)))
         dilated = cv2.dilate(red_mask, np.ones((3, 3), dtype=np.uint8), iterations=1)
         lines = cv2.HoughLinesP(
             dilated,
             rho=1,
             theta=math.pi / 180.0,
-            threshold=max(20, int(round(24 * scale))),
-            minLineLength=min_len,
+            threshold=max(18, int(round(22 * scale))),
+            minLineLength=hough_min_len,
             maxLineGap=max_gap,
         )
         if lines is None or len(lines) == 0:
             return None
 
-        best_seg: tuple[int, int, int, int] | None = None
-        best_len = 0.0
-        for seg_arr in np.asarray(lines).reshape(-1, 4):
-            lx1, ly1, lx2, ly2 = int(seg_arr[0]), int(seg_arr[1]), int(seg_arr[2]), int(seg_arr[3])
-            seg_len = math.hypot(lx2 - lx1, ly2 - ly1)
-            if seg_len > best_len:
-                best_len = seg_len
-                best_seg = (lx1, ly1, lx2, ly2)
-
-        if best_seg is None or best_len < float(min_len):
-            return None
-
-        x1, y1, x2, y2 = best_seg
-        ux = (x2 - x1) / best_len
-        uy = (y2 - y1) / best_len
-        nx, ny = -uy, ux
-
-        # Measure cross-section thinness & perpendicular flank isolation along 40 evenly spaced points
-        sample_n = 40
+        candidates = sorted(
+            (
+                (math.hypot(int(seg[2]) - int(seg[0]), int(seg[3]) - int(seg[1])), (int(seg[0]), int(seg[1]), int(seg[2]), int(seg[3])))
+                for seg in np.asarray(lines).reshape(-1, 4)
+            ),
+            reverse=True,
+        )
+        ignored = tuple(ignore_segments)
+        ys: Any = None
+        xs: Any = None
+        checked = 0
         max_probe = max(8, int(round(11 * scale)))
-        widths: list[int] = []
-        hits = 0
-        flank_red_hits = 0
-        flank_offsets = tuple(int(round(d * scale)) for d in (-12, -9, -7, 7, 9, 12))
-        for i in range(sample_n):
-            frac = (i + 0.5) / sample_n
-            cx = x1 + (x2 - x1) * frac
-            cy = y1 + (y2 - y1) * frac
-            found_pt = False
-            for d in (0, -1, 1, -2, 2):
-                px = int(round(cx + nx * d))
-                py = int(round(cy + ny * d))
-                if 0 <= px < rw and 0 <= py < rh and red_mask[py, px] > 0:
-                    found_pt = True
-                    break
-            if not found_pt:
-                continue
-            hits += 1
-            w_count = 1
-            for sign in (1, -1):
-                for step in range(1, max_probe):
-                    px = int(round(cx + nx * step * sign))
-                    py = int(round(cy + ny * step * sign))
-                    if 0 <= px < rw and 0 <= py < rh and red_mask[py, px] > 0:
-                        w_count += 1
-                    else:
-                        break
-            widths.append(w_count)
-            for fd in flank_offsets:
-                px = int(round(cx + nx * fd))
-                py = int(round(cy + ny * fd))
-                if 0 <= px < rw and 0 <= py < rh and red_mask[py, px] > 0:
-                    flank_red_hits += 1
-
-        if hits < 26 or not widths:
-            return None
         max_median_width = max(5.5, 6.5 * scale)
-        if float(np.median(widths)) > max_median_width:
-            return None
-        if (flank_red_hits / max(1, hits * 6)) > 0.18:
-            return None
+        flank_ds = tuple(max(4, int(round(d * scale))) for d in (7, 9, 12))
 
-        # Verify longitudinal continuity across 9 length bins
-        ys, xs = np.nonzero(red_mask)
-        if xs.size == 0:
-            return None
-        dx = xs.astype(np.float32) - float(x1)
-        dy = ys.astype(np.float32) - float(y1)
-        proj = dx * ux + dy * uy
-        perp = np.abs(dx * nx + dy * ny)
-        near = (perp <= max(5.5, 6.0 * scale)) & (proj >= 0.0) & (proj <= best_len)
-        near_proj = proj[near]
-        if near_proj.size < 25:
-            return None
-        bin_idx = np.clip((near_proj / best_len * 9).astype(np.intp), 0, 8)
-        counts = np.bincount(bin_idx, minlength=9)
-        short_seg = best_len < (130.0 * scale)
-        min_bin_px = 4 if short_seg else 5
-        min_active_bins = 6 if short_seg else 4
-        if int(np.sum(counts >= min_bin_px)) < min_active_bins:
-            return None
+        for best_len, (x1, y1, x2, y2) in candidates:
+            if best_len < min_euclid_len or checked >= 12:
+                break
+            global_seg = (int(ox + x1), int(oy + y1), int(ox + x2), int(oy + y2))
+            if ignored and any(segments_match_static_bg(global_seg, bg) for bg in ignored):
+                continue
+            checked += 1
 
-        return (int(ox + x1), int(oy + y1), int(ox + x2), int(oy + y2))
+            ux = (x2 - x1) / best_len
+            uy = (y2 - y1) / best_len
+            nx, ny = -uy, ux
+
+            sample_n = 40
+            widths: list[int] = []
+            ridges: list[float] = []
+            hits = 0
+            flank_red_hits = 0
+            for i in range(sample_n):
+                frac = (i + 0.5) / sample_n
+                cx = x1 + (x2 - x1) * frac
+                cy = y1 + (y2 - y1) * frac
+                if not (0 <= int(round(cx)) < rw and 0 <= int(round(cy)) < rh):
+                    continue
+                found_pt = False
+                center_red = -999
+                peak_d = 0
+                for d in (0, -1, 1, -2, 2):
+                    px = int(round(cx + nx * d))
+                    py = int(round(cy + ny * d))
+                    if 0 <= px < rw and 0 <= py < rh:
+                        rv = int(redness[py, px])
+                        if rv > center_red:
+                            center_red = rv
+                            peak_d = d
+                        if red_mask[py, px] > 0:
+                            found_pt = True
+                if not found_pt:
+                    continue
+                hits += 1
+                pcx = cx + nx * peak_d
+                pcy = cy + ny * peak_d
+                w_count = 1
+                for sign in (1, -1):
+                    for step in range(1, max_probe):
+                        px = int(round(pcx + nx * step * sign))
+                        py = int(round(pcy + ny * step * sign))
+                        if 0 <= px < rw and 0 <= py < rh and red_mask[py, px] > 0:
+                            w_count += 1
+                        else:
+                            break
+                widths.append(w_count)
+
+                pos_flank: list[int] = []
+                neg_flank: list[int] = []
+                for fd in flank_ds:
+                    px = int(round(pcx + nx * fd))
+                    py = int(round(pcy + ny * fd))
+                    if 0 <= px < rw and 0 <= py < rh:
+                        if red_mask[py, px] > 0:
+                            flank_red_hits += 1
+                        pos_flank.append(int(redness[py, px]))
+                    px = int(round(pcx - nx * fd))
+                    py = int(round(pcy - ny * fd))
+                    if 0 <= px < rw and 0 <= py < rh:
+                        if red_mask[py, px] > 0:
+                            flank_red_hits += 1
+                        neg_flank.append(int(redness[py, px]))
+                if pos_flank and neg_flank:
+                    ridges.append(
+                        min(center_red - float(np.median(pos_flank)), center_red - float(np.median(neg_flank)))
+                    )
+
+            if hits < 26 or not widths or not ridges:
+                continue
+            if float(np.median(widths)) > max_median_width:
+                continue
+            if (flank_red_hits / max(1, hits * 6)) > 0.18:
+                continue
+            if float(np.median(ridges)) < 45.0:
+                continue
+
+            if ys is None or xs is None:
+                ys, xs = np.nonzero(red_mask)
+            if xs.size == 0:
+                return None
+            dx = xs.astype(np.float32) - float(x1)
+            dy = ys.astype(np.float32) - float(y1)
+            proj = dx * ux + dy * uy
+            perp = np.abs(dx * nx + dy * ny)
+            near = (perp <= max(5.5, 6.0 * scale)) & (proj >= 0.0) & (proj <= best_len)
+            near_proj = proj[near]
+            if near_proj.size < 25:
+                continue
+            bin_idx = np.clip((near_proj / best_len * 9).astype(np.intp), 0, 8)
+            counts = np.bincount(bin_idx, minlength=9)
+            short_seg = best_len < (130.0 * scale)
+            min_bin_px = 4 if short_seg else 5
+            min_active_bins = 6 if short_seg else 4
+            if int(np.sum(counts >= min_bin_px)) < min_active_bins:
+                continue
+            return global_seg
+
+        return None
 
     def hsv_color_ratio(
         self,

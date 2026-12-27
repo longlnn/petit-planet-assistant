@@ -454,25 +454,27 @@ def detect_wheel_slot_highlighted_pixel(
 
 
 def _vivid_danger_red_mask(crop_bgr: Any) -> Any:
-    """Return binary uint8 mask (0/255) of Petit Planet's vivid danger-red struggle pixels.
+    """Return binary uint8 mask (0/255) of Petit Planet's danger-red ocean & shore struggle pixels.
 
-    Matches RGBA(1.0, 0.175, 0.175) danger red across bright water, foam, and dusk while
-    strictly rejecting sunset orange, brown wood, purple tiles, and warm beach sand.
+    Covers vivid red, bright AA red over sunlit sea foam, and cool cyan-ocean-blended crimson
+    (`H 146..165, R-G >= 52`) while rejecting sunset orange, brown wood, and warm beach sand.
     """
     hsv = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2HSV)
     b = crop_bgr[:, :, 0].astype(np.int16)
     g = crop_bgr[:, :, 1].astype(np.int16)
     r = crop_bgr[:, :, 2].astype(np.int16)
     max_gb = np.maximum(g, b)
-    rgb_red = (r >= 165) & ((r - max_gb) >= 55)
+    rgb_red = (r >= 165) & ((r - max_gb) >= 52)
 
     h = hsv[:, :, 0]
     s = hsv[:, :, 1]
     v = hsv[:, :, 2]
-    band_hi = (h >= 165) & (s >= 112) & (v >= 145)
-    band_pure = (h <= 5) & (s >= 132) & (v >= 158)
-    band_warm = (h >= 6) & (h <= 8) & (s >= 188) & (v >= 165)
-    return ((band_hi | band_pure | band_warm) & rgb_red).astype(np.uint8) * 255
+    band_hi = (h >= 166) & (s >= 110) & (v >= 140)
+    band_pure = (h <= 2) & (s >= 130) & (v >= 150)
+    band_warm = (h >= 3) & (h <= 8) & (s >= 185) & (v >= 180)
+    band_aa = (((h >= 170) & (s >= 75) & (v >= 165)) | ((h <= 2) & (s >= 95) & (v >= 180)))
+    band_cool_ocean = (h >= 146) & (h <= 165) & (s >= 85) & (v >= 165) & ((r - g) >= 52)
+    return ((((band_hi | band_pure | band_warm | band_aa) & rgb_red) | band_cool_ocean)).astype(np.uint8) * 255
 
 
 def build_static_red_mask(

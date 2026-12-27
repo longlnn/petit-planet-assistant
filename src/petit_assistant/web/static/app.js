@@ -1899,7 +1899,8 @@ async function saveFishingConfig(silent = false) {
             auto_cast: autoCast,
             auto_move_spots: autoMove,
             target_quality: document.getElementById("fish-target-quality")?.value || "gold_priority",
-            red_strategy: document.getElementById("fish-red-strategy")?.value || "release_hold",
+            red_strategy: document.getElementById("fish-red-strategy")?.value || "pulse_78",
+            initial_lift_sec: (document.getElementById("fish-red-strategy")?.value || "pulse_78") === "release_hold" ? 0.25 : 1.10,
             hdr_guard: Boolean(document.getElementById("fish-hdr-guard")?.checked),
           },
         },
@@ -2216,7 +2217,7 @@ async function loadConfig() {
       document.getElementById("fish-target-quality").value = fi.target_quality || "gold_priority";
     }
     if (document.getElementById("fish-red-strategy")) {
-      document.getElementById("fish-red-strategy").value = fi.red_strategy || "release_hold";
+      document.getElementById("fish-red-strategy").value = fi.red_strategy || "pulse_78";
     }
     if (document.getElementById("fish-hdr-guard")) {
       document.getElementById("fish-hdr-guard").checked = Boolean(fi.hdr_guard);

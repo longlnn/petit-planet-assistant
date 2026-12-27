@@ -672,3 +672,107 @@ class RawMouseTracker:
             u32.UnregisterClassW(cls_name, hinst)
         except Exception:
             self._hwnd = 0
+
+
+_HDR_CACHE: tuple[float, bool] = (0.0, False)
+
+
+def is_windows_hdr_active() -> bool:
+    """Cached Win32 QueryDisplayConfig check for active Windows Display HDR."""
+    global _HDR_CACHE
+    if not IS_WINDOWS:
+        return False
+    now = time.monotonic()
+    if (now - _HDR_CACHE[0]) < 15.0:
+        return _HDR_CACHE[1]
+    hdr_on = False
+    try:
+        from ctypes import wintypes
+
+        class _LUID(ctypes.Structure):
+            _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
+
+        class _DISPLAYCONFIG_PATH_SOURCE_INFO(ctypes.Structure):
+            _fields_ = [
+                ("adapterId", _LUID),
+                ("id", wintypes.UINT),
+                ("modeInfoIdx", wintypes.UINT),
+                ("statusFlags", wintypes.UINT),
+            ]
+
+        class _DISPLAYCONFIG_RATIONAL(ctypes.Structure):
+            _fields_ = [("Numerator", wintypes.UINT), ("Denominator", wintypes.UINT)]
+
+        class _DISPLAYCONFIG_PATH_TARGET_INFO(ctypes.Structure):
+            _fields_ = [
+                ("adapterId", _LUID),
+                ("id", wintypes.UINT),
+                ("modeInfoIdx", wintypes.UINT),
+                ("outputTechnology", wintypes.UINT),
+                ("rotation", wintypes.UINT),
+                ("scaling", wintypes.UINT),
+                ("refreshRate", _DISPLAYCONFIG_RATIONAL),
+                ("scanLineOrdering", wintypes.UINT),
+                ("targetAvailable", wintypes.BOOL),
+                ("statusFlags", wintypes.UINT),
+            ]
+
+        class _DISPLAYCONFIG_PATH_INFO(ctypes.Structure):
+            _fields_ = [
+                ("sourceInfo", _DISPLAYCONFIG_PATH_SOURCE_INFO),
+                ("targetInfo", _DISPLAYCONFIG_PATH_TARGET_INFO),
+                ("flags", wintypes.UINT),
+            ]
+
+        class _DISPLAYCONFIG_MODE_INFO(ctypes.Structure):
+            _fields_ = [("raw", ctypes.c_byte * 64)]
+
+        class _DISPLAYCONFIG_DEVICE_INFO_HEADER(ctypes.Structure):
+            _fields_ = [
+                ("type", wintypes.UINT),
+                ("size", wintypes.UINT),
+                ("adapterId", _LUID),
+                ("id", wintypes.UINT),
+            ]
+
+        class _DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO(ctypes.Structure):
+            _fields_ = [
+                ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
+                ("value", wintypes.UINT),
+                ("colorEncoding", wintypes.UINT),
+                ("bitsPerColorChannel", wintypes.UINT),
+            ]
+
+        QDC_ONLY_ACTIVE_PATHS = 0x00000002
+        DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO = 9
+        n_paths = wintypes.UINT(0)
+        n_modes = wintypes.UINT(0)
+        if user32.GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, ctypes.byref(n_paths), ctypes.byref(n_modes)) == 0:
+            if n_paths.value > 0:
+                paths = (_DISPLAYCONFIG_PATH_INFO * n_paths.value)()
+                modes = (_DISPLAYCONFIG_MODE_INFO * max(1, n_modes.value))()
+                if (
+                    user32.QueryDisplayConfig(
+                        QDC_ONLY_ACTIVE_PATHS,
+                        ctypes.byref(n_paths),
+                        paths,
+                        ctypes.byref(n_modes),
+                        modes,
+                        None,
+                    )
+                    == 0
+                ):
+                    for i in range(n_paths.value):
+                        info = _DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO()
+                        info.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO
+                        info.header.size = ctypes.sizeof(info)
+                        info.header.adapterId = paths[i].targetInfo.adapterId
+                        info.header.id = paths[i].targetInfo.id
+                        if user32.DisplayConfigGetDeviceInfo(ctypes.byref(info)) == 0:
+                            if (info.value & 0x2) != 0:
+                                hdr_on = True
+                                break
+    except Exception:
+        hdr_on = False
+    _HDR_CACHE = (now, hdr_on)
+    return hdr_on

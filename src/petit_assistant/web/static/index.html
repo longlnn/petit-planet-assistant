@@ -151,9 +151,9 @@
               <div class="card task-card selected-card" data-task="fishing">
                 <div class="card-head">
                   <h3>🎣 Câu cá tự động</h3>
-                  <span class="hint-tag">100% Quét Pixel · 45 FPS · ĐỎ buông cần / Hết ĐỎ kéo ngay</span>
+                  <span class="hint-tag">Quét dây đỏ 3 tầng câu biển · 45 FPS · Chống đứt dây 160ms/45ms</span>
                 </div>
-                <p class="desc">Quét bóng cá 4 nhánh → ngắm vòng sáng 3D → quét pixel móc cắn vàng (&lt;0.6ms) → quét pixel ĐỎ 45 FPS: <strong>thấy màu đỏ (cá vùng vẫy) tự buông cần hoàn toàn (không click)</strong>, <strong>hết màu đỏ kéo tiếp ngay lập tức</strong>, lặp liên tục đến khi kéo cá lên bờ.</p>
+                <p class="desc">Quét bóng cá 4 nhánh → ngắm vòng sáng 3D → quét móc cắn vàng (&lt;0.6ms) → <strong>khóa đóng cá 1.1s + quét dây đỏ 3 tầng chuyên câu biển</strong> (bắt chuẩn dây đỏ mảnh pha xanh biển, bọt sóng trắng, hoàng hôn + lọc nền tĩnh tự động) và <strong>xả áp 45ms theo nhịp 160ms</strong> giúp không bao giờ đứt dây hay tuột cá biển lớn.</p>
 
                 <div class="setting-list">
                   <div class="setting-row">
@@ -171,13 +171,13 @@
                   </div>
                   <div class="setting-row">
                     <div class="setting-label">
-                      <span>🔴 Xử lý khi cá vùng vẫy (pixel đỏ)</span>
-                      <span class="setting-sub">Quét pixel đỏ 2 lớp (dây đỏ + cụm đỏ vùng vẫy, lọc cảnh nền tĩnh)</span>
+                      <span>🔴 Xử lý khi cá vùng vẫy (dây đỏ)</span>
+                      <span class="setting-sub">Nhịp 160ms giữ / 45ms xả giúp reset bộ đếm đứt dây (0.80s) mà cá biển lớn vẫn không thể chạy thoát</span>
                     </div>
                     <div class="setting-ctrl">
                       <select id="fish-red-strategy" onchange="saveFishingConfig()">
-                        <option value="release_hold">🛑 Buông cần khi thấy ĐỎ → Hết đỏ kéo ngay (Khuyên dùng)</option>
-                        <option value="pulse_78">⚡ Nhịp giữ 160ms / xả 45ms khi dây đỏ</option>
+                        <option value="pulse_78">⚡ Nhịp chống đứt 160ms / xả 45ms (Chuẩn câu biển — Khuyên dùng)</option>
+                        <option value="release_hold">🛑 Buông cần hoàn toàn khi thấy ĐỎ → Hết đỏ kéo tiếp</option>
                       </select>
                     </div>
                   </div>
