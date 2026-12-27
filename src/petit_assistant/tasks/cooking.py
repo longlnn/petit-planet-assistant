@@ -121,6 +121,8 @@ class CookingTask(BaseTask):
         self._esc_sent: bool = False
         self._esc_press_count: int = 0
         self._last_esc_press_ts: float = 0.0
+        self._esc_hit_center: tuple[int, int] | None = None
+        self._last_esc_ocr_ts: float = 0.0
         self._last_showcase_click_ts: float = 0.0
         self._showcase_clicks: int = 0
         self._reward_dismiss_retries: int = 0
@@ -150,6 +152,8 @@ class CookingTask(BaseTask):
         self._esc_sent = False
         self._esc_press_count = 0
         self._last_esc_press_ts = 0.0
+        self._esc_hit_center = None
+        self._last_esc_ocr_ts = 0.0
         self._last_showcase_click_ts = 0.0
         self._showcase_clicks = 0
         self._reward_dismiss_retries = 0
@@ -453,23 +457,116 @@ class CookingTask(BaseTask):
                     return cand
         return None
 
-    def _detect_esc_prompt(self, frame: Frame, ts: float, thresh: float) -> tuple[bool, str]:
-        """Actively scan for the top-right `[Esc] Bỏ qua ⏭` prompt via <0.3ms pure-pixel CV (ZERO templates!)."""
+    def _esc_roi(self, frame: Frame) -> Rect:
+        """Top-right ROI where Petit Planet renders `[Esc] Bỏ qua ⏭` (auto-guards stale bottom ROI configs)."""
+        r = self.roi("cooking_esc_area", frame)
+        if r.top > int(frame.height * 0.45):
+            return Rect(
+                x=int(frame.width * 0.72),
+                y=0,
+                width=max(40, frame.width - int(frame.width * 0.72)),
+                height=max(32, int(frame.height * 0.18)),
+            )
+        return r
+
+    def _esc_roi_changed_from_baseline(self, frame: Frame) -> bool:
+        """Reject static pre-cutscene kitchen top-right frames before cutscene begins."""
+        if frame.image is None or self._esc_baseline is None:
+            return True
+        if not hasattr(self.vision, "snapshot_cook_esc_baseline"):
+            return True
+        try:
+            import cv2  # type: ignore
+            import numpy as np  # type: ignore
+        except Exception:
+            return True
+        cur_gray = self.vision.snapshot_cook_esc_baseline(frame)
+        if cur_gray is None or getattr(cur_gray, "shape", None) != getattr(self._esc_baseline, "shape", None):
+            return True
+        return float(np.mean(cv2.absdiff(cur_gray, self._esc_baseline))) >= 2.0
+
+    def _press_esc_now(self, ts: float, reason: str, hit_center: tuple[int, int] | None = None) -> None:
+        """Fire `Esc` IMMEDIATELY on the exact tick `[Esc] Bỏ qua` is detected (zero extra tick delay!)."""
+        try:
+            self.input_ctrl.press("escape", hold_ms=45, fast=True)
+        except TypeError:
+            self.input_ctrl.press("escape", hold_ms=45)
+        self._esc_sent = True
+        self._esc_press_count += 1
+        self._last_esc_press_ts = ts
+        if hit_center is not None:
+            self._esc_hit_center = hit_center
+        self.metrics.actions_performed += 1
+        self.metrics.last_action = f"⚡ Bấm Esc ngay ({reason} · món #{self._dishes_cooked + 1})"
+        self.log("info", self.metrics.last_action)
+
+    def _detect_esc_prompt(self, frame: Frame, ts: float, thresh: float) -> tuple[bool, str, tuple[int, int] | None]:
+        """Actively scan top-right `[Esc] Bỏ qua ⏭` via 4 fast layers:
+        1. Exact image match on `cook_esc_prompt.png` (user-cropped `Esc Bỏ qua` or bundled `[Esc]`).
+        2. Alpha-masked match on Petit Planet skip chevron icon `cook_skip_icon.png` (`⏭`, language-independent!).
+        3. Pure-pixel `<0.3ms` `detect_cook_esc_pixel` fallback.
+        4. Throttled tiny-ROI RapidOCR (`Esc` / `Bỏ qua` / `Skip` / `跳过`).
+        """
+        esc_roi = self._esc_roi(frame)
+        alpha_matcher = getattr(self.vision, "match_template_alpha", self.vision.match_template)
+        baseline_changed = self._esc_roi_changed_from_baseline(frame)
+
+        # Layer 1: Exact `cook_esc_prompt.png` match in top-right ROI (user crop OR bundled real Petit Planet badge!)
+        has_mock_esc_tmpl = "cook_esc_prompt.png" in frame.mock_signals.get("templates", {})
+        if has_mock_esc_tmpl or (frame.image is not None and baseline_changed and self._has_template(frame, "cook_esc_prompt.png")):
+            esc_hit = alpha_matcher(frame, "cook_esc_prompt.png", roi=esc_roi, threshold=max(0.68, min(0.76, thresh + 0.07)))
+            if esc_hit.found:
+                return True, f"ảnh Esc Bỏ qua ({esc_hit.confidence:.2f})", esc_hit.center
+
+        # Layer 2: Alpha-masked Petit Planet skip chevron icon `cook_skip_icon.png` (`⏭`, immune to UI language!)
+        has_mock_skip_tmpl = "cook_skip_icon.png" in frame.mock_signals.get("templates", {})
+        if has_mock_skip_tmpl or (frame.image is not None and baseline_changed and self._has_template(frame, "cook_skip_icon.png")):
+            try:
+                ico_hit = alpha_matcher(
+                    frame,
+                    "cook_skip_icon.png",
+                    roi=esc_roi,
+                    threshold=0.75,
+                    require_contrast=True,
+                )
+            except TypeError:
+                ico_hit = alpha_matcher(frame, "cook_skip_icon.png", roi=esc_roi, threshold=0.75)
+            if ico_hit.found:
+                return True, f"icon Bỏ qua ⏭ ({ico_hit.confidence:.2f})", ico_hit.center
+
+        # Layer 3: Pure-pixel `<0.3ms` detector fallback
         if hasattr(self.vision, "detect_cook_esc_pixel"):
             pix = self.vision.detect_cook_esc_pixel(frame, baseline_gray=self._esc_baseline)
             if pix.found:
-                return True, f"pixel Esc ({pix.confidence:.2f})"
+                return True, f"pixel Esc ({pix.confidence:.2f})", pix.center
 
+        # Layer 4: Mock OCR OR throttled tiny top-right ROI RapidOCR ("Esc" / "Bỏ qua" / "Skip" / "跳过")
         has_mock_ocr = "ocr_text" in frame.mock_signals or "ocr_boxes" in frame.mock_signals
         if has_mock_ocr:
             if "ocr_boxes" in frame.mock_signals:
-                box = self.vision.find_text_box(frame, ("esc",), roi=None)
+                box = self.vision.find_text_box(frame, ("esc", "bo qua", "skip", "跳过"), roi=None)
                 if box.found:
-                    return True, f"OCR {box.template_name}"
-            txt = _norm_vi(self.vision.read_text(frame, roi=self.roi("cooking_esc_area", frame)))
-            if txt and re.search(r"(?<![a-z0-9])esc(?![a-z0-9])", txt):
-                return True, "OCR chữ 'Esc'"
-        return False, ""
+                    return True, f"OCR {box.template_name}", box.center
+            txt = _norm_vi(self.vision.read_text(frame, roi=esc_roi))
+            if txt and (
+                re.search(r"(?<![a-z0-9])esc(?![a-z0-9])", txt)
+                or "bo qua" in txt
+                or "skip" in txt
+                or "跳过" in txt
+            ):
+                return True, "OCR chữ 'Esc Bỏ qua'", None
+        elif frame.image is not None and baseline_changed and self.vision.has_ocr and (ts - self._last_esc_ocr_ts) >= 0.35:
+            self._last_esc_ocr_ts = ts
+            txt = _norm_vi(self.vision.read_text(frame, roi=esc_roi))
+            if txt and (
+                re.search(r"(?<![a-z0-9])esc(?![a-z0-9])", txt)
+                or "bo qua" in txt
+                or "skip" in txt
+                or "跳过" in txt
+            ):
+                return True, "OCR góc phải 'Esc Bỏ qua'", None
+
+        return False, "", None
 
     def _detect_reward_banner(self, frame: Frame, ts: float, thresh: float) -> tuple[bool, MatchResult | None, str]:
         """Actively scan for the 'Nhận vật phẩm / Ấn bất kỳ để tiếp tục' overlay via <0.4ms pure-pixel CV."""
@@ -992,16 +1089,18 @@ class CookingTask(BaseTask):
             early_done = False
             early_reward_direct = False
             early_reason = ""
+            esc_hit_center: tuple[int, int] | None = None
             fast_skip = bool(cfg.get("fast_skip_showcase", True))
             if use_esc_click:
                 has_mock_esc = (
                     "cook_esc_prompt.png" in frame.mock_signals.get("templates", {})
+                    or "cook_skip_icon.png" in frame.mock_signals.get("templates", {})
                     or "pixel_cook_esc" in frame.mock_signals
                     or "ocr_text" in frame.mock_signals
                     or "ocr_boxes" in frame.mock_signals
                 )
-                if has_mock_esc or elapsed >= 0.16:
-                    found_esc, esc_src = self._detect_esc_prompt(frame, ts, thresh)
+                if has_mock_esc or elapsed >= 0.08:
+                    found_esc, esc_src, esc_hit_center = self._detect_esc_prompt(frame, ts, thresh)
                     if found_esc:
                         early_done = True
                         early_reason = esc_src
@@ -1061,14 +1160,16 @@ class CookingTask(BaseTask):
                     self._reward_dismiss_retries = 0
                     self._transition("confirming", ts)
                 elif use_esc_click:
-                    if early_reason:
-                        self.metrics.last_detection = f"Thấy {early_reason}"
-                        self.log("info", f"⏭️ Phát hiện hoạt ảnh nấu ({early_reason}) -> bấm Esc & skip nhanh thành phẩm!")
+                    why_esc = early_reason or "hết chờ hoạt ảnh nấu"
+                    self.metrics.last_detection = f"⚡ Thấy {why_esc} -> bấm Esc ngay!"
                     self._esc_sent = False
                     self._esc_press_count = 0
                     self._last_esc_press_ts = 0.0
-                    self._last_showcase_click_ts = 0.0
+                    self._esc_hit_center = esc_hit_center
+                    self._last_showcase_click_ts = ts
                     self._showcase_clicks = 0
+                    # Press Esc IMMEDIATELY on this exact tick (0ms wasted waiting for next frame!)
+                    self._press_esc_now(ts, why_esc, hit_center=esc_hit_center)
                     self._transition("pressing_esc", ts)
                 else:
                     self._transition("confirming", ts)
@@ -1079,18 +1180,10 @@ class CookingTask(BaseTask):
         if self.state == "pressing_esc":
             fast_skip = bool(cfg.get("fast_skip_showcase", True))
             if not self._esc_sent:
-                try:
-                    self.input_ctrl.press("escape", hold_ms=55, fast=True)
-                except TypeError:
-                    self.input_ctrl.press("escape", hold_ms=55)
-                self._esc_sent = True
-                self._esc_press_count = 1
-                self._last_esc_press_ts = ts
+                self._esc_press_count = 0
                 self._last_showcase_click_ts = ts
                 self._showcase_clicks = 0
-                self.metrics.actions_performed += 1
-                self.metrics.last_action = f"⏭️ Nhấn Esc bỏ qua hoạt ảnh nấu (món #{self._dishes_cooked + 1})..."
-                self.log("info", self.metrics.last_action)
+                self._press_esc_now(ts, "bỏ qua hoạt ảnh nấu", hit_center=self._esc_hit_center)
                 self.state_entered_at = ts
                 self.prev_frame = frame
                 return self.state
@@ -1115,18 +1208,21 @@ class CookingTask(BaseTask):
                     self.prev_frame = frame
                     return self.state
 
-            # 2. If `[Esc] Bỏ qua` is STILL visible (1st Esc fired during fade-in), press Esc cleanly again (max 2 retries)
-            if fast_skip and self._esc_press_count < 3 and (ts - self._last_esc_press_ts) >= 0.28:
-                still_esc, esc_src = self._detect_esc_prompt(frame, ts, thresh)
+            # 2. If `[Esc] Bỏ qua` is STILL visible (1st Esc fired during fade-in), press Esc immediately again
+            # (up to 4 total presses; on retry #3+ also click the detected `[Esc] Bỏ qua` coordinates directly!)
+            if self._esc_press_count < 4 and (ts - self._last_esc_press_ts) >= 0.22:
+                still_esc, esc_src, esc_pt = self._detect_esc_prompt(frame, ts, thresh)
                 if still_esc:
-                    try:
-                        self.input_ctrl.press("escape", hold_ms=55, fast=True)
-                    except TypeError:
-                        self.input_ctrl.press("escape", hold_ms=55)
-                    self._esc_press_count += 1
-                    self._last_esc_press_ts = ts
-                    self.metrics.actions_performed += 1
-                    self.metrics.last_detection = f"⏭️ Bấm lại Esc ({esc_src})"
+                    self._press_esc_now(ts, f"bấm lại · {esc_src}", hit_center=esc_pt)
+                    click_target = esc_pt or self._esc_hit_center
+                    if self._esc_press_count >= 3 and click_target is not None:
+                        sx, sy = self._clamp_to_frame(frame.to_screen(click_target[0], click_target[1]), frame)
+                        try:
+                            self.input_ctrl.click_at(sx, sy, fast=True)
+                        except TypeError:
+                            self.input_ctrl.click_at(sx, sy)
+                        self.log("info", f"🖱️ Click dự phòng trực tiếp vào nút Esc Bỏ qua tại ({sx}, {sy})")
+                    self.metrics.last_detection = f"⚡ Bấm lại Esc ({esc_src})"
                     self.prev_frame = frame
                     return self.state
 

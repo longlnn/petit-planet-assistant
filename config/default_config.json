@@ -122,7 +122,7 @@
     "claim_button_area": [0.65, 0.15, 0.32, 0.75],
     "cooking_area": [0.25, 0.52, 0.73, 0.46],
     "cooking_recipe_area": [0.04, 0.14, 0.52, 0.70],
-    "cooking_esc_area": [0.0, 0.78, 1.0, 0.22],
+    "cooking_esc_area": [0.72, 0.0, 0.28, 0.18],
     "stamina_bar_area": [0.02, 0.04, 0.24, 0.08],
     "hunger_zero_area": [0.775, 0.765, 0.055, 0.065],
     "food_slot_area": [0.825, 0.760, 0.060, 0.085],

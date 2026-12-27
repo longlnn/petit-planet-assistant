@@ -332,10 +332,11 @@ class TestPurePixelPipelines(unittest.TestCase):
         t += 0.1
         st = task.step(Frame(width=1280, height=720, mock_signals={"pixel_cook_btn": {"rect": [960, 610, 168, 41]}}), now=t)
         self.assertEqual(st, "waiting_anim")
-        # Pure-pixel Esc skip detected -> pressing_esc
+        # Pure-pixel Esc skip detected -> IMMEDIATELY presses Esc on the EXACT SAME tick (0ms delay!)
         t += 1.0
         st = task.step(Frame(width=1280, height=720, mock_signals={"pixel_cook_esc": True}), now=t)
         self.assertEqual(st, "pressing_esc")
+        self.assertEqual(inp.history[-1]["target"], "escape")
         t += 0.1
         st = task.step(Frame(width=1280, height=720), now=t)
         self.assertEqual(st, "pressing_esc")
@@ -727,12 +728,60 @@ class TestPurePixelPipelines(unittest.TestCase):
             rtask.step(Frame(width=1280, height=720, image=stage_bg), now=t_hit + 0.10)
         self.assertEqual(rtask.metrics.extra["notes_hit"], 3)
 
-        # 5. Top-right `[Esc] Bỏ qua ⏭` skip prompt
+        # 5. Top-right `[Esc] Bỏ qua ⏭` skip prompt (pure-pixel + real `cook_esc_prompt.png` + `cook_skip_icon.png` instant Esc!)
         f_esc = base.copy()
         cv2.rectangle(f_esc, (1102, 24), (1134, 42), (55, 58, 65), -1)
         cv2.putText(f_esc, "Esc", (1104, 38), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (238, 240, 242), 1)
         cv2.putText(f_esc, "Skip >>", (1142, 39), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (238, 242, 245), 2)
         self.assertTrue(pixel_cv.detect_cook_esc_pixel(f_esc).found)
+
+        # 5b. Real bundled `cook_esc_prompt.png` AND RGBA `cook_skip_icon.png` pasted into top-right of 1280x720 cutscene
+        # MUST trigger `CookingTask.step()` to press `escape` IMMEDIATELY on that exact same tick!
+        builtin_dir = Path(__file__).resolve().parents[1] / "templates_builtin"
+        real_esc_path = builtin_dir / "cook_esc_prompt.png"
+        real_skip_path = builtin_dir / "cook_skip_icon.png"
+        if real_esc_path.is_file() and real_skip_path.is_file():
+            import shutil
+
+            cfg_e, vis_e, inp_e, logs_e = self._make_env()
+            tdir_e = Path(vis_e.templates_dir)
+            tdir_e.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(real_esc_path, tdir_e / "cook_esc_prompt.png")
+            shutil.copy2(real_skip_path, tdir_e / "cook_skip_icon.png")
+            vis_e.clear_cache()
+            cfg_e.save_user_overrides({"tasks": {"cooking": {"mode": "petit_loop", "open_kitchen_with_f": False}}})
+
+            # Case A: Real `cook_esc_prompt.png` in top-right (1092, 24) -> instant Esc on the very first detection tick!
+            etask = CookingTask(cfg_e, vis_e, inp_e, lambda lv, t, m: logs_e.append(m))
+            etask.reset()
+            self.assertEqual(etask.step(Frame(width=1280, height=720, image=f_kit_bgr), now=1200.0), "waiting_anim")
+            esc_img = cv2.imread(str(real_esc_path), cv2.IMREAD_COLOR)
+            assert esc_img is not None
+            eh_r, ew_r = esc_img.shape[:2]
+            f_cut_esc = np.full((720, 1280, 3), (48, 64, 92), dtype=np.uint8)
+            f_cut_esc[24 : 24 + eh_r, 1092 : 1092 + ew_r] = esc_img
+            before_esc_cnt = len(inp_e.history)
+            self.assertEqual(etask.step(Frame(width=1280, height=720, image=f_cut_esc), now=1200.12), "pressing_esc")
+            self.assertEqual(len(inp_e.history), before_esc_cnt + 1)
+            self.assertEqual(inp_e.history[-1]["target"], "escape")
+
+            # Case B: ONLY alpha-composited `cook_skip_icon.png` (⏭) in top-right (1205, 22) -> instant Esc on exact tick!
+            etask2 = CookingTask(cfg_e, vis_e, inp_e, lambda lv, t, m: logs_e.append(m))
+            etask2.reset()
+            self.assertEqual(etask2.step(Frame(width=1280, height=720, image=f_kit_bgr), now=1210.0), "waiting_anim")
+            skip_bgra = cv2.imread(str(real_skip_path), cv2.IMREAD_UNCHANGED)
+            assert skip_bgra is not None and skip_bgra.shape[2] == 4
+            sh_r, sw_r = skip_bgra.shape[:2]
+            f_cut_ico = np.full((720, 1280, 3), (52, 74, 108), dtype=np.uint8)
+            a_f = (skip_bgra[:, :, 3:4].astype(np.float32)) / 255.0
+            roi_dst = f_cut_ico[22 : 22 + sh_r, 1205 : 1205 + sw_r].astype(np.float32)
+            f_cut_ico[22 : 22 + sh_r, 1205 : 1205 + sw_r] = (
+                skip_bgra[:, :, :3].astype(np.float32) * a_f + roi_dst * (1.0 - a_f)
+            ).astype(np.uint8)
+            before_ico_cnt = len(inp_e.history)
+            self.assertEqual(etask2.step(Frame(width=1280, height=720, image=f_cut_ico), now=1210.12), "pressing_esc")
+            self.assertEqual(len(inp_e.history), before_ico_cnt + 1)
+            self.assertEqual(inp_e.history[-1]["target"], "escape")
 
         # 6. Cooking reward overlay (golden title + dimmed bottom continue strip)
         f_rw = np.full((720, 1280, 3), (62, 66, 70), dtype=np.uint8)
@@ -1421,6 +1470,64 @@ class TestPurePixelPipelines(unittest.TestCase):
         )
         self.assertEqual(c3, 200)
         self.assertGreaterEqual(len(json.loads(r3.decode("utf-8"))["results"]), 1)
+
+    def test_cooking_instant_esc_image_and_skip_icon_zero_delay(self) -> None:
+        cfg, vis, inp, logs = self._make_env()
+        # Even if an old user_config.json had stale bottom ROI, _esc_roi MUST auto-correct to top-right!
+        cfg.save_user_overrides(
+            {
+                "rois": {"cooking_esc_area": [0.0, 0.78, 1.0, 0.22]},
+                "tasks": {"cooking": {"mode": "petit_loop", "open_kitchen_with_f": False, "target_count": 2}},
+            }
+        )
+        task = CookingTask(cfg, vis, inp, lambda lv, t, m: logs.append(m))
+        task.reset()
+        f_base = Frame(width=1280, height=720, origin_x=100, origin_y=50)
+        esc_roi = task._esc_roi(f_base)
+        self.assertEqual(esc_roi.top, 0)
+        self.assertGreaterEqual(esc_roi.left, 900)
+
+        # 1. Start cooking -> waiting_anim
+        f_btn = Frame(width=1280, height=720, origin_x=100, origin_y=50, mock_signals={"pixel_cook_btn": {"rect": [960, 610, 168, 41]}})
+        self.assertEqual(task.step(f_btn, now=100.0), "waiting_anim")
+
+        # 2. `cook_esc_prompt.png` spotted at +0.10s -> MUST press Esc IMMEDIATELY on this exact same tick!
+        f_esc_img = Frame(
+            width=1280,
+            height=720,
+            origin_x=100,
+            origin_y=50,
+            mock_signals={"templates": {"cook_esc_prompt.png": {"confidence": 0.91, "rect": [1100, 22, 110, 26]}}},
+        )
+        before_n = len(inp.history)
+        self.assertEqual(task.step(f_esc_img, now=100.10), "pressing_esc")
+        self.assertEqual(len(inp.history), before_n + 1)
+        self.assertEqual(inp.history[-1]["action"], "press")
+        self.assertEqual(inp.history[-1]["target"], "escape")
+
+        # 3. If `[Esc] Bỏ qua` is STILL visible after 2 presses, retry #3 presses Esc AND clicks the detected Esc coordinates!
+        self.assertEqual(task.step(f_esc_img, now=100.34), "pressing_esc")
+        self.assertEqual(inp.history[-1]["target"], "escape")
+        self.assertEqual(task.step(f_esc_img, now=100.58), "pressing_esc")
+        self.assertEqual(inp.history[-2]["target"], "escape")
+        self.assertEqual(inp.history[-1]["action"], "click_at")
+        self.assertEqual((inp.history[-1]["x"], inp.history[-1]["y"]), (100 + 1155, 50 + 35))
+
+        # 4. Dish #2 using `cook_skip_icon.png` (⏭) -> ALSO presses Esc IMMEDIATELY on exact same tick!
+        task.reset()
+        inp.history.clear()
+        self.assertEqual(task.step(f_btn, now=200.0), "waiting_anim")
+        f_skip_ico = Frame(
+            width=1280,
+            height=720,
+            origin_x=100,
+            origin_y=50,
+            mock_signals={"templates": {"cook_skip_icon.png": {"confidence": 0.93, "rect": [1205, 22, 22, 21]}}},
+        )
+        before_n2 = len(inp.history)
+        self.assertEqual(task.step(f_skip_ico, now=200.10), "pressing_esc")
+        self.assertEqual(len(inp.history), before_n2 + 1)
+        self.assertEqual(inp.history[-1]["target"], "escape")
 
 
 if __name__ == "__main__":

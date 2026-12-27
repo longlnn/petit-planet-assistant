@@ -147,6 +147,7 @@ class VisionEngine:
         self.reference_width = max(1, int(reference_width))
         self.reference_height = max(1, int(reference_height))
         self._template_cache: dict[str, Any] = {}
+        self._alpha_template_cache: dict[str, tuple[Any, Any]] = {}
         self._scaled_template_cache: dict[tuple[str, int, int], Any] = {}
         self._preferred_scale_cache: dict[tuple[str, int, int], tuple[str, float]] = {}
         self._ocr_engine: Any = None
@@ -224,6 +225,7 @@ class VisionEngine:
 
     def clear_cache(self) -> None:
         self._template_cache.clear()
+        self._alpha_template_cache.clear()
         self._scaled_template_cache.clear()
         self._preferred_scale_cache.clear()
 
@@ -231,6 +233,7 @@ class VisionEngine:
         self.reference_width = max(1, int(width))
         self.reference_height = max(1, int(height))
         self._template_cache.clear()
+        self._alpha_template_cache.clear()
         self._scaled_template_cache.clear()
         self._preferred_scale_cache.clear()
 
@@ -260,6 +263,145 @@ class VisionEngine:
         if img is not None:
             self._template_cache[template_name] = img
         return img
+
+    def _load_template_alpha(self, template_name: str) -> tuple[Any, Any]:
+        """Load template preserving alpha channel (for RGBA HUD icons like `cook_skip_icon.png`)."""
+        if not self.has_opencv:
+            return None, None
+        if template_name in self._alpha_template_cache:
+            return self._alpha_template_cache[template_name]
+        path = self.templates_dir / template_name
+        if not path.exists():
+            return None, None
+        raw = None
+        try:
+            buf = np.fromfile(str(path), dtype=np.uint8)
+            if buf.size > 0:
+                raw = cv2.imdecode(buf, cv2.IMREAD_UNCHANGED)
+        except Exception:
+            raw = None
+        if raw is None:
+            raw = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+        if raw is None:
+            return None, None
+        if raw.ndim == 3 and raw.shape[2] == 4:
+            bgr = raw[:, :, :3].copy()
+            alpha = raw[:, :, 3].copy()
+            if int(np.min(alpha)) >= 250:
+                alpha = None
+        elif raw.ndim == 2:
+            bgr = cv2.cvtColor(raw, cv2.COLOR_GRAY2BGR)
+            alpha = None
+        else:
+            bgr = raw[:, :, :3].copy()
+            alpha = None
+        self._alpha_template_cache[template_name] = (bgr, alpha)
+        return bgr, alpha
+
+    def match_template_alpha(
+        self,
+        frame: Frame,
+        template_name: str,
+        roi: Rect | None = None,
+        threshold: float = 0.74,
+        require_contrast: bool = False,
+    ) -> MatchResult:
+        """Fast (<1ms on HUD ROI) RGBA/RGB template matcher supporting 1:1 user crops & 720p-scaled HUD icons."""
+        mock_templates = frame.mock_signals.get("templates", {})
+        if template_name in mock_templates:
+            return self.match_template(frame, template_name, roi=roi, threshold=threshold)
+
+        if not self.has_opencv or frame.image is None:
+            return MatchResult(found=False, confidence=0.0, template_name=template_name, source="unavailable")
+
+        bgr0, alpha0 = self._load_template_alpha(template_name)
+        if bgr0 is None:
+            return MatchResult(found=False, confidence=0.0, template_name=template_name, source="missing_template")
+
+        sub, ox, oy = self._crop(frame.image, roi)
+        sh, sw = sub.shape[:2]
+        if sh < 8 or sw < 8:
+            return MatchResult(found=False, confidence=0.0, template_name=template_name, source="roi_too_small")
+
+        # Try 1.0 first (exact 1:1 match for user-cropped templates at ANY resolution & 720p built-ins),
+        # then height/720 scaling for built-in 720p icons on 768p/900p/1080p/1440p screens.
+        scales: list[float] = [1.0]
+        h_scale = frame.height / 720.0
+        if abs(h_scale - 1.0) > 0.04:
+            scales.append(h_scale)
+        w_scale = frame.width / 1280.0
+        if abs(w_scale - 1.0) > 0.04 and abs(w_scale - h_scale) > 0.04:
+            scales.append(w_scale)
+
+        sub_gray = cv2.cvtColor(sub, cv2.COLOR_BGR2GRAY) if alpha0 is not None else None
+        best_conf = 0.0
+        th0, tw0 = bgr0.shape[:2]
+
+        for sc in scales:
+            tw = max(6, int(round(tw0 * sc)))
+            th = max(6, int(round(th0 * sc)))
+            if sh < th or sw < tw:
+                continue
+            interp = cv2.INTER_AREA if sc < 1.0 else cv2.INTER_CUBIC
+            t_bgr = bgr0 if (tw == tw0 and th == th0) else cv2.resize(bgr0, (tw, th), interpolation=interp)
+
+            if alpha0 is not None and sub_gray is not None:
+                t_alpha = alpha0 if (tw == tw0 and th == th0) else cv2.resize(alpha0, (tw, th), interpolation=cv2.INTER_NEAREST)
+                t_gray = cv2.cvtColor(t_bgr, cv2.COLOR_BGR2GRAY)
+                mask = (t_alpha >= 128).astype(np.uint8) * 255
+                if int(np.count_nonzero(mask)) < 16:
+                    continue
+                res = cv2.matchTemplate(sub_gray, t_gray, cv2.TM_CCOEFF_NORMED, mask=mask)
+                res = np.nan_to_num(res, nan=-1.0, posinf=-1.0, neginf=-1.0)
+                _, max_val, _, max_loc = cv2.minMaxLoc(res)
+                conf = float(max_val)
+                if conf > best_conf:
+                    best_conf = conf
+                if conf < threshold:
+                    continue
+                mx, my = int(max_loc[0]), int(max_loc[1])
+                if require_contrast:
+                    patch_g = sub_gray[my : my + th, mx : mx + tw]
+                    fill_m = (t_gray >= 175) & (mask > 0)
+                    out_m = (t_gray <= 95) & (mask > 0)
+                    if int(np.count_nonzero(fill_m)) >= 8 and int(np.count_nonzero(out_m)) >= 8:
+                        if float(patch_g[fill_m].mean() - patch_g[out_m].mean()) < 26.0:
+                            continue
+                rect = Rect(x=ox + mx, y=oy + my, width=tw, height=th)
+                return MatchResult(
+                    found=True,
+                    confidence=round(conf, 3),
+                    rect=rect,
+                    template_name=template_name,
+                    source="opencv_alpha",
+                )
+            else:
+                res = cv2.matchTemplate(sub, t_bgr, cv2.TM_CCOEFF_NORMED)
+                res = np.nan_to_num(res, nan=-1.0, posinf=-1.0, neginf=-1.0)
+                _, max_val, _, max_loc = cv2.minMaxLoc(res)
+                conf = float(max_val)
+                if conf > best_conf:
+                    best_conf = conf
+                if conf < threshold:
+                    continue
+                mx, my = int(max_loc[0]), int(max_loc[1])
+                # For compact built-in badges (e.g. 27x14 `[Esc]`), confirm color fidelity via SQDIFF_NORMED
+                if tw0 <= 36 and th0 <= 22 and conf < 0.84:
+                    patch_bgr = sub[my : my + th, mx : mx + tw]
+                    sq_res = cv2.matchTemplate(patch_bgr, t_bgr, cv2.TM_SQDIFF_NORMED)
+                    sq_score = 1.0 - float(np.nan_to_num(sq_res[0, 0], nan=1.0, posinf=1.0, neginf=1.0))
+                    if sq_score < 0.56:
+                        continue
+                rect = Rect(x=ox + mx, y=oy + my, width=tw, height=th)
+                return MatchResult(
+                    found=True,
+                    confidence=round(conf, 3),
+                    rect=rect,
+                    template_name=template_name,
+                    source="opencv_exact",
+                )
+
+        return MatchResult(found=False, confidence=round(best_conf, 3), template_name=template_name, source="opencv_alpha")
 
     @staticmethod
     def _crop(image: Any, roi: Rect | None) -> tuple[Any, int, int]:

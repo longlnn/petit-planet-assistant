@@ -192,13 +192,14 @@
                 </div>
                 <p class="desc">Bấm <code>F</code> vào bếp → <strong>tự tìm &amp; chọn đúng món ăn đã chụp ảnh</strong> → bấm nút <strong>Nấu Ăn</strong> → tự động skip <strong>Esc</strong> nếu xuất hiện → tự bấm vào màn hình đóng bảng nhận đồ → lặp lại đến khi <strong>hết nguyên liệu</strong> hoặc đủ <strong>số vòng lặp</strong>.</p>
 
-                <!-- DISH & COOK BUTTON PHOTO PICKER + INLINE CAPTURE & CROPPER -->
+                <!-- DISH, COOK BUTTON & ESC SKIP PHOTO PICKER + INLINE CAPTURE & CROPPER -->
                 <div class="dish-picker-box">
                   <div class="dish-picker-head">
                     <span>🍲 Ảnh đối chiếu bếp <span id="cook-dish-active-badge" class="badge">Món đang chọn sẵn</span></span>
                     <div class="btn-inline">
                       <button class="btn btn-primary btn-sm" id="btn-open-dish-crop" onclick="openCookCropper('dish')">📸 Chụp ảnh món ăn</button>
                       <button class="btn btn-secondary btn-sm" id="btn-open-cookbtn-crop" onclick="openCookCropper('cook_button')">🟡 Chụp nút Nấu Ăn</button>
+                      <button class="btn btn-secondary btn-sm" id="btn-open-cookesc-crop" onclick="openCookCropper('cook_esc')">⏭️ Chụp Esc Bỏ qua</button>
                     </div>
                   </div>
                   <div class="dish-gallery" id="cook-dish-gallery"></div>
@@ -220,18 +221,37 @@
                     </div>
                   </div>
 
+                  <div class="cook-btn-strip" id="cook-esc-preview-bar">
+                    <div class="cook-btn-strip-info">
+                      <img id="cook-esc-thumb" class="cook-btn-thumb hidden" alt="Ảnh nút Esc Bỏ qua" />
+                      <div>
+                        <div class="cook-btn-strip-title">
+                          ⏭️ Ảnh <strong>Esc Bỏ qua</strong>
+                          <span id="cook-esc-status-badge" class="badge">Đang kiểm tra...</span>
+                        </div>
+                        <div class="setting-sub">Bot đã có sẵn ảnh chuẩn góc trên-phải + icon ⏭; bạn có thể chụp lại <strong>Esc Bỏ qua</strong> đúng màn hình bạn — hễ thấy ảnh này bot lập tức bấm <code>Esc</code> ngay không trễ!</div>
+                      </div>
+                    </div>
+                    <div class="btn-inline">
+                      <button class="btn btn-primary btn-sm" onclick="openCookCropper('cook_esc')">📸 Chụp Esc Bỏ qua</button>
+                      <button class="btn btn-secondary btn-sm hidden" id="btn-del-cookesc" onclick="deleteCookEscTemplate()" title="Xóa ảnh Esc Bỏ qua tùy chỉnh">🗑</button>
+                    </div>
+                  </div>
+
                   <div id="cook-cropper-box" class="dish-cropper-box hidden">
                     <div class="dish-cropper-modes">
                       <span class="muted">Đang chụp &amp; cắt cho:</span>
                       <button class="btn btn-sm btn-primary" id="btn-crop-mode-dish" onclick="setCookCropMode('dish')">🍲 Món ăn cần nấu</button>
                       <button class="btn btn-sm btn-secondary" id="btn-crop-mode-cookbtn" onclick="setCookCropMode('cook_button')">🟡 Nút Nấu Ăn</button>
+                      <button class="btn btn-sm btn-secondary" id="btn-crop-mode-cookesc" onclick="setCookCropMode('cook_esc')">⏭️ Esc Bỏ qua</button>
                     </div>
                     <div class="dish-cropper-tip" id="cook-crop-tip">
                       1. Mở sẵn giao diện <strong>Bếp</strong> trong game → 2. Bấm <strong>Chụp màn hình game</strong> → 3. <strong>Kéo chuột</strong> khoanh ô món ăn muốn nấu → 4. Đặt tên &amp; bấm <strong>Lưu &amp; Chọn món</strong>.
                     </div>
                     <div class="dish-cropper-bar">
-                      <button class="btn btn-primary btn-sm" onclick="captureDishPreview(true)">📸 Chụp màn hình game</button>
-                      <button class="btn btn-secondary btn-sm" onclick="captureDishPreview(false)">📷 Chụp không chuyển cửa sổ</button>
+                      <button class="btn btn-primary btn-sm" onclick="captureDishPreview(true, 0.4)">📸 Chụp màn hình game</button>
+                      <button class="btn btn-secondary btn-sm" onclick="captureDishPreview(true, 3)" title="Chuyển sang game rồi chờ 3 giây mới chụp — rất tiện để kịp bấm Nấu Ăn và bắt đúng khung hình hiện Esc Bỏ qua">⏱️ Chụp sau 3s (bắt Esc)</button>
+                      <button class="btn btn-secondary btn-sm" onclick="captureDishPreview(false, 0)">📷 Chụp không chuyển cửa sổ</button>
                       <input type="text" id="cook-dish-name" placeholder="Tên món (vd: banh_mi, sup_nam)" />
                       <button class="btn btn-ok btn-sm" id="btn-save-dish-crop" onclick="saveDishCrop()">💾 Lưu &amp; Chọn món</button>
                       <button class="btn btn-secondary btn-sm" onclick="toggleDishCropper(false)">✖ Đóng</button>
