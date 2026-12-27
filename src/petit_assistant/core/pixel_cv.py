@@ -1062,7 +1062,7 @@ def detect_cook_esc_pixel(
             return PixelHit(found=False, source="pixel_cook_esc")
 
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    dark = (hsv[:, :, 2] <= 145) & (hsv[:, :, 1] <= 125)
+    dark = (hsv[:, :, 2] <= 122) & (hsv[:, :, 1] <= 105)
     bright = (hsv[:, :, 2] >= 165) & (hsv[:, :, 1] <= 95)
 
     # Compact dark `[Esc]` keycap badge (real `cook_esc_prompt.png` = 27x14, dark=53%, white=11%)
