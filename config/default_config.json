@@ -210,7 +210,7 @@
       "confirm_wait_sec": 0.25,
       "fast_skip_showcase": true,
       "ai_adaptive_enabled": true,
-      "stage2_rapid_esc": false,
+      "stage2_rapid_esc": true,
       "template_threshold": 0.65,
       "miss_timeout_sec": 8.0,
       "stop_on_ocr_empty": true,

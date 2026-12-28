@@ -132,6 +132,7 @@ class CookingTask(BaseTask):
         self._last_esc_ocr_ts: float = 0.0
         self._last_reward_ocr_ts: float = 0.0
         self._post_esc_settle_streak: int = 0
+        self._stage3_seen: bool = False
         self._last_showcase_click_ts: float = 0.0
         self._showcase_clicks: int = 0
         self._reward_dismiss_retries: int = 0
@@ -170,6 +171,7 @@ class CookingTask(BaseTask):
         self._last_esc_ocr_ts = 0.0
         self._last_reward_ocr_ts = 0.0
         self._post_esc_settle_streak = 0
+        self._stage3_seen = False
         self._last_showcase_click_ts = 0.0
         self._showcase_clicks = 0
         self._reward_dismiss_retries = 0
@@ -415,19 +417,27 @@ class CookingTask(BaseTask):
         b = patch[:, :, 0].astype(np.int16)
         g = patch[:, :, 1].astype(np.int16)
         r = patch[:, :, 2].astype(np.int16)
-        gold = (
+        vivid_gold = (
             (hsv[:, :, 0] >= 12)
-            & (hsv[:, :, 0] <= 35)
+            & (hsv[:, :, 0] <= 36)
             & (hsv[:, :, 1] >= 80)
             & (hsv[:, :, 2] >= 150)
             & ((r - b) >= 50)
             & ((g - b) >= 24)
         )
-        return float(np.mean(gold)) >= 0.18
+        pastel_cream = (
+            (hsv[:, :, 0] >= 12)
+            & (hsv[:, :, 0] <= 46)
+            & (hsv[:, :, 1] >= 22)
+            & (hsv[:, :, 2] >= 182)
+            & ((r - b) >= 16)
+            & ((g - b) >= 12)
+        )
+        return float(np.mean(vivid_gold | pastel_cream)) >= 0.18
 
     @staticmethod
     def _is_cook_button_active(frame: Frame, rect: Rect | None) -> bool:
-        """Verify a template-matched 'Nấu Ăn' button interior is active/colored (NOT grayed-out)."""
+        """Verify a template-matched 'Nấu Ăn' button interior is active (golden OR pastel lemon-cream, NOT grayed-out)."""
         if frame.image is None or rect is None:
             return True
         try:
@@ -449,8 +459,11 @@ class CookingTask(BaseTask):
             return True
         patch = frame.image[y0:y1, x0:x1]
         hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
-        colored = (hsv[:, :, 1] >= 55) & (hsv[:, :, 2] >= 110)
-        return float(np.mean(colored)) >= 0.25
+        b = patch[:, :, 0].astype(np.int16)
+        r = patch[:, :, 2].astype(np.int16)
+        colored = (hsv[:, :, 1] >= 48) & (hsv[:, :, 2] >= 115)
+        warm_bright = (hsv[:, :, 2] >= 185) & (hsv[:, :, 1] >= 20) & ((r - b) >= 14)
+        return float(np.mean(colored | warm_bright)) >= 0.24
 
     @staticmethod
     def _describe_cook_btn(hit: MatchResult) -> str:
@@ -610,21 +623,21 @@ class CookingTask(BaseTask):
                     frame,
                     "cook_skip_icon.png",
                     roi=esc_roi,
-                    threshold=0.75,
-                    require_contrast=True,
+                    threshold=0.68,
+                    require_contrast=False,
                 )
             except TypeError:
-                ico_hit = alpha_matcher(frame, "cook_skip_icon.png", roi=esc_roi, threshold=0.75)
+                ico_hit = alpha_matcher(frame, "cook_skip_icon.png", roi=esc_roi, threshold=0.68)
             if ico_hit.found:
                 return True, f"icon Bỏ qua ⏭ ({ico_hit.confidence:.2f})", ico_hit.center
 
-        # Layer 3: Pure-pixel `<0.3ms` detector fallback
+        # Layer 3: Pure-pixel `<0.3ms` detector fallback (works over BOTH bright skies AND dark night trees!)
         if hasattr(self.vision, "detect_cook_esc_pixel"):
             pix = self.vision.detect_cook_esc_pixel(frame, baseline_gray=self._esc_baseline)
             if pix.found:
                 return True, f"pixel Esc ({pix.confidence:.2f})", pix.center
 
-        # Layer 4: Mock OCR OR throttled tiny top-right ROI RapidOCR ("Esc" / "Bỏ qua" / "Skip" / "跳过")
+        # Layer 4: Mock OCR OR fast tiny top-right ROI RapidOCR ("Esc" / "Bỏ qua" / "Skip" / "跳过")
         has_mock_ocr = "ocr_text" in frame.mock_signals or "ocr_boxes" in frame.mock_signals
         if has_mock_ocr:
             if "ocr_boxes" in frame.mock_signals:
@@ -639,7 +652,7 @@ class CookingTask(BaseTask):
                 or "跳过" in txt
             ):
                 return True, "OCR chữ 'Esc Bỏ qua'", None
-        elif frame.image is not None and baseline_changed and self.vision.has_ocr and (ts - self._last_esc_ocr_ts) >= 0.35:
+        elif frame.image is not None and baseline_changed and self.vision.has_ocr and (ts - self._last_esc_ocr_ts) >= 0.15:
             self._last_esc_ocr_ts = ts
             txt = _norm_vi(self.vision.read_text(frame, roi=esc_roi))
             if txt and (
@@ -1383,6 +1396,7 @@ class CookingTask(BaseTask):
                     self._last_showcase_click_ts = ts
                     self._showcase_clicks = 0
                     self._post_esc_settle_streak = 0
+                    self._stage3_seen = False
                     # Press Esc IMMEDIATELY on this exact tick (0ms wasted waiting for next frame!)
                     self._press_esc_now(ts, why_esc, hit_center=esc_hit_center)
                     self._transition("pressing_esc", ts)
@@ -1391,17 +1405,19 @@ class CookingTask(BaseTask):
             self.prev_frame = frame
             return self.state
 
-        # -------------------- 3A. STAGE 1 ESC + STAGE 2 SAFE PRODUCTS/SHOWCASE SKIP -> BACK TO KITCHEN --------------------
+        # -------------------- 3A. STAGE 1 ESC + STAGE 2 SHOWCASE (Đại Tiệc Kỳ Tích) -> STAGE 3 (Nhận Vật Phẩm) --------------------
         if self.state == "pressing_esc":
             fast_skip = bool(cfg.get("fast_skip_showcase", True))
-            # Default False: use safe empty-floor click (NEVER closes the kitchen menu!); Esc spam is opt-in only!
-            stage2_rapid_esc = bool(cfg.get("stage2_rapid_esc", False))
+            # Stage 2 (`Đại Tiệc Kỳ Tích!` / `Hoàn Hảo!` / `Thần Bếp`) ONLY skips via `Esc` (clicks do NOT skip it!).
+            # Strictly locked OFF as soon as `_is_kitchen_menu_back` OR `_stage3_seen` (`Nhận Vật Phẩm`) fires!
+            stage2_rapid_esc = bool(cfg.get("stage2_rapid_esc", True))
             cai = self._cooking_ai()
             if not self._esc_sent:
                 self._esc_press_count = 0
                 self._last_showcase_click_ts = ts
                 self._showcase_clicks = 0
                 self._reward_fade_since = 0.0
+                self._stage3_seen = False
                 self._press_esc_now(ts, "bỏ qua hoạt ảnh nấu", hit_center=self._esc_hit_center)
                 self.state_entered_at = ts
                 self.prev_frame = frame
@@ -1445,13 +1461,13 @@ class CookingTask(BaseTask):
                     self.prev_frame = frame
                     return self.state
 
-            # 3. ZERO-DELAY COOKED PRODUCTS / REWARD SCREEN DETECTION (starts immediately from frame 1!):
-            # Immediately recognizes the post-Esc "Màn hình hiển thị các sản phẩm được nấu" / "Nhấn vào màn hình để tiếp tục"
-            # via 5 fast layers (<1.2ms) and clicks IMMEDIATELY on that exact tick!
+            # 3. ZERO-DELAY STAGE 3 `Nhận Vật Phẩm` / COOKED PRODUCTS SCREEN DETECTION:
+            # Locks `_stage3_seen = True` so NO further Stage 2 Esc can ever fire, then clicks IMMEDIATELY!
             esc_wait = max(0.18, float(cfg.get("esc_to_summary_sec", 0.30)))
             has_mock_products = "pixel_cook_products" in frame.mock_signals
             found_rw, rw_match, rw_src = self._detect_reward_banner(frame, ts, thresh)
             if found_rw:
+                self._stage3_seen = True
                 if cai is not None:
                     cai.observe_state("products_screen", frame)
                     cai.observe_state("reward", frame)
@@ -1467,11 +1483,12 @@ class CookingTask(BaseTask):
                 return self.state
 
             # 3B. Stage 3 Reward Title Fade-In Guard (<0.15ms):
-            # When top-center golden `"Nhận vật phẩm"` begins fading in, PAUSE rapid Stage 2 Esc
-            # so a stray Esc never closes the kitchen; dismiss cleanly once fade settles!
+            # When top-center `★ Nhận Vật Phẩm ★` begins fading in, IMMEDIATELY lock `_stage3_seen = True`
+            # (pausing Stage 2 Esc so a stray Esc NEVER closes the kitchen!), then dismiss cleanly!
             if fast_skip and hasattr(self.vision, "detect_cook_reward_title_pixel"):
                 title_hit = self.vision.detect_cook_reward_title_pixel(frame)
                 if title_hit.found:
+                    self._stage3_seen = True
                     if self._reward_fade_since <= 0.0:
                         self._reward_fade_since = ts
                     fade_hold = min(0.14, cai.learned_reward_fade_sec if cai is not None else 0.12)
@@ -1495,30 +1512,29 @@ class CookingTask(BaseTask):
                     return self.state
                 self._reward_fade_since = 0.0
 
-            # 4. Stage 2 Showcase / Cooked Products Fast Click Accelerator:
-            # Default: rapidly clicks SAFE_CONTINUE_CLICK (590, 660 — neutral empty floor, NEVER closes kitchen!)
-            # every 0.13s to breeze straight through Dish Reveal & Cooked Products back to the kitchen!
-            # Opt-in: rapid Esc if user explicitly turned on `stage2_rapid_esc`.
-            pulse_gap = cai.learned_stage2_pulse_sec if cai is not None else 0.068
+            # 4. Stage 2 Showcase Accelerator (`Đại Tiệc Kỳ Tích!` / `Hoàn Hảo!` / `Thần Bếp`):
+            # In Petit Planet, Stage 2 skips cleanly on rapid `Esc` (strictly locked OFF if kitchen returned
+            # OR `_stage3_seen` is True!). Once `_stage3_seen` is True, only safe screen clicks are ever used.
+            pulse_gap = cai.learned_stage2_pulse_sec if cai is not None else 0.085
             if (
                 fast_skip
                 and (frame.image is not None or frame.mock_signals.get("showcase_screen"))
                 and elapsed >= 0.14
-                and (ts - self._last_showcase_click_ts) >= (pulse_gap if stage2_rapid_esc else 0.13)
-                and self._showcase_clicks < 20
+                and (ts - self._last_showcase_click_ts) >= (max(0.08, pulse_gap) if (stage2_rapid_esc and not self._stage3_seen) else 0.13)
+                and self._showcase_clicks < 14
             ):
                 if cai is not None and not self._showcase_observed_this_dish:
                     cai.observe_state("showcase", frame)
                     self._showcase_observed_this_dish = True
-                if stage2_rapid_esc:
+                if stage2_rapid_esc and not self._stage3_seen:
                     try:
-                        self.input_ctrl.press("escape", hold_ms=28, fast=True)
+                        self.input_ctrl.press("escape", hold_ms=30, fast=True)
                     except TypeError:
-                        self.input_ctrl.press("escape", hold_ms=28)
+                        self.input_ctrl.press("escape", hold_ms=30)
                     self._last_showcase_click_ts = ts
                     self._showcase_clicks += 1
                     self.metrics.actions_performed += 1
-                    self.metrics.last_detection = f"⚡ AI bắn Esc skip thành phẩm (#{self._showcase_clicks} · {int(pulse_gap*1000)}ms)"
+                    self.metrics.last_detection = f"⚡ Skip Stage 2 (Đại Tiệc/Thành phẩm · Esc #{self._showcase_clicks})"
                 else:
                     safe_pt = self._safe_continue_point(frame)
                     try:

@@ -961,15 +961,29 @@ def detect_cook_button_pixel(
     g = crop[:, :, 1].astype(np.int16)
     r = crop[:, :, 2].astype(np.int16)
 
-    # Wide warm golden-yellow / amber range (NO upper saturation cap so vivid yellow buttons match too!)
-    gold = (
+    # Accept BOTH vivid golden-amber AND Petit Planet's soft pastel lemon-cream active "Nấu Ăn" button
+    # (neutral gray disabled buttons have S < 18 or R-B < 12 or V < 170 and are still strictly rejected!)
+    vivid_gold = (
         (hsv[:, :, 0] >= 12)
-        & (hsv[:, :, 0] <= 35)
-        & (hsv[:, :, 1] >= 85)
-        & (hsv[:, :, 2] >= 155)
-        & ((r - b) >= 55)
-        & ((g - b) >= 28)
-    ).astype(np.uint8)
+        & (hsv[:, :, 0] <= 36)
+        & (hsv[:, :, 1] >= 80)
+        & (hsv[:, :, 2] >= 150)
+        & ((r - b) >= 50)
+        & ((g - b) >= 24)
+    )
+    # Pastel lemon-cream pill ONLY allowed in the bottom cooking bar (y >= 0.72 of frame)
+    row_ys = (np.arange(rh, dtype=np.float32) + float(ry)) / float(max(1, fh))
+    lower_bar_mask = (row_ys >= 0.72)[:, None]
+    pastel_cream = (
+        lower_bar_mask
+        & (hsv[:, :, 0] >= 12)
+        & (hsv[:, :, 0] <= 46)
+        & (hsv[:, :, 1] >= 22)
+        & (hsv[:, :, 2] >= 182)
+        & ((r - b) >= 16)
+        & ((g - b) >= 12)
+    )
+    gold = (vivid_gold | pastel_cream).astype(np.uint8)
     # Close thin letter cutouts inside the pill button (scales cleanly across 720p/1080p/1440p)
     ky = max(5, int(round(7 * sy)) | 1)
     kx = max(9, int(round(13 * sx)) | 1)
@@ -1112,11 +1126,57 @@ def detect_cook_esc_pixel(
                 detail=f"esc={ew}x{eh}, right_px={right_bright}",
             )
 
+    # Fallback 2 (Night Sky / Dark Trees safe!):
+    # When the background behind `[Esc] Bỏ Qua ⏭` is dark night sky/trees, the dark `[Esc]` box
+    # merges into the background. Detect the crisp horizontal bright white `[Esc] Bỏ Qua ⏭` text+icon strip!
+    white_txt = (hsv[:, :, 2] >= 182) & (hsv[:, :, 1] <= 75)
+    # Close horizontal letter gaps across "Esc   Bỏ Qua ⏭" into a single crisp horizontal pill
+    h_close_k = max(13, int(round(26 * sx)) | 1)
+    v_close_k = max(3, int(round(5 * sy)) | 1)
+    merged_w = cv2.morphologyEx(white_txt.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((v_close_k, h_close_k), dtype=np.uint8))
+    w_lbl, _, w_stats, _ = cv2.connectedComponentsWithStats(merged_w)
+    min_tw = max(55, int(round(78 * sx)))
+    max_tw = max(180, int(round(235 * sx)))
+    min_th = max(8, int(round(10 * sy)))
+    max_th = max(24, int(round(36 * sy)))
+    for lbl in range(1, w_lbl):
+        wx, wy, ww, wh, _ = int(w_stats[lbl, 0]), int(w_stats[lbl, 1]), int(w_stats[lbl, 2]), int(w_stats[lbl, 3]), int(w_stats[lbl, 4])
+        if not (min_tw <= ww <= max_tw and min_th <= wh <= max_th):
+            continue
+        if (ww / float(max(1, wh))) < 3.2:
+            continue
+        patch_w = white_txt[wy : wy + wh, wx : wx + ww]
+        w_ratio = float(np.mean(patch_w))
+        if not (0.08 <= w_ratio <= 0.58):
+            continue
+        # Must sit over a darker local backdrop (high contrast white-on-dark `[Esc] Bỏ Qua ⏭`!)
+        pad_y0 = max(0, wy - 4)
+        pad_y1 = min(crop.shape[0], wy + wh + 4)
+        pad_x0 = max(0, wx - 4)
+        pad_x1 = min(crop.shape[1], wx + ww + 4)
+        bg_v = hsv[pad_y0:pad_y1, pad_x0:pad_x1, 2]
+        bg_dark = float(np.mean(bg_v <= 145))
+        contrast = float(np.percentile(bg_v.ravel(), 98) - np.percentile(bg_v.ravel(), 25))
+        if bg_dark >= 0.40 and contrast >= 58.0:
+            rect = Rect(x=rx + wx, y=ry + wy, width=ww, height=wh)
+            return PixelHit(
+                found=True,
+                confidence=0.88,
+                center=rect.center,
+                rect=rect,
+                source="pixel_cook_esc",
+                detail=f"night_esc={ww}x{wh}, w={w_ratio:.2f}, c={contrast:.0f}",
+            )
+
     return PixelHit(found=False, source="pixel_cook_esc")
 
 
 def detect_cook_reward_pixel(frame_bgr: Any) -> PixelHit:
-    """Detect Petit Planet's `"Nhận vật phẩm / 获得物品" + "Nhấn vào màn hình để tiếp tục"` overlay (<0.4ms)."""
+    """Detect Petit Planet's `"★ Nhận Vật Phẩm ★" + "Nhấn vào màn hình để tiếp tục"` overlay (<0.4ms).
+
+    Works on BOTH dark night floors AND bright snowy/daylight floors (bottom strip does NOT require
+    a dark floor backdrop — uses the invariant dark top vignette + golden/cream title + crisp bottom text!).
+    """
     if not _valid_bgr(frame_bgr):
         return PixelHit(found=False, source="pixel_cook_reward")
 
@@ -1128,7 +1188,7 @@ def detect_cook_reward_pixel(frame_bgr: Any) -> PixelHit:
     if title_bgr.size == 0 or cont_bgr.size == 0:
         return PixelHit(found=False, source="pixel_cook_reward")
 
-    # 1. Top-center golden OR pale-gold/cream title ink over dimmed translucent backdrop
+    # 1. Top-center golden OR pale-gold/cream `★ Nhận Vật Phẩm ★` + gift-box icon over dark top vignette
     thsv = cv2.cvtColor(title_bgr, cv2.COLOR_BGR2HSV)
     gold_title = (
         (thsv[:, :, 0] >= 12)
@@ -1141,38 +1201,59 @@ def detect_cook_reward_pixel(frame_bgr: Any) -> PixelHit:
     title_cream_ratio = float(np.mean(cream_title))
     title_ink_ratio = max(title_gold_ratio, title_cream_ratio * 0.85)
     title_dark_ratio = float(np.mean(thsv[:, :, 2] <= 158))
-    if title_ink_ratio < 0.018 or title_dark_ratio < 0.28:
+    if title_ink_ratio < 0.016 or title_dark_ratio < 0.32:
         return PixelHit(found=False, source="pixel_cook_reward")
 
-    # 2. Bottom-center dimmed strip with centered bright cream/white continue prompt (real `cook_confirm.png`)
+    # 2. Bottom-center `"Nhấn vào màn hình để tiếp tục"` text check (works on dark floors AND bright snow!)
     chsv = cv2.cvtColor(cont_bgr, cv2.COLOR_BGR2HSV)
     cont_dark_ratio = float(np.mean(chsv[:, :, 2] <= 152))
-    cont_bright = (chsv[:, :, 2] >= 155) & (chsv[:, :, 1] <= 105)
+    cont_bright = (chsv[:, :, 2] >= 165) & (chsv[:, :, 1] <= 95)
     cont_bright_ratio = float(np.mean(cont_bright))
     v_flat = chsv[:, :, 2].ravel()
     cont_contrast = float(np.percentile(v_flat, 99) - np.percentile(v_flat, 25))
-    if cont_dark_ratio < 0.36 or not (0.007 <= cont_bright_ratio <= 0.38) or cont_contrast < 42.0:
+
+    dark_floor_ok = cont_dark_ratio >= 0.34 and (0.006 <= cont_bright_ratio <= 0.38) and cont_contrast >= 40.0
+    # Bright snow/daylight floor: white/cream text stands out sharply against mid-bright frosted overlay (V 140..205)
+    cgray = cv2.cvtColor(cont_bgr, cv2.COLOR_BGR2GRAY)
+    white_stroke = (chsv[:, :, 2] >= 210) & (chsv[:, :, 1] <= 55)
+    white_stroke_ratio = float(np.mean(white_stroke))
+    edge_ratio = float(np.mean(cv2.Canny(cgray, 55, 140) > 0))
+    # Also verify dark top-left & top-right vignette corners (always dark on Nhận Vật Phẩm even over snow!)
+    tl_v = cv2.cvtColor(frame_bgr[int(fh * 0.04) : int(fh * 0.24), int(fw * 0.04) : int(fw * 0.28)], cv2.COLOR_BGR2HSV)[:, :, 2]
+    tr_v = cv2.cvtColor(frame_bgr[int(fh * 0.04) : int(fh * 0.24), int(fw * 0.72) : int(fw * 0.96)], cv2.COLOR_BGR2HSV)[:, :, 2]
+    top_vignette_dark = 0.5 * (float(np.mean(tl_v <= 135)) + float(np.mean(tr_v <= 135)))
+    snow_floor_ok = (
+        top_vignette_dark >= 0.65
+        and (0.004 <= white_stroke_ratio <= 0.30)
+        and edge_ratio >= 0.008
+        and cont_contrast >= 22.0
+    )
+    if not (dark_floor_ok or snow_floor_ok):
+        return PixelHit(found=False, source="pixel_cook_reward")
+
+    # Never confuse an active Kitchen Menu with the Reward modal
+    if detect_cook_button_pixel(frame_bgr).found:
         return PixelHit(found=False, source="pixel_cook_reward")
 
     click_pt = (cx + cw // 2, cy + ch // 2)
     return PixelHit(
         found=True,
-        confidence=round(min(0.98, 0.65 + title_ink_ratio * 2.0 + cont_dark_ratio * 0.2), 3),
+        confidence=round(min(0.98, 0.66 + title_ink_ratio * 2.0 + max(cont_dark_ratio, top_vignette_dark) * 0.18), 3),
         center=click_pt,
         rect=Rect(x=cx, y=cy, width=cw, height=ch),
         source="pixel_cook_reward",
-        detail=f"title={title_ink_ratio:.2f}, dark={cont_dark_ratio:.2f}",
+        detail=f"title={title_ink_ratio:.2f}, top_dark={top_vignette_dark:.2f}, snow={snow_floor_ok}",
     )
 
 
 def detect_cook_products_screen_pixel(frame_bgr: Any) -> PixelHit:
-    """Detect Petit Planet's post-Esc cooked products display screen in <0.35ms (ZERO templates!).
+    """Detect Petit Planet's post-Esc cooked products display screen (`Nhận Vật Phẩm`) in <0.35ms.
 
-    Matches the cooked dishes showcase/summary screen shown immediately after pressing Esc:
-      - Dimmed translucent scrim covering left & right outer margins (`V <= 155 >= 50%`)
-      - Center product display region with bright colorful dish card(s) / item slots (standing out over the scrim)
-      - Bottom-center `"Nhấn vào màn hình để tiếp tục"` cream/white text strip over dimmed overlay
-    Works across all dish counts (1..5), all UI languages, and bright/pale/white title variants.
+    Calibrated directly on live Vietnamese Petit Planet frames (both dark night AND bright snowy floors!):
+      - Invariant dark top gradient vignette (`y = 4%..26%`, left & right corners dark `V <= 135 >= 65%`)
+      - Center horizontal product showcase row with bright colorful circular dish badges
+      - Bottom-center `"Nhấn vào màn hình để tiếp tục"` text (dark-floor OR snow-floor safe)
+      - Strictly excluded whenever the kitchen `"Nấu Ăn"` button is visible!
     """
     if not _valid_bgr(frame_bgr):
         return PixelHit(found=False, source="pixel_cook_products")
@@ -1183,57 +1264,60 @@ def detect_cook_products_screen_pixel(frame_bgr: Any) -> PixelHit:
     if cont_bgr.size == 0:
         return PixelHit(found=False, source="pixel_cook_products")
 
-    # 1. Bottom-center dimmed strip + crisp cream/white `"Nhấn vào màn hình để tiếp tục"` text
-    chsv = cv2.cvtColor(cont_bgr, cv2.COLOR_BGR2HSV)
-    cont_dark_ratio = float(np.mean(chsv[:, :, 2] <= 155))
-    cont_bright = (chsv[:, :, 2] >= 152) & (chsv[:, :, 1] <= 108)
-    cont_bright_ratio = float(np.mean(cont_bright))
-    v_flat = chsv[:, :, 2].ravel()
-    cont_contrast = float(np.percentile(v_flat, 99) - np.percentile(v_flat, 25))
-    if cont_dark_ratio < 0.36 or not (0.006 <= cont_bright_ratio <= 0.40) or cont_contrast < 40.0:
+    # 1. Invariant dark top gradient vignette across left & right upper corners (always dark on Nhận Vật Phẩm!)
+    y_t0, y_t1 = int(round(fh * 0.04)), int(round(fh * 0.26))
+    tl = frame_bgr[y_t0:y_t1, int(round(fw * 0.04)) : int(round(fw * 0.28))]
+    tr = frame_bgr[y_t0:y_t1, int(round(fw * 0.72)) : int(round(fw * 0.96))]
+    if tl.size == 0 or tr.size == 0:
+        return PixelHit(found=False, source="pixel_cook_products")
+    tlv = cv2.cvtColor(tl, cv2.COLOR_BGR2HSV)[:, :, 2]
+    trv = cv2.cvtColor(tr, cv2.COLOR_BGR2HSV)[:, :, 2]
+    top_dark = 0.5 * (float(np.mean(tlv <= 135)) + float(np.mean(trv <= 135)))
+    top_v_mean = 0.5 * (float(np.mean(tlv)) + float(np.mean(trv)))
+    if top_dark < 0.65 or top_v_mean > 125.0:
         return PixelHit(found=False, source="pixel_cook_products")
 
-    # 2. Outer left & right dimmed scrim margins (real modal scrim is dark charcoal V <= 118, NOT lit kitchen!)
-    margin_w = max(24, int(round(fw * 0.12)))
-    y_top = int(round(fh * 0.20))
-    y_bot = int(round(fh * 0.78))
-    left_m = frame_bgr[y_top:y_bot, 0:margin_w]
-    right_m = frame_bgr[y_top:y_bot, fw - margin_w : fw]
-    if left_m.size == 0 or right_m.size == 0:
-        return PixelHit(found=False, source="pixel_cook_products")
-    lv = cv2.cvtColor(left_m, cv2.COLOR_BGR2HSV)[:, :, 2]
-    rv = cv2.cvtColor(right_m, cv2.COLOR_BGR2HSV)[:, :, 2]
-    scrim_dark = 0.5 * (float(np.mean(lv <= 130)) + float(np.mean(rv <= 130)))
-    scrim_v_mean = 0.5 * (float(np.mean(lv)) + float(np.mean(rv)))
-    if scrim_dark < 0.65 or scrim_v_mean > 118.0:
-        return PixelHit(found=False, source="pixel_cook_products")
-
-    # 2b. Kitchen-screen guard: if a golden-amber "Nấu Ăn" pill is active in the bottom-right/center,
-    # this is the KITCHEN MENU, NOT the cooked-products modal!
+    # 2. Kitchen-screen guard: if "Nấu Ăn" pill is visible -> KITCHEN MENU, NOT cooked-products modal!
     if detect_cook_button_pixel(frame_bgr).found:
         return PixelHit(found=False, source="pixel_cook_products")
 
-    # 3. Center cooked-products card zone must have distinct brighter/colorful dish content over the dimmed scrim
+    # 3. Bottom-center `"Nhấn vào màn hình để tiếp tục"` text check (dark floor OR bright snow floor!)
+    chsv = cv2.cvtColor(cont_bgr, cv2.COLOR_BGR2HSV)
+    cont_dark_ratio = float(np.mean(chsv[:, :, 2] <= 155))
+    cont_bright_ratio = float(np.mean((chsv[:, :, 2] >= 152) & (chsv[:, :, 1] <= 108)))
+    v_flat = chsv[:, :, 2].ravel()
+    cont_contrast = float(np.percentile(v_flat, 99) - np.percentile(v_flat, 25))
+    cgray = cv2.cvtColor(cont_bgr, cv2.COLOR_BGR2GRAY)
+    edge_ratio = float(np.mean(cv2.Canny(cgray, 50, 135) > 0))
+    white_stroke_ratio = float(np.mean((chsv[:, :, 2] >= 205) & (chsv[:, :, 1] <= 60)))
+    bottom_ok = (
+        (cont_dark_ratio >= 0.34 and (0.006 <= cont_bright_ratio <= 0.40) and cont_contrast >= 40.0)
+        or (edge_ratio >= 0.008 and (0.004 <= white_stroke_ratio <= 0.35) and cont_contrast >= 20.0)
+    )
+    if not bottom_ok:
+        return PixelHit(found=False, source="pixel_cook_products")
+
+    # 4. Center cooked-products row must contain bright colorful circular dish badges
     px, py, pw, ph = _scale_roi(COOK_PRODUCTS_CENTER_ROI_720, fw, fh)
     prod_bgr = frame_bgr[py : py + ph, px : px + pw]
     if prod_bgr.size == 0:
         return PixelHit(found=False, source="pixel_cook_products")
     phsv = cv2.cvtColor(prod_bgr, cv2.COLOR_BGR2HSV)
     prod_bright = float(np.mean(phsv[:, :, 2] >= 165))
-    prod_color = float(np.mean((phsv[:, :, 1] >= 65) & (phsv[:, :, 2] >= 135)))
+    prod_color = float(np.mean((phsv[:, :, 1] >= 60) & (phsv[:, :, 2] >= 135)))
     prod_v_p95 = float(np.percentile(phsv[:, :, 2].ravel(), 95))
-    if prod_bright < 0.04 or (prod_color < 0.025 and (prod_v_p95 - scrim_v_mean) < 55.0):
+    if prod_bright < 0.04 or (prod_color < 0.025 and (prod_v_p95 - top_v_mean) < 55.0):
         return PixelHit(found=False, source="pixel_cook_products")
 
     click_pt = (cx + cw // 2, cy + ch // 2)
-    conf = min(0.97, 0.64 + 0.16 * scrim_dark + 0.14 * min(1.0, prod_bright / 0.22) + 0.08 * min(1.0, cont_contrast / 90.0))
+    conf = min(0.97, 0.65 + 0.16 * top_dark + 0.12 * min(1.0, prod_bright / 0.20) + 0.07 * min(1.0, cont_contrast / 75.0))
     return PixelHit(
         found=True,
         confidence=round(conf, 3),
         center=click_pt,
         rect=Rect(x=cx, y=cy, width=cw, height=ch),
         source="pixel_cook_products",
-        detail=f"scrim={scrim_dark:.2f}, dishes={prod_bright:.2f}, cont={cont_contrast:.0f}",
+        detail=f"top_dark={top_dark:.2f}, dishes={prod_bright:.2f}, edge={edge_ratio:.3f}",
     )
 
 

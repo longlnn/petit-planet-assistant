@@ -113,7 +113,7 @@ class AdaptiveAITests(unittest.TestCase):
         f_show = Frame(1280, 720, mock_signals={"showcase_screen": True, "ai_cook_signature": [0.80] * 16 + [0.0] * 8})
         before_esc = len([h for h in inp.history if h["action"] == "press" and h["target"] == "escape"])
         self.assertEqual(task.step(f_show, now=100.38), "pressing_esc")
-        self.assertEqual(task.step(f_show, now=100.46), "pressing_esc")
+        self.assertEqual(task.step(f_show, now=100.47), "pressing_esc")
         after_esc = len([h for h in inp.history if h["action"] == "press" and h["target"] == "escape"])
         self.assertEqual(after_esc, before_esc + 2)
         self.assertGreaterEqual(len(store.cooking.showcase_clusters), 1)
@@ -367,6 +367,41 @@ class AdaptiveAITests(unittest.TestCase):
         img_dark_kitchen[610:651, 960:1128] = (45, 195, 245)
         cv2.putText(img_dark_kitchen, "NAU AN", (982, 638), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (255, 255, 255), 2)
         self.assertFalse(detect_cook_products_screen_pixel(img_dark_kitchen).found)
+
+        # 2c. Video-calibrated checks (v2.0.7):
+        from petit_assistant.core.pixel_cv import (
+            detect_cook_button_pixel,
+            detect_cook_esc_pixel,
+            detect_cook_reward_pixel,
+        )
+
+        # (i) Pastel lemon-cream "Nấu Ăn" button in bottom cooking bar (MAX=5 state in real game video!)
+        img_pastel = np.full((720, 1280, 3), (75, 68, 82), dtype=np.uint8)
+        img_pastel[612:654, 1020:1196] = (178, 224, 226)  # Pastel lemon-cream BGR (S~53, V~226, R-B=48)
+        cv2.putText(img_pastel, "Nau An", (1055, 640), cv2.FONT_HERSHEY_SIMPLEX, 0.78, (55, 58, 62), 2)
+        pastel_hit = detect_cook_button_pixel(img_pastel)
+        self.assertTrue(pastel_hit.found)
+        self.assertTrue(CookingTask._is_cook_button_active(Frame(1280, 720, image=img_pastel), pastel_hit.rect))
+
+        # (ii) Night-sky / dark-tree "[Esc] Bỏ Qua ⏭" top-right prompt (dark trees behind dark Esc badge!)
+        img_night_esc = np.full((720, 1280, 3), (38, 26, 36), dtype=np.uint8)
+        cv2.putText(img_night_esc, "Esc  Bo Qua >>", (1075, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.68, (242, 244, 246), 2)
+        night_esc_hit = detect_cook_esc_pixel(img_night_esc)
+        self.assertTrue(night_esc_hit.found)
+
+        # (iii) Snowy-floor "Nhận Vật Phẩm" screen (dark top vignette + BRIGHT snow bottom V~185!)
+        img_snow_rw = np.zeros((720, 1280, 3), dtype=np.uint8)
+        img_snow_rw[:240, :] = (72, 54, 42)     # Dark navy top vignette
+        img_snow_rw[240:, :] = (188, 178, 168)  # Bright frosted snowy lower half (V~188!)
+        # Golden gift icon + "Nhan Vat Pham" at top-center
+        cv2.putText(img_snow_rw, "* Nhan Vat Pham *", (510, 165), cv2.FONT_HERSHEY_SIMPLEX, 0.90, (75, 205, 245), 2)
+        # 5 cooked dish circles in middle
+        for cx in (420, 530, 640, 750, 860):
+            cv2.circle(img_snow_rw, (cx, 355), 38, (230, 190, 95), -1)
+        # Crisp bright white bottom prompt over bright snow
+        cv2.putText(img_snow_rw, "Nhan vao man hinh de tiep tuc", (455, 650), cv2.FONT_HERSHEY_SIMPLEX, 0.80, (250, 250, 252), 2)
+        self.assertTrue(detect_cook_reward_pixel(img_snow_rw).found)
+        self.assertTrue(detect_cook_products_screen_pixel(img_snow_rw).found)
 
         # 3. Synthetic stamina bar (50% green fill) + colorful food slot extraction
         img_hud = np.full((720, 1280, 3), (50, 55, 60), dtype=np.uint8)
