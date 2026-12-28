@@ -134,6 +134,47 @@ class AdaptiveAITests(unittest.TestCase):
         # 6. Zero-wait return: as soon as kitchen button reappears at +0.06s -> jumps STRAIGHT back to clicking_cook!
         self.assertEqual(task.step(f_btn, now=100.76), "clicking_cook")
 
+    def test_post_esc_cooked_products_screen_zero_delay_instant_click(self) -> None:
+        _, cfg, vis, inp, store = self._make_env()
+        cfg.save_user_overrides(
+            {
+                "tasks": {
+                    "cooking": {
+                        "mode": "petit_loop",
+                        "open_kitchen_with_f": False,
+                        "target_count": 2,
+                        "fast_skip_showcase": True,
+                        "ai_adaptive_enabled": True,
+                        "stage2_rapid_esc": True,
+                    }
+                }
+            }
+        )
+        logs: list[str] = []
+        task = CookingTask(cfg, vis, inp, lambda lv, t, m: logs.append(m), adaptive_ai=store)
+        task.reset()
+
+        # 1. Start cooking -> Esc prompt -> presses Esc immediately
+        f_btn = Frame(1280, 720, mock_signals={"pixel_cook_btn": {"rect": [960, 610, 168, 41]}})
+        self.assertEqual(task.step(f_btn, now=200.0), "waiting_anim")
+        f_esc = Frame(1280, 720, mock_signals={"pixel_cook_esc": True})
+        self.assertEqual(task.step(f_esc, now=200.12), "pressing_esc")
+        self.assertEqual(inp.history[-1]["target"], "escape")
+
+        # 2. Immediately on the very next frame (+0.02s!) after Esc, the Cooked Products display screen appears ->
+        # MUST click IMMEDIATELY on this exact tick (ZERO delay, straight to cooldown, dish #1 counted!)
+        prod_sig = [0.26] * 12 + [0.35, 0.35, 0.30, 0.30] + [0.00, 0.14, 0.10, 0.05, 0.04, 0.70, 0.76, 0.14]
+        f_prod = Frame(1280, 720, mock_signals={"pixel_cook_products": True, "ai_cook_signature": prod_sig})
+        clicks_before = len([h for h in inp.history if h["action"] == "click_at"])
+        self.assertEqual(task.step(f_prod, now=200.14), "cooldown")
+        clicks_after = len([h for h in inp.history if h["action"] == "click_at"])
+        self.assertEqual(clicks_after, clicks_before + 1)
+        self.assertEqual(task.metrics.extra["dishes_cooked"], 1)
+        self.assertIn("products_screen", store.cooking.prototypes)
+
+        # 3. Kitchen returns at +0.04s -> IMMEDIATELY ready to cook Dish #2!
+        self.assertEqual(task.step(f_btn, now=200.18), "clicking_cook")
+
     def test_auto_eat_ai_learns_from_manual_and_auto_eating(self) -> None:
         tmp, _, _, _, store = self._make_env()
         eai = store.auto_eat
@@ -297,6 +338,22 @@ class AdaptiveAITests(unittest.TestCase):
         cv2.rectangle(img_rw, (540, 150), (740, 182), (48, 198, 242), -1)
         rw_title = detect_cook_reward_title_pixel(img_rw)
         self.assertTrue(rw_title.found)
+
+        # 2b. Synthetic post-Esc Cooked Products display screen (dimmed scrim + colorful dish cards +
+        # bottom cream continue prompt, NO gold top title needed!) -> detected in <0.35ms!
+        from petit_assistant.core.pixel_cv import detect_cook_products_screen_pixel
+
+        img_prod = np.full((720, 1280, 3), (48, 56, 60), dtype=np.uint8)  # Dimmed olive-charcoal scrim
+        # Bright cooked dish product cards in center
+        cv2.rectangle(img_prod, (420, 270), (580, 440), (70, 185, 245), -1)
+        cv2.rectangle(img_prod, (660, 270), (820, 440), (85, 215, 130), -1)
+        # Bottom-center Vietnamese prompt `"Nhan vao man hinh de tiep tuc"` in bright cream
+        cv2.putText(img_prod, "Nhan vao man hinh de tiep tuc", (450, 655), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (205, 224, 226), 2)
+        prod_hit = detect_cook_products_screen_pixel(img_prod)
+        self.assertTrue(prod_hit.found)
+        self.assertGreater(prod_hit.confidence, 0.70)
+        # Plain bright kitchen screen MUST NOT trigger products screen detector
+        self.assertFalse(detect_cook_products_screen_pixel(img_k).found)
 
         # 3. Synthetic stamina bar (50% green fill) + colorful food slot extraction
         img_hud = np.full((720, 1280, 3), (50, 55, 60), dtype=np.uint8)

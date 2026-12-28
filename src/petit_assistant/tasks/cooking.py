@@ -130,6 +130,8 @@ class CookingTask(BaseTask):
         self._last_esc_press_ts: float = 0.0
         self._esc_hit_center: tuple[int, int] | None = None
         self._last_esc_ocr_ts: float = 0.0
+        self._last_reward_ocr_ts: float = 0.0
+        self._post_esc_settle_streak: int = 0
         self._last_showcase_click_ts: float = 0.0
         self._showcase_clicks: int = 0
         self._reward_dismiss_retries: int = 0
@@ -166,6 +168,8 @@ class CookingTask(BaseTask):
         self._last_esc_press_ts = 0.0
         self._esc_hit_center = None
         self._last_esc_ocr_ts = 0.0
+        self._last_reward_ocr_ts = 0.0
+        self._post_esc_settle_streak = 0
         self._last_showcase_click_ts = 0.0
         self._showcase_clicks = 0
         self._reward_dismiss_retries = 0
@@ -639,13 +643,70 @@ class CookingTask(BaseTask):
 
         return False, "", None
 
+    def _products_bottom_roi(self, frame: Frame) -> Rect:
+        """Bottom-center ROI where Petit Planet renders `'Nhấn vào màn hình để tiếp tục'`."""
+        return Rect(
+            x=int(frame.width * 0.20),
+            y=int(frame.height * 0.72),
+            width=max(80, int(frame.width * 0.60)),
+            height=max(48, frame.height - int(frame.height * 0.72)),
+        )
+
     def _detect_reward_banner(self, frame: Frame, ts: float, thresh: float) -> tuple[bool, MatchResult | None, str]:
-        """Actively scan for the 'Nhận vật phẩm / Ấn bất kỳ để tiếp tục' overlay via <0.4ms pure-pixel CV."""
+        """Ultra-fast 5-layer detector for the post-Esc Cooked Products / `'Nhấn vào màn hình để tiếp tục'` screen:
+        1. Fast scale-locked match on `cook_confirm.png` (built-in Vietnamese banner OR user crop, <1.2ms)
+        2. Pure-pixel `<0.35ms` Cooked Products Screen detector (dimmed scrim + dish cards + bottom prompt)
+        3. Pure-pixel `<0.30ms` Reward Overlay detector (golden/cream title + bottom prompt)
+        4. Self-learning AI `products_screen` / `reward` visual prototype (<0.25ms)
+        5. Throttled tiny bottom-strip RapidOCR (`Nhấn vào màn hình`, `Ấn bất kỳ`, `tiếp tục`, `Nhận vật phẩm`)
+        """
+        # Layer 1: Exact `cook_confirm.png` match (real built-in Vietnamese `"Nhấn vào màn hình để tiếp tục"` or user crop!)
+        has_mock_confirm = "cook_confirm.png" in frame.mock_signals.get("templates", {})
+        if has_mock_confirm or (frame.image is not None and self._has_template(frame, "cook_confirm.png")):
+            matcher = getattr(self.vision, "match_template_scaled", self.vision.match_template)
+            bot_roi = self._products_bottom_roi(frame)
+            confirm_thresh = max(0.62, min(0.74, thresh + 0.02))
+            try:
+                hit = matcher(frame, "cook_confirm.png", roi=bot_roi, threshold=confirm_thresh, fast_mode=True)
+            except TypeError:
+                hit = matcher(frame, "cook_confirm.png", roi=bot_roi, threshold=confirm_thresh)
+            if hit.found:
+                return True, hit, f"ảnh màn sản phẩm ({hit.confidence:.2f})"
+            if not has_mock_confirm:
+                # Also allow user crops taken from the upper/middle cooked-products panel
+                try:
+                    hit_mid = matcher(
+                        frame,
+                        "cook_confirm.png",
+                        roi=self.roi("center_modal", frame),
+                        threshold=max(0.66, confirm_thresh),
+                        fast_mode=True,
+                    )
+                except TypeError:
+                    hit_mid = matcher(frame, "cook_confirm.png", roi=self.roi("center_modal", frame), threshold=max(0.66, confirm_thresh))
+                if hit_mid.found:
+                    return True, hit_mid, f"ảnh màn sản phẩm ({hit_mid.confidence:.2f})"
+
+        # Layer 2: Pure-pixel `<0.35ms` Cooked Products Screen detector (dimmed scrim + dish cards + continue text)
+        if hasattr(self.vision, "detect_cook_products_screen_pixel"):
+            prod = self.vision.detect_cook_products_screen_pixel(frame)
+            if prod.found:
+                return True, prod, f"màn hình sản phẩm ({prod.confidence:.2f})"
+
+        # Layer 3: Pure-pixel `<0.30ms` Reward Overlay detector (golden/cream title + bottom strip)
         if hasattr(self.vision, "detect_cook_reward_pixel"):
             pix = self.vision.detect_cook_reward_pixel(frame)
             if pix.found:
                 return True, pix, f"pixel nhận món ({pix.confidence:.2f})"
 
+        # Layer 4: On-device AI learned `products_screen` / `reward` prototype (<0.25ms)
+        cai = self._cooking_ai()
+        if cai is not None and (frame.image is not None or "ai_cook_signature" in frame.mock_signals):
+            ai_lbl, ai_conf = cai.classify_frame(frame, min_confidence=0.83)
+            if ai_lbl in ("products_screen", "reward"):
+                return True, None, f"🧠 AI màn sản phẩm ({ai_conf:.2f})"
+
+        # Layer 5: Mock OCR OR throttled tiny bottom-strip RapidOCR
         has_mock_ocr = "ocr_text" in frame.mock_signals or "ocr_boxes" in frame.mock_signals
         if has_mock_ocr:
             if "ocr_boxes" in frame.mock_signals:
@@ -657,7 +718,56 @@ class CookingTask(BaseTask):
                 for kw in REWARD_CONTINUE_OCR_KEYWORDS:
                     if kw in norm:
                         return True, None, f"OCR '{kw}'"
+        elif frame.image is not None and self.vision.has_ocr and (ts - self._last_reward_ocr_ts) >= 0.22:
+            self._last_reward_ocr_ts = ts
+            strip_roi = Rect(
+                x=int(frame.width * 0.24),
+                y=int(frame.height * 0.78),
+                width=max(80, int(frame.width * 0.52)),
+                height=max(36, frame.height - int(frame.height * 0.78)),
+            )
+            norm = _norm_vi(self.vision.read_text(frame, roi=strip_roi))
+            if norm:
+                for kw in REWARD_CONTINUE_OCR_KEYWORDS:
+                    if kw in norm:
+                        return True, None, f"OCR '{kw}'"
         return False, None, ""
+
+    def _dismiss_products_screen_now(
+        self,
+        frame: Frame,
+        ts: float,
+        reason: str,
+        target_count: int,
+        confirm_match: MatchResult | None = None,
+    ) -> None:
+        """Click IMMEDIATELY on the exact tick the Cooked Products / Continue screen is detected (0ms wait!)."""
+        cai = self._cooking_ai()
+        if cai is not None:
+            cai.observe_state("products_screen", frame)
+            cai.observe_state("reward", frame)
+        if confirm_match is not None and confirm_match.center:
+            cx, cy = confirm_match.center
+            pt = self._clamp_to_frame(frame.to_screen(cx, cy), frame)
+        else:
+            pt = self._safe_continue_point(frame)
+        try:
+            self.input_ctrl.click_at(pt[0], pt[1], fast=True)
+        except TypeError:
+            self.input_ctrl.click_at(pt[0], pt[1])
+        self._dishes_cooked += 1
+        self.metrics.actions_performed += 1
+        self.metrics.cycles_completed += 1
+        self.metrics.extra["dishes_cooked"] = self._dishes_cooked
+        fade_sec = (ts - self._reward_fade_since) if self._reward_fade_since > 0.0 else None
+        self._finish_dish_and_learn(ts, reward_fade_sec=fade_sec)
+        total_txt = f"/{target_count}" if target_count > 0 else " (đến hết nguyên liệu)"
+        self.metrics.last_detection = f"🎁 {reason}"
+        self.metrics.last_action = f"⚡ Đóng ngay màn sản phẩm #{self._dishes_cooked}{total_txt} ({reason})!"
+        self.log("info", self.metrics.last_action)
+        self._reward_dismiss_retries = 0
+        self._post_esc_settle_streak = 0
+        self._transition("cooldown", ts)
 
     def _find_confirm_button_ocr(self, frame: Frame) -> MatchResult:
         if "ocr_boxes" not in frame.mock_signals and not self.vision.has_ocr:
@@ -1265,6 +1375,7 @@ class CookingTask(BaseTask):
                     self._esc_hit_center = esc_hit_center
                     self._last_showcase_click_ts = ts
                     self._showcase_clicks = 0
+                    self._post_esc_settle_streak = 0
                     # Press Esc IMMEDIATELY on this exact tick (0ms wasted waiting for next frame!)
                     self._press_esc_now(ts, why_esc, hit_center=esc_hit_center)
                     self._transition("pressing_esc", ts)
@@ -1327,31 +1438,22 @@ class CookingTask(BaseTask):
                     self.prev_frame = frame
                     return self.state
 
-            # 3. Stage 3 Reward Banner detected -> jump immediately to confirming (dismiss reward)!
+            # 3. ZERO-DELAY COOKED PRODUCTS / REWARD SCREEN DETECTION (starts immediately from frame 1!):
+            # Immediately recognizes the post-Esc "Màn hình hiển thị các sản phẩm được nấu" / "Nhấn vào màn hình để tiếp tục"
+            # via 5 fast layers (<1.2ms) and clicks IMMEDIATELY on that exact tick!
             esc_wait = max(0.18, float(cfg.get("esc_to_summary_sec", 0.30)))
-            has_mock_reward = (
-                "cook_confirm.png" in frame.mock_signals.get("templates", {})
-                or "pixel_cook_reward" in frame.mock_signals
-                or "ocr_text" in frame.mock_signals
-                or "ocr_boxes" in frame.mock_signals
-            )
-            summary_ready = False
-            reward_reason = ""
-            if has_mock_reward or elapsed >= 0.06:
-                found_rw, _, rw_src = self._detect_reward_banner(frame, ts, thresh)
-                if found_rw:
-                    summary_ready = True
-                    reward_reason = rw_src
-                    if cai is not None:
-                        cai.observe_state("reward", frame)
-                elif cai is not None and (frame.image is not None or "ai_cook_signature" in frame.mock_signals) and elapsed >= 0.14:
-                    ai_lbl, ai_conf = cai.classify_frame(frame, min_confidence=0.84)
-                    if ai_lbl == "reward":
-                        summary_ready = True
-                        reward_reason = f"🧠 AI bảng nhận đồ ({ai_conf:.2f})"
-
-            if summary_ready:
-                self.metrics.last_detection = f"🎁 Thấy bảng nhận đồ ({reward_reason})"
+            has_mock_products = "pixel_cook_products" in frame.mock_signals
+            found_rw, rw_match, rw_src = self._detect_reward_banner(frame, ts, thresh)
+            if found_rw:
+                if cai is not None:
+                    cai.observe_state("products_screen", frame)
+                    cai.observe_state("reward", frame)
+                # Instant zero-delay dismiss on live frames OR explicit `pixel_cook_products` frames!
+                if (frame.image is not None or has_mock_products) and self._uses_esc_then_click():
+                    self._dismiss_products_screen_now(frame, ts, rw_src, target_count, confirm_match=rw_match)
+                    self.prev_frame = frame
+                    return self.state
+                self.metrics.last_detection = f"🎁 Thấy màn sản phẩm ({rw_src})"
                 self._reward_dismiss_retries = 0
                 self._transition("confirming", ts)
                 self.prev_frame = frame
@@ -1365,17 +1467,52 @@ class CookingTask(BaseTask):
                 if title_hit.found:
                     if self._reward_fade_since <= 0.0:
                         self._reward_fade_since = ts
-                    fade_hold = cai.learned_reward_fade_sec if cai is not None else 0.18
+                    fade_hold = min(0.14, cai.learned_reward_fade_sec if cai is not None else 0.12)
                     if (ts - self._reward_fade_since) >= fade_hold:
+                        if frame.image is not None and self._uses_esc_then_click():
+                            self._dismiss_products_screen_now(
+                                frame,
+                                ts,
+                                f"tiêu đề nhận món ({ts - self._reward_fade_since:.2f}s)",
+                                target_count,
+                            )
+                            self.prev_frame = frame
+                            return self.state
                         self.metrics.last_detection = f"🎁 Bảng nhận đồ hiện xong ({ts - self._reward_fade_since:.2f}s)"
                         self._reward_dismiss_retries = 0
                         self._transition("confirming", ts)
                         self.prev_frame = frame
                         return self.state
-                    self.metrics.last_detection = "⏳ Đang đợi bảng nhận đồ hiện rõ..."
+                    self.metrics.last_detection = "⏳ Đang đợi bảng sản phẩm hiện rõ..."
                     self.prev_frame = frame
                     return self.state
                 self._reward_fade_since = 0.0
+
+            # 3C. Post-Esc Static Cooked-Products Screen Auto-Recognizer:
+            # Once `[Esc] Bỏ qua` is gone and the post-Esc display settles (2 consecutive low-motion frames
+            # >= 0.16s after Esc while kitchen hasn't returned), it's the static cooked-products result screen ->
+            # teach AI its visual signature and CLICK IMMEDIATELY instead of waiting or spamming Esc!
+            if (
+                fast_skip
+                and frame.image is not None
+                and self.prev_frame is not None
+                and self.prev_frame.image is not None
+                and elapsed >= 0.14
+            ):
+                frame_delta = self.vision.motion_score(self.prev_frame, frame)
+                if frame_delta < 2.2:
+                    self._post_esc_settle_streak += 1
+                else:
+                    self._post_esc_settle_streak = 0
+                if self._post_esc_settle_streak >= 2 and self._uses_esc_then_click():
+                    self._dismiss_products_screen_now(
+                        frame,
+                        ts,
+                        f"🧠 AI nhận diện màn sản phẩm ổn định (Δ={frame_delta:.2f})",
+                        target_count,
+                    )
+                    self.prev_frame = frame
+                    return self.state
 
             # 4. Stage 2 Showcase Turbo Accelerator (Dish Reveal / Hoàn hảo / Miracle Feast / Mastery):
             # Fires ultra-fast 28ms Esc pulses every ~65ms (5x faster than slow floor clicks!),
@@ -1504,23 +1641,21 @@ class CookingTask(BaseTask):
         # -------------------- 4. ZERO-WAIT COOLDOWN BEFORE LOOPING BACK TO "NẤU ĂN" --------------------
         if self.state == "cooldown":
             fast_skip = bool(cfg.get("fast_skip_showcase", True))
-            wait_sec = max(0.14, float(cfg.get("confirm_wait_sec", 0.25)))
-            if frame.image is not None and not fast_skip:
-                wait_sec = max(wait_sec, self._step_delay_sec(frame))
-            # Fast-path on live frames: as soon as reward banner is gone AND the kitchen "Nấu Ăn" button
-            # is already visible again (>= 0.05s via <0.15ms AI learned check!), IMMEDIATELY cook next dish!
+            wait_sec = max(0.09, float(cfg.get("confirm_wait_sec", 0.25))) if frame.image is None else (0.09 if fast_skip else max(0.18, self._step_delay_sec(frame)))
+            # Fast-path on live frames: as soon as products/reward banner is gone AND the kitchen "Nấu Ăn" button
+            # is already visible again (>= 0.03s via <0.15ms AI learned check!), IMMEDIATELY cook next dish!
             early_kitchen_ready = False
-            if (frame.image is not None or "pixel_cook_btn" in frame.mock_signals) and elapsed >= 0.05:
+            if (frame.image is not None or "pixel_cook_btn" in frame.mock_signals) and elapsed >= 0.03:
                 still_rw, _, _ = self._detect_reward_banner(frame, ts, thresh)
                 if not still_rw and self._is_kitchen_menu_back(frame, ts, thresh):
                     early_kitchen_ready = True
 
             if early_kitchen_ready or elapsed >= wait_sec:
-                # If the reward / showcase screen is STILL up (or kitchen hasn't returned yet on live frames),
-                # keep clicking SAFE_CONTINUE_CLICK cleanly up to 5 times until the kitchen returns!
-                max_dismiss = 5 if fast_skip else 2
+                # If the cooked-products / reward screen is STILL up (e.g. first click landed during fade-in),
+                # re-click rapidly every 90ms (up to 8 tries) until the kitchen returns!
+                max_dismiss = 8 if fast_skip else 2
                 if not early_kitchen_ready and self._uses_esc_then_click() and self._reward_dismiss_retries < max_dismiss:
-                    still_up, _, rw_src = self._detect_reward_banner(frame, ts, thresh)
+                    still_up, rw_match, rw_src = self._detect_reward_banner(frame, ts, thresh)
                     kitchen_still_gone = (
                         fast_skip
                         and frame.image is not None
@@ -1528,13 +1663,16 @@ class CookingTask(BaseTask):
                     )
                     if still_up or kitchen_still_gone:
                         self._reward_dismiss_retries += 1
-                        dismiss_pt = self._safe_continue_point(frame)
+                        if still_up and rw_match is not None and rw_match.center:
+                            dismiss_pt = self._clamp_to_frame(frame.to_screen(rw_match.center[0], rw_match.center[1]), frame)
+                        else:
+                            dismiss_pt = self._safe_continue_point(frame)
                         try:
                             self.input_ctrl.click_at(dismiss_pt[0], dismiss_pt[1], fast=True)
                         except TypeError:
                             self.input_ctrl.click_at(dismiss_pt[0], dismiss_pt[1])
-                        why = rw_src if still_up else "màn hình thành phẩm chưa đóng"
-                        self.log("info", f"⚡ Click tiếp tục ({why}, lần {self._reward_dismiss_retries}/{max_dismiss}) để về bếp ngay.")
+                        why = rw_src if still_up else "màn hình sản phẩm chưa đóng"
+                        self.log("info", f"⚡ Click bỏ qua ngay ({why}, lần {self._reward_dismiss_retries}/{max_dismiss}) -> về bếp!")
                         self.state_entered_at = ts
                         self.prev_frame = frame
                         return self.state

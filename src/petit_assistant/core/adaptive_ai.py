@@ -95,7 +95,7 @@ class CookingAdaptiveAI:
         raw_protos = data.get("prototypes", {})
         self.prototypes: dict[str, list[float]] = {}
         if isinstance(raw_protos, dict):
-            for k in ("kitchen_ready", "cutscene", "reward"):
+            for k in ("kitchen_ready", "cutscene", "reward", "products_screen"):
                 v = raw_protos.get(k)
                 if isinstance(v, list) and len(v) >= 12:
                     self.prototypes[k] = [float(x) for x in v]
@@ -313,12 +313,12 @@ class CookingAdaptiveAI:
         return [round(_clamp(float(v), 0.0, 1.0), 4) for v in vec]
 
     def observe_state(self, state_label: str, frame: Frame) -> bool:
-        """Online-learn the visual prototype for `kitchen_ready`, `cutscene`, `reward`, or `showcase`."""
+        """Online-learn the visual prototype for `kitchen_ready`, `cutscene`, `reward`, `products_screen`, or `showcase`."""
         sig = self.extract_signature(frame)
         if sig is None:
             return False
 
-        if state_label in ("kitchen_ready", "cutscene", "reward"):
+        if state_label in ("kitchen_ready", "cutscene", "reward", "products_screen"):
             prev = self.prototypes.get(state_label)
             self.prototypes[state_label] = _blend_vec(prev or [], sig, alpha=0.22)
             self.last_updated_ts = time.time()

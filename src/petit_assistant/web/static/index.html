@@ -253,6 +253,7 @@
                       <button class="btn btn-primary btn-sm" id="btn-open-dish-crop" onclick="openCookCropper('dish')">📸 Chụp ảnh món ăn</button>
                       <button class="btn btn-secondary btn-sm" id="btn-open-cookbtn-crop" onclick="openCookCropper('cook_button')">🟡 Chụp nút Nấu Ăn</button>
                       <button class="btn btn-secondary btn-sm" id="btn-open-cookesc-crop" onclick="openCookCropper('cook_esc')">⏭️ Chụp Esc Bỏ qua</button>
+                      <button class="btn btn-secondary btn-sm" id="btn-open-cookconfirm-crop" onclick="openCookCropper('cook_confirm')">🎁 Chụp màn sản phẩm</button>
                     </div>
                   </div>
                   <div class="dish-gallery" id="cook-dish-gallery"></div>
@@ -291,12 +292,30 @@
                     </div>
                   </div>
 
+                  <div class="cook-btn-strip" id="cook-confirm-preview-bar">
+                    <div class="cook-btn-strip-info">
+                      <img id="cook-confirm-thumb" class="cook-btn-thumb hidden" alt="Ảnh màn hình sản phẩm sau Esc" />
+                      <div>
+                        <div class="cook-btn-strip-title">
+                          🎁 Ảnh <strong>Màn hình sản phẩm sau Esc</strong>
+                          <span id="cook-confirm-status-badge" class="badge">Đang kiểm tra...</span>
+                        </div>
+                        <div class="setting-sub">Bot đã tích hợp sẵn ảnh <em>"Nhấn vào màn hình để tiếp tục"</em> + nhận diện pixel 0.35ms + AI tự học màn sản phẩm sau khi bấm <code>Esc</code> để click bỏ qua tức thì không delay; bạn có thể chụp lại đúng màn hình của bạn nếu muốn.</div>
+                      </div>
+                    </div>
+                    <div class="btn-inline">
+                      <button class="btn btn-primary btn-sm" onclick="openCookCropper('cook_confirm')">📸 Chụp màn sản phẩm</button>
+                      <button class="btn btn-secondary btn-sm hidden" id="btn-del-cookconfirm" onclick="deleteCookConfirmTemplate()" title="Xóa ảnh màn hình sản phẩm tùy chỉnh">🗑</button>
+                    </div>
+                  </div>
+
                   <div id="cook-cropper-box" class="dish-cropper-box hidden">
                     <div class="dish-cropper-modes">
                       <span class="muted">Đang chụp &amp; cắt cho:</span>
                       <button class="btn btn-sm btn-primary" id="btn-crop-mode-dish" onclick="setCookCropMode('dish')">🍲 Món ăn cần nấu</button>
                       <button class="btn btn-sm btn-secondary" id="btn-crop-mode-cookbtn" onclick="setCookCropMode('cook_button')">🟡 Nút Nấu Ăn</button>
                       <button class="btn btn-sm btn-secondary" id="btn-crop-mode-cookesc" onclick="setCookCropMode('cook_esc')">⏭️ Esc Bỏ qua</button>
+                      <button class="btn btn-sm btn-secondary" id="btn-crop-mode-cookconfirm" onclick="setCookCropMode('cook_confirm')">🎁 Màn sản phẩm</button>
                     </div>
                     <div class="dish-cropper-tip" id="cook-crop-tip">
                       1. Mở sẵn giao diện <strong>Bếp</strong> trong game → 2. Bấm <strong>Chụp màn hình game</strong> → 3. <strong>Kéo chuột</strong> khoanh ô món ăn muốn nấu → 4. Đặt tên &amp; bấm <strong>Lưu &amp; Chọn món</strong>.
