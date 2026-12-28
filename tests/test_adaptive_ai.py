@@ -109,11 +109,11 @@ class AdaptiveAITests(unittest.TestCase):
         self.assertEqual(inp.history[-1]["action"], "press")
         self.assertEqual(inp.history[-1]["target"], "escape")
 
-        # 3. Stage 2 Showcase -> rapid Esc pulses every ~65ms!
+        # 3. Stage 2 Showcase -> rapid Esc pulses every ~65ms (when opt-in `stage2_rapid_esc=True`)!
         f_show = Frame(1280, 720, mock_signals={"showcase_screen": True, "ai_cook_signature": [0.80] * 16 + [0.0] * 8})
         before_esc = len([h for h in inp.history if h["action"] == "press" and h["target"] == "escape"])
-        self.assertEqual(task.step(f_show, now=100.34), "pressing_esc")
-        self.assertEqual(task.step(f_show, now=100.42), "pressing_esc")
+        self.assertEqual(task.step(f_show, now=100.38), "pressing_esc")
+        self.assertEqual(task.step(f_show, now=100.46), "pressing_esc")
         after_esc = len([h for h in inp.history if h["action"] == "press" and h["target"] == "escape"])
         self.assertEqual(after_esc, before_esc + 2)
         self.assertGreaterEqual(len(store.cooking.showcase_clusters), 1)
@@ -121,18 +121,18 @@ class AdaptiveAITests(unittest.TestCase):
         # 4. Stage 3 Reward Title starts fading in -> MUST PAUSE rapid Esc (0 extra Esc presses!)
         f_rw_fade = Frame(1280, 720, mock_signals={"pixel_cook_reward_title": True})
         esc_before_fade = len([h for h in inp.history if h["action"] == "press" and h["target"] == "escape"])
-        self.assertEqual(task.step(f_rw_fade, now=100.48), "pressing_esc")
+        self.assertEqual(task.step(f_rw_fade, now=100.52), "pressing_esc")
         self.assertEqual(len([h for h in inp.history if h["action"] == "press" and h["target"] == "escape"]), esc_before_fade)
-        # Once learned_reward_fade_sec (0.16s) elapses -> jumps cleanly to confirming!
-        self.assertEqual(task.step(f_rw_fade, now=100.66), "confirming")
+        # Once learned_reward_fade_sec elapses -> jumps cleanly to confirming!
+        self.assertEqual(task.step(f_rw_fade, now=100.70), "confirming")
 
         # 5. Confirming dismisses reward -> Dish #1 counted & learned in AI store!
-        self.assertEqual(task.step(Frame(1280, 720), now=100.70), "cooldown")
+        self.assertEqual(task.step(Frame(1280, 720), now=100.74), "cooldown")
         self.assertEqual(task.metrics.extra["dishes_cooked"], 1)
         self.assertEqual(store.cooking.dishes_learned, 1)
 
         # 6. Zero-wait return: as soon as kitchen button reappears at +0.06s -> jumps STRAIGHT back to clicking_cook!
-        self.assertEqual(task.step(f_btn, now=100.76), "clicking_cook")
+        self.assertEqual(task.step(f_btn, now=100.80), "clicking_cook")
 
     def test_post_esc_cooked_products_screen_zero_delay_instant_click(self) -> None:
         _, cfg, vis, inp, store = self._make_env()
@@ -174,6 +174,14 @@ class AdaptiveAITests(unittest.TestCase):
 
         # 3. Kitchen returns at +0.04s -> IMMEDIATELY ready to cook Dish #2!
         self.assertEqual(task.step(f_btn, now=200.18), "clicking_cook")
+
+        # 4. Geometry guard: upper-screen or square dish rects MUST NOT pollute `learned_btn_norm_rect`!
+        fresh = CookingAdaptiveAI()
+        fresh.record_cook_button_rect(f_btn, Rect(220, 180, 72, 72))  # Dish card in upper half -> rejected!
+        self.assertIsNone(fresh.learned_btn_norm_rect)
+        fresh.record_cook_button_rect(f_btn, Rect(960, 610, 168, 41))  # Valid bottom-half pill -> accepted!
+        self.assertIsNotNone(fresh.learned_btn_norm_rect)
+        self.assertIsNotNone(fresh.learned_button_search_roi(f_btn))
 
     def test_auto_eat_ai_learns_from_manual_and_auto_eating(self) -> None:
         tmp, _, _, _, store = self._make_env()
@@ -354,6 +362,11 @@ class AdaptiveAITests(unittest.TestCase):
         self.assertGreater(prod_hit.confidence, 0.70)
         # Plain bright kitchen screen MUST NOT trigger products screen detector
         self.assertFalse(detect_cook_products_screen_pixel(img_k).found)
+        # Even a dark-framed kitchen with a bright golden Nấu Ăn button MUST NOT trigger products screen detector!
+        img_dark_kitchen = img_prod.copy()
+        img_dark_kitchen[610:651, 960:1128] = (45, 195, 245)
+        cv2.putText(img_dark_kitchen, "NAU AN", (982, 638), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (255, 255, 255), 2)
+        self.assertFalse(detect_cook_products_screen_pixel(img_dark_kitchen).found)
 
         # 3. Synthetic stamina bar (50% green fill) + colorful food slot extraction
         img_hud = np.full((720, 1280, 3), (50, 55, 60), dtype=np.uint8)

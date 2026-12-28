@@ -684,12 +684,11 @@ class TestPurePixelPipelines(unittest.TestCase):
         self.assertEqual(sktask.step(Frame(width=1280, height=720, image=f_cut_bgr), now=950.90), "pressing_esc")
         self.assertEqual(sktask.step(Frame(width=1280, height=720, image=f_cut_bgr), now=950.95), "pressing_esc")
         self.assertEqual(inp_sk.history[-1]["target"], "escape")
-        # 0.25s later still on Dish Showcase -> fires ultra-fast Stage 2 rapid Esc pulse automatically!
-        esc_before_show = sum(1 for h in inp_sk.history if h.get("target") == "escape")
+        # 0.25s later still on Dish Showcase -> clicks SAFE_CONTINUE_CLICK (590, 660) safely (never closes kitchen!)
         self.assertEqual(sktask.step(Frame(width=1280, height=720, image=f_cut_bgr), now=951.20), "pressing_esc")
-        self.assertEqual(inp_sk.history[-1]["action"], "press")
-        self.assertEqual(inp_sk.history[-1]["target"], "escape")
-        self.assertEqual(sum(1 for h in inp_sk.history if h.get("target") == "escape"), esc_before_show + 1)
+        self.assertEqual(inp_sk.history[-1]["action"], "click_at")
+        self.assertLess(abs(inp_sk.history[-1]["x"] - 590), 4)
+        self.assertLess(abs(inp_sk.history[-1]["y"] - 660), 4)
         # Kitchen returns -> IMMEDIATELY counts dish #1 and returns straight to clicking_cook!
         self.assertEqual(sktask.step(Frame(width=1280, height=720, image=f_kit_bgr), now=951.40), "clicking_cook")
         self.assertEqual(sktask.metrics.extra["dishes_cooked"], 1)

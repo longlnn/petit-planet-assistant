@@ -1193,7 +1193,7 @@ def detect_cook_products_screen_pixel(frame_bgr: Any) -> PixelHit:
     if cont_dark_ratio < 0.36 or not (0.006 <= cont_bright_ratio <= 0.40) or cont_contrast < 40.0:
         return PixelHit(found=False, source="pixel_cook_products")
 
-    # 2. Outer left & right dimmed scrim margins (signature of full-screen modal overlay!)
+    # 2. Outer left & right dimmed scrim margins (real modal scrim is dark charcoal V <= 118, NOT lit kitchen!)
     margin_w = max(24, int(round(fw * 0.12)))
     y_top = int(round(fh * 0.20))
     y_bot = int(round(fh * 0.78))
@@ -1203,9 +1203,14 @@ def detect_cook_products_screen_pixel(frame_bgr: Any) -> PixelHit:
         return PixelHit(found=False, source="pixel_cook_products")
     lv = cv2.cvtColor(left_m, cv2.COLOR_BGR2HSV)[:, :, 2]
     rv = cv2.cvtColor(right_m, cv2.COLOR_BGR2HSV)[:, :, 2]
-    scrim_dark = 0.5 * (float(np.mean(lv <= 155)) + float(np.mean(rv <= 155)))
+    scrim_dark = 0.5 * (float(np.mean(lv <= 130)) + float(np.mean(rv <= 130)))
     scrim_v_mean = 0.5 * (float(np.mean(lv)) + float(np.mean(rv)))
-    if scrim_dark < 0.48 or scrim_v_mean > 148.0:
+    if scrim_dark < 0.65 or scrim_v_mean > 118.0:
+        return PixelHit(found=False, source="pixel_cook_products")
+
+    # 2b. Kitchen-screen guard: if a golden-amber "Nấu Ăn" pill is active in the bottom-right/center,
+    # this is the KITCHEN MENU, NOT the cooked-products modal!
+    if detect_cook_button_pixel(frame_bgr).found:
         return PixelHit(found=False, source="pixel_cook_products")
 
     # 3. Center cooked-products card zone must have distinct brighter/colorful dish content over the dimmed scrim

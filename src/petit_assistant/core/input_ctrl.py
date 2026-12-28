@@ -214,8 +214,8 @@ class InputController(ABC):
         ix, iy = int(screen_x), int(screen_y)
         if fast:
             elapsed = time.monotonic() - self._last_action_ts
-            if elapsed < 0.025:
-                time.sleep(0.025 - elapsed)
+            if elapsed < 0.045:
+                time.sleep(0.045 - elapsed)
             self._last_action_ts = time.monotonic()
         else:
             self._pace()
@@ -223,15 +223,15 @@ class InputController(ABC):
         if self.dry_run:
             return
         self._raw_move(ix, iy)
-        time.sleep(0.015 if fast else 0.045)
+        time.sleep(0.025 if fast else 0.045)
         # Micro relative mouse nudge triggers a real hardware-style WM_MOUSEMOVE / WM_INPUT
         # so Unity / Unreal windowed UI EventSystem always registers PointerEnter before click.
         self._raw_move_relative(1, 0)
-        time.sleep(0.010 if fast else 0.025)
+        time.sleep(0.015 if fast else 0.025)
         self._raw_move_relative(-1, 0)
-        time.sleep(0.012 if fast else 0.040)
+        time.sleep(0.020 if fast else 0.040)
         self._raw_down(button)
-        time.sleep(0.042 if fast else 0.095)
+        time.sleep(0.060 if fast else 0.095)
         self._raw_up(button)
 
     def drag_from_to(

@@ -87,11 +87,18 @@ class CookingAdaptiveAI:
         self.learned_esc_delay_sec: float = _clamp(float(data.get("learned_esc_delay_sec", 0.32)), 0.12, 1.20)
         self.learned_stage2_pulse_sec: float = _clamp(float(data.get("learned_stage2_pulse_sec", 0.065)), 0.05, 0.18)
         self.learned_reward_fade_sec: float = _clamp(float(data.get("learned_reward_fade_sec", 0.16)), 0.08, 0.60)
-        self.learned_btn_norm_rect: list[float] | None = (
-            [float(x) for x in data["learned_btn_norm_rect"]]
-            if isinstance(data.get("learned_btn_norm_rect"), list) and len(data["learned_btn_norm_rect"]) == 4
-            else None
-        )
+        raw_btn = data.get("learned_btn_norm_rect")
+        if (
+            isinstance(raw_btn, list)
+            and len(raw_btn) == 4
+            and float(raw_btn[1]) >= 0.48
+            and 0.04 <= float(raw_btn[2]) <= 0.40
+            and 0.02 <= float(raw_btn[3]) <= 0.16
+        ):
+            self.learned_btn_norm_rect: list[float] | None = [float(x) for x in raw_btn]
+        else:
+            # Auto-heal any bad/stale upper-screen rect from earlier builds
+            self.learned_btn_norm_rect = None
         raw_protos = data.get("prototypes", {})
         self.prototypes: dict[str, list[float]] = {}
         if isinstance(raw_protos, dict):
@@ -157,13 +164,17 @@ class CookingAdaptiveAI:
         }
 
     def record_cook_button_rect(self, frame: Frame, rect: Rect | None) -> None:
-        """Remember the normalized screen position of the golden 'Nấu Ăn' button for <0.15ms checks."""
+        """Remember the normalized screen position of the golden 'Nấu Ăn' button (lower half only)."""
         if rect is None or frame.width <= 0 or frame.height <= 0:
             return
         nx = _clamp(rect.x / float(frame.width), 0.0, 0.98)
         ny = _clamp(rect.y / float(frame.height), 0.0, 0.98)
         nw = _clamp(rect.width / float(frame.width), 0.02, 0.50)
         nh = _clamp(rect.height / float(frame.height), 0.02, 0.25)
+        # Strict geometry guard: Petit Planet's 'Nấu Ăn' button is always a horizontal pill in the lower half!
+        aspect = rect.width / float(max(1, rect.height))
+        if ny < 0.48 or not (1.6 <= aspect <= 8.5) or nw > 0.40 or nh > 0.16:
+            return
         if self.learned_btn_norm_rect is None:
             self.learned_btn_norm_rect = [nx, ny, nw, nh]
         else:
@@ -175,6 +186,19 @@ class CookingAdaptiveAI:
             else:
                 self.learned_btn_norm_rect = _blend_vec(self.learned_btn_norm_rect, [nx, ny, nw, nh], alpha=0.35)
         self.last_updated_ts = time.time()
+
+    def learned_button_search_roi(self, frame: Frame, pad_px: int = 28) -> Rect | None:
+        """Return a tight localized ROI around the learned 'Nấu Ăn' button for <0.4ms template matching."""
+        if self.learned_btn_norm_rect is None or frame.width <= 0 or frame.height <= 0:
+            return None
+        nx, ny, nw, nh = self.learned_btn_norm_rect
+        x0 = max(0, int(round(nx * frame.width)) - pad_px)
+        y0 = max(0, int(round(ny * frame.height)) - pad_px)
+        x1 = min(frame.width, int(round((nx + nw) * frame.width)) + pad_px)
+        y1 = min(frame.height, int(round((ny + nh) * frame.height)) + pad_px)
+        if (x1 - x0) < 20 or (y1 - y0) < 16:
+            return None
+        return Rect(x=x0, y=y0, width=x1 - x0, height=y1 - y0)
 
     def fast_check_learned_cook_button(self, frame: Frame) -> MatchResult | None:
         """Ultra-fast (<0.15ms) check at the AI-learned 'Nấu Ăn' button patch!

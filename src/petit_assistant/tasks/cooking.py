@@ -470,29 +470,38 @@ class CookingTask(BaseTask):
         return max(0.08, min(6.0, raw))
 
     def _find_cook_button_any(self, frame: Frame, ts: float, thresh: float, force_ocr: bool = False) -> MatchResult | None:
-        """Find the 'Nấu Ăn' / 'Cook' button via 4 ultra-fast layers:
-        0. <0.15ms AI-learned localized button ROI check (zero full-screen sweep!)
-        1. Captured `cook_button.png` scale-locked match + active color check
+        """Find the 'Nấu Ăn' / 'Cook' button via 3 exact-priority layers:
+        1. ALWAYS FIRST: `cook_button.png` exact image match (first in tight <0.4ms AI-learned ROI, then full area!)
+           + active-color interior check (NEVER bypassed by a color-only box!)
         2. <0.4ms pure-pixel yellow/amber pill detector
         3. RapidOCR fallback + golden patch check
         """
         cai = self._cooking_ai()
-        # Layer 0: Ultra-fast <0.15ms AI-learned button ROI cache!
-        if cai is not None and frame.image is not None:
-            ai_hit = cai.fast_check_learned_cook_button(frame)
-            if ai_hit is not None and ai_hit.found and ai_hit.center:
-                self._found_pixel_btn_once = True
-                return ai_hit
 
-        # Layer 1: User-captured or bundled `cook_button.png` fast scale-locked match (<4ms!)
-        # + active-color interior check (rejects grayed-out button when out of ingredients!)
+        # Layer 1 (HIGHEST PRIORITY): User-captured or bundled `cook_button.png` exact template match!
+        # Checks AI-learned tight ROI first (<0.4ms!) for instant accuracy + zero false clicks on dishes!
         has_mock_tmpl = "cook_button.png" in frame.mock_signals.get("templates", {})
         if (frame.image is not None or has_mock_tmpl) and self._has_template(frame, "cook_button.png"):
+            btn_thresh = max(0.60, thresh - 0.04)
+            if frame.image is not None and cai is not None:
+                tight_roi = cai.learned_button_search_roi(frame, pad_px=28)
+                if tight_roi is not None:
+                    matcher = getattr(self.vision, "match_template_scaled", self.vision.match_template)
+                    try:
+                        tight_hit = matcher(frame, "cook_button.png", roi=tight_roi, threshold=btn_thresh, fast_mode=True)
+                    except TypeError:
+                        tight_hit = matcher(frame, "cook_button.png", roi=tight_roi, threshold=btn_thresh)
+                    if tight_hit.found and tight_hit.center and self._is_cook_button_active(frame, tight_hit.rect):
+                        self._found_pixel_btn_once = True
+                        cai.fast_hits += 1
+                        cai.record_cook_button_rect(frame, tight_hit.rect)
+                        return tight_hit
+
             tmpl_hit = self._find_template_anywhere(
                 frame,
                 "cook_button.png",
                 "cooking_area",
-                max(0.60, thresh - 0.04),
+                btn_thresh,
                 ts=ts,
             )
             if tmpl_hit.found and tmpl_hit.center and self._is_cook_button_active(frame, tmpl_hit.rect):
@@ -869,9 +878,9 @@ class CookingTask(BaseTask):
         except TypeError:
             self.input_ctrl.click_at(safe_pt[0], safe_pt[1])
         if park_cursor and not self.input_ctrl.dry_run:
-            # Wait 38ms (>2 frames at 60 FPS) after mouse-up so Unity UI commits OnPointerClick
+            # Wait 70ms (4+ frames at 60 FPS) after mouse-up so Unity UI commits OnPointerClick
             # before cursor moves off the button!
-            time.sleep(0.038)
+            time.sleep(0.07)
             park_y = max(frame.origin_y + 20, safe_pt[1] - 65)
             self.input_ctrl._raw_move(safe_pt[0], park_y)
         self.metrics.actions_performed += 1
@@ -1201,7 +1210,7 @@ class CookingTask(BaseTask):
                     except TypeError:
                         self.input_ctrl.click_at(safe_btn[0], safe_btn[1])
                     if not self.input_ctrl.dry_run:
-                        time.sleep(0.038)
+                        time.sleep(0.07)
                         park_y = max(frame.origin_y + 20, safe_btn[1] - 65)
                         self.input_ctrl._raw_move(safe_btn[0], park_y)
                     self.metrics.actions_performed += 1
@@ -1297,38 +1306,36 @@ class CookingTask(BaseTask):
                         self._esc_detected_delay_sec = elapsed
                         if cai is not None:
                             cai.observe_state("cutscene", frame)
-                # If the "Nhận vật phẩm / Ấn bất kỳ vào màn hình để tiếp tục" banner appears directly WITHOUT Esc,
+                # If the "Nhận vật phẩm / Ấn bất kỳ vào màn hình để tiếp tục" banner appears directly WITHOUT Esc
+                # (ONLY when the kitchen "Nấu Ăn" button is GONE so it can NEVER false-fire on the kitchen!),
                 # jump straight to confirming (click screen to continue) without pressing Esc unnecessarily!
-                if not early_done and (elapsed >= 0.20 or "pixel_cook_reward" in frame.mock_signals):
-                    found_rw, _, rw_src = self._detect_reward_banner(frame, ts, thresh)
-                    if found_rw:
-                        early_done = True
-                        early_reward_direct = True
-                        early_reason = rw_src
-                        if cai is not None:
-                            cai.observe_state("reward", frame)
-                # AI Self-Learning Early Cutscene Trigger (<0.3ms):
-                # As soon as the kitchen button disappears AND either learned AI classifies `cutscene`/`showcase`,
-                # visual departure from `kitchen_ready` exceeds threshold, OR motion >= 1.0 past the AI-learned
-                # `learned_esc_delay_sec` (default 0.32s, adapts down to 0.14s!), fire Esc IMMEDIATELY!
+                if not early_done and (elapsed >= 0.30 or "pixel_cook_reward" in frame.mock_signals):
+                    kitchen_still_up = (
+                        frame.image is not None and self._find_cook_button_any(frame, ts, thresh) is not None
+                    )
+                    if not kitchen_still_up:
+                        found_rw, _, rw_src = self._detect_reward_banner(frame, ts, thresh)
+                        if found_rw:
+                            early_done = True
+                            early_reward_direct = True
+                            early_reason = rw_src
+                            if cai is not None:
+                                cai.observe_state("reward", frame)
+                # AI Cutscene Trigger (SAFE): only fire fallback Esc once the kitchen button is GONE
+                # AND real animation motion >= 1.2 (or learned cutscene match) is confirmed!
                 if not early_done and fast_skip and (frame.image is not None or "ai_cook_signature" in frame.mock_signals):
-                    ai_esc_delay = cai.learned_esc_delay_sec if cai is not None else 0.65
-                    if elapsed >= ai_esc_delay:
+                    min_wait = max(0.65, cai.learned_esc_delay_sec) if (frame.image is not None and cai is not None) else (cai.learned_esc_delay_sec if cai is not None else 0.75)
+                    if elapsed >= min_wait:
                         btn_gone = self._find_cook_button_any(frame, ts, thresh) is None
                         if btn_gone:
                             ai_lbl, ai_conf = cai.classify_frame(frame) if cai is not None else ("unknown", 0.0)
-                            left_kitchen, div = cai.has_left_kitchen(frame) if cai is not None else (False, 0.0)
-                            if ai_lbl in ("cutscene", "showcase"):
+                            if ai_lbl in ("cutscene", "showcase") and (frame.image is None or self._max_cook_motion >= 1.0):
                                 early_done = True
                                 early_reason = f"🧠 AI nhận diện {ai_lbl} ({ai_conf:.2f})"
                                 self._esc_detected_delay_sec = elapsed
-                            elif left_kitchen or (frame.image is not None and self._max_cook_motion >= 1.0):
+                            elif frame.image is not None and self._max_cook_motion >= 1.2 and elapsed >= 0.75:
                                 early_done = True
-                                early_reason = (
-                                    f"🧠 AI thấy bếp đã chuyển hoạt ảnh ({elapsed:.2f}s · Δ={div:.2f})"
-                                    if left_kitchen
-                                    else f"đã vào hoạt ảnh nấu ({elapsed:.2f}s)"
-                                )
+                                early_reason = f"đã vào hoạt ảnh nấu ({elapsed:.2f}s)"
                                 self._esc_detected_delay_sec = elapsed
                                 if cai is not None:
                                     cai.observe_state("cutscene", frame)
@@ -1384,10 +1391,11 @@ class CookingTask(BaseTask):
             self.prev_frame = frame
             return self.state
 
-        # -------------------- 3A. STAGE 1 ESC + STAGE 2 AI TURBO SHOWCASE SKIP -> STAGE 3 REWARD --------------------
+        # -------------------- 3A. STAGE 1 ESC + STAGE 2 SAFE PRODUCTS/SHOWCASE SKIP -> BACK TO KITCHEN --------------------
         if self.state == "pressing_esc":
             fast_skip = bool(cfg.get("fast_skip_showcase", True))
-            stage2_rapid_esc = bool(cfg.get("stage2_rapid_esc", True))
+            # Default False: use safe empty-floor click (NEVER closes the kitchen menu!); Esc spam is opt-in only!
+            stage2_rapid_esc = bool(cfg.get("stage2_rapid_esc", False))
             cai = self._cooking_ai()
             if not self._esc_sent:
                 self._esc_press_count = 0
@@ -1399,11 +1407,10 @@ class CookingTask(BaseTask):
                 self.prev_frame = frame
                 return self.state
 
-            # 1. ZERO-WAIT KITCHEN RETURN: as soon as the kitchen menu ("Nấu Ăn" / dish photo)
-            # returns (<0.15ms via AI learned button ROI!), finish this dish IMMEDIATELY and loop!
+            # 1. ZERO-WAIT KITCHEN RETURN (CHECKED FIRST!): as soon as the kitchen menu ("Nấu Ăn" / dish photo)
+            # returns, finish this dish IMMEDIATELY and loop — NEVER press Esc or click over the kitchen!
             if fast_skip and (frame.image is not None or "pixel_cook_btn" in frame.mock_signals) and elapsed >= 0.08:
-                still_rw_now, _, _ = self._detect_reward_banner(frame, ts, thresh)
-                if not still_rw_now and self._is_kitchen_menu_back(frame, ts, thresh):
+                if self._is_kitchen_menu_back(frame, ts, thresh):
                     self._dishes_cooked += 1
                     self.metrics.cycles_completed += 1
                     self.metrics.extra["dishes_cooked"] = self._dishes_cooked
@@ -1488,42 +1495,17 @@ class CookingTask(BaseTask):
                     return self.state
                 self._reward_fade_since = 0.0
 
-            # 3C. Post-Esc Static Cooked-Products Screen Auto-Recognizer:
-            # Once `[Esc] Bỏ qua` is gone and the post-Esc display settles (2 consecutive low-motion frames
-            # >= 0.16s after Esc while kitchen hasn't returned), it's the static cooked-products result screen ->
-            # teach AI its visual signature and CLICK IMMEDIATELY instead of waiting or spamming Esc!
-            if (
-                fast_skip
-                and frame.image is not None
-                and self.prev_frame is not None
-                and self.prev_frame.image is not None
-                and elapsed >= 0.14
-            ):
-                frame_delta = self.vision.motion_score(self.prev_frame, frame)
-                if frame_delta < 2.2:
-                    self._post_esc_settle_streak += 1
-                else:
-                    self._post_esc_settle_streak = 0
-                if self._post_esc_settle_streak >= 2 and self._uses_esc_then_click():
-                    self._dismiss_products_screen_now(
-                        frame,
-                        ts,
-                        f"🧠 AI nhận diện màn sản phẩm ổn định (Δ={frame_delta:.2f})",
-                        target_count,
-                    )
-                    self.prev_frame = frame
-                    return self.state
-
-            # 4. Stage 2 Showcase Turbo Accelerator (Dish Reveal / Hoàn hảo / Miracle Feast / Mastery):
-            # Fires ultra-fast 28ms Esc pulses every ~65ms (5x faster than slow floor clicks!),
-            # strictly gated on kitchen-gone + not-reward-fading, and teaches AI every new showcase screen!
+            # 4. Stage 2 Showcase / Cooked Products Fast Click Accelerator:
+            # Default: rapidly clicks SAFE_CONTINUE_CLICK (590, 660 — neutral empty floor, NEVER closes kitchen!)
+            # every 0.13s to breeze straight through Dish Reveal & Cooked Products back to the kitchen!
+            # Opt-in: rapid Esc if user explicitly turned on `stage2_rapid_esc`.
             pulse_gap = cai.learned_stage2_pulse_sec if cai is not None else 0.068
             if (
                 fast_skip
                 and (frame.image is not None or frame.mock_signals.get("showcase_screen"))
-                and elapsed >= 0.10
-                and (ts - self._last_showcase_click_ts) >= (pulse_gap if stage2_rapid_esc else 0.14)
-                and self._showcase_clicks < 22
+                and elapsed >= 0.14
+                and (ts - self._last_showcase_click_ts) >= (pulse_gap if stage2_rapid_esc else 0.13)
+                and self._showcase_clicks < 20
             ):
                 if cai is not None and not self._showcase_observed_this_dish:
                     cai.observe_state("showcase", frame)
@@ -1546,7 +1528,7 @@ class CookingTask(BaseTask):
                     self._last_showcase_click_ts = ts
                     self._showcase_clicks += 1
                     self.metrics.actions_performed += 1
-                    self.metrics.last_detection = f"⚡ Đang skip màn hình thành phẩm (click #{self._showcase_clicks})..."
+                    self.metrics.last_detection = f"⚡ Click nhanh qua màn sản phẩm (#{self._showcase_clicks})..."
                 self.prev_frame = frame
                 return self.state
 
@@ -1641,13 +1623,12 @@ class CookingTask(BaseTask):
         # -------------------- 4. ZERO-WAIT COOLDOWN BEFORE LOOPING BACK TO "NẤU ĂN" --------------------
         if self.state == "cooldown":
             fast_skip = bool(cfg.get("fast_skip_showcase", True))
-            wait_sec = max(0.09, float(cfg.get("confirm_wait_sec", 0.25))) if frame.image is None else (0.09 if fast_skip else max(0.18, self._step_delay_sec(frame)))
-            # Fast-path on live frames: as soon as products/reward banner is gone AND the kitchen "Nấu Ăn" button
-            # is already visible again (>= 0.03s via <0.15ms AI learned check!), IMMEDIATELY cook next dish!
+            wait_sec = max(0.12, float(cfg.get("confirm_wait_sec", 0.25))) if frame.image is None else (0.12 if fast_skip else max(0.18, self._step_delay_sec(frame)))
+            # Fast-path on live frames: as soon as the kitchen "Nấu Ăn" button is visible again
+            # (>= 0.04s via <0.4ms exact template check!), IMMEDIATELY cook next dish!
             early_kitchen_ready = False
-            if (frame.image is not None or "pixel_cook_btn" in frame.mock_signals) and elapsed >= 0.03:
-                still_rw, _, _ = self._detect_reward_banner(frame, ts, thresh)
-                if not still_rw and self._is_kitchen_menu_back(frame, ts, thresh):
+            if (frame.image is not None or "pixel_cook_btn" in frame.mock_signals) and elapsed >= 0.04:
+                if self._is_kitchen_menu_back(frame, ts, thresh):
                     early_kitchen_ready = True
 
             if early_kitchen_ready or elapsed >= wait_sec:

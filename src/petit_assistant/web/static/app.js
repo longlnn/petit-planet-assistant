@@ -1888,7 +1888,7 @@ async function saveCookingConfig(silent = false) {
             stop_on_static_screen: document.getElementById("cook-stop-static").checked,
             fast_skip_showcase: document.getElementById("cook-fast-skip")?.checked !== false,
             ai_adaptive_enabled: document.getElementById("cook-ai-adaptive")?.checked !== false,
-            stage2_rapid_esc: document.getElementById("cook-stage2-rapid-esc")?.checked !== false,
+            stage2_rapid_esc: Boolean(document.getElementById("cook-stage2-rapid-esc")?.checked),
             protect_rare_ingredients: Boolean(document.getElementById("cook-protect-rare")?.checked),
           },
         },
@@ -2415,7 +2415,7 @@ async function loadConfig() {
       document.getElementById("cook-ai-adaptive").checked = ck.ai_adaptive_enabled !== false;
     }
     if (document.getElementById("cook-stage2-rapid-esc")) {
-      document.getElementById("cook-stage2-rapid-esc").checked = ck.stage2_rapid_esc !== false;
+      document.getElementById("cook-stage2-rapid-esc").checked = Boolean(ck.stage2_rapid_esc);
     }
     if (document.getElementById("cook-protect-rare")) {
       document.getElementById("cook-protect-rare").checked = Boolean(ck.protect_rare_ingredients);
