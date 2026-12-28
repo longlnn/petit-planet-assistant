@@ -171,6 +171,8 @@ class AssistantWebApp:
             return self._json_resp(get_workbench_catalog())
         if path == "/api/update/status":
             return self._json_resp(self.updater.get_status())
+        if path == "/api/ai/learning":
+            return self._json_resp({"ok": True, "adaptive_ai": self.orchestrator.adaptive_ai.get_summary()})
         if path == "/api/pixel/diagnostics":
             switch_flag = (q.get("switch", ["0"])[0] or "0") in ("1", "true", "yes")
             return self._json_resp(self.orchestrator.run_pixel_diagnostics_now(switch_to_game=switch_flag))
@@ -261,6 +263,11 @@ class AssistantWebApp:
         if path == "/api/update/apply":
             self.orchestrator.stop_task()
             return self._json_resp(self.updater.start_update(force_reinstall=bool(body.get("force", False))))
+        if path == "/api/ai/reset":
+            scope = str(body.get("scope", "all")).strip() or "all"
+            summary = self.orchestrator.adaptive_ai.reset(scope)
+            self.orchestrator.add_log("info", "system", f"🧠 Đã đặt lại bộ nhớ AI Tự học ({scope}).")
+            return self._json_resp({"ok": True, "scope": scope, "adaptive_ai": summary})
         if path == "/api/system/hide-to-tray":
             if self.on_hide_to_tray is not None:
                 import threading

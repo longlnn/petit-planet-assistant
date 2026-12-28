@@ -8,6 +8,7 @@ import time
 from typing import Any
 
 from ..config import ConfigManager
+from ..core.adaptive_ai import AdaptiveAIStore
 from ..core.capture import MockScreenCapture, MssScreenCapture, ScreenCapture
 from ..core.feedback import SoundNotifier
 from ..core.input_ctrl import InputController, MockInputController, WindowsSendInputController
@@ -173,6 +174,9 @@ class TaskOrchestrator:
             route_path=self.config_manager.user_path.parent / "beach_route.json",
             window_manager=self.window_manager,
         )
+        self.adaptive_ai = AdaptiveAIStore(
+            storage_path=self.config_manager.user_path.parent / "adaptive_ai.json",
+        )
 
         self.tasks: dict[str, BaseTask] = {
             "fishing": FishingTask(
@@ -199,6 +203,7 @@ class TaskOrchestrator:
                 self.add_log,
                 companion_db,
                 window_manager=self.window_manager,
+                adaptive_ai=self.adaptive_ai,
             ),
             "explore_assist": ExploreAssistTask(
                 config_manager,
@@ -788,7 +793,13 @@ class TaskOrchestrator:
                 wait_sec = 0.004
             elif self.active_task_name == "rhythm_dance":
                 wait_sec = 0.016
-            elif self.active_task_name in ("explore_assist", "cooking", "wood_chop"):
+            elif self.active_task_name == "cooking":
+                cstate = getattr(self.tasks["cooking"], "state", "")
+                if cstate in ("waiting_anim", "pressing_esc", "confirming", "cooldown", "post_select_cook"):
+                    wait_sec = 0.016
+                else:
+                    wait_sec = 0.022
+            elif self.active_task_name in ("explore_assist", "wood_chop"):
                 wait_sec = 0.025
             elif self.active_task_name == "fishing":
                 fstate = getattr(self.tasks["fishing"], "state", "")
@@ -799,9 +810,11 @@ class TaskOrchestrator:
             self._stop_event.wait(wait_sec)
 
     def _check_and_auto_eat(self, frame: Frame, task_name: str) -> str:
-        """Global Auto-Eat guard running across all auto tasks (skips active fishing reel & cooking UI)."""
+        """Global Auto-Eat guard + Self-Learning Eating AI across all overworld auto tasks."""
         ae_cfg = self.config_manager.data.get("auto_eat", {})
-        if not bool(ae_cfg.get("enabled", True)):
+        enabled = bool(ae_cfg.get("enabled", True))
+        ai_learning = bool(ae_cfg.get("ai_learning_enabled", True))
+        if not enabled and not ai_learning:
             return "none"
         if task_name in ("cooking", "rhythm_dance", "uno_auto", "music_player"):
             return "none"
@@ -809,11 +822,11 @@ class TaskOrchestrator:
             return "none"
 
         now = time.monotonic()
-        cooldown = max(2.0, float(ae_cfg.get("cooldown_sec", 6.0)))
-        if self._last_auto_eat_ts > 0.0 and (now - self._last_auto_eat_ts) < cooldown:
-            return "none"
-
+        food_key = str(ae_cfg.get("food_key", "z")).strip() or "z"
         hunger_roi = self.config_manager.get_roi("hunger_zero_area", frame.width, frame.height)
+        slot_roi = self.config_manager.get_roi("food_slot_area", frame.width, frame.height)
+        stamina_roi = self.config_manager.get_roi("stamina_bar_area", frame.width, frame.height)
+
         is_hungry, reason = self.vision.detect_hunger_zero(
             frame,
             roi=hunger_roi,
@@ -827,24 +840,70 @@ class TaskOrchestrator:
                 is_hungry = True
                 reason = "thông báo hết thể lực"
 
-        if not is_hungry:
-            self._auto_eat_consec_fails = 0
-            self._was_hungry_prev_eat = False
-            return "none"
-
-        # Pure-pixel empty food slot indicator (<0.1ms, ZERO `food_empty.png` template!)
-        slot_roi = self.config_manager.get_roi("food_slot_area", frame.width, frame.height)
         empty_match = (
             self.vision.detect_food_slot_empty_pixel(frame, roi=slot_roi)
             if hasattr(self.vision, "detect_food_slot_empty_pixel")
             else self.vision.match_template(frame, "food_empty.png", roi=slot_roi, threshold=0.76)
         )
+
+        # Self-learning Eating AI: passively observe stamina/food-slot & manual `[Z]` eats on live/mock frames!
+        features: dict[str, Any] = {"stamina_ratio": None, "slot_vec": None, "has_valid_hud": False}
+        eat_ai = self.adaptive_ai.auto_eat if ai_learning else None
+        if eat_ai is not None:
+            features = eat_ai.extract_eat_features(frame, food_slot_roi=slot_roi, stamina_roi=stamina_roi)
+            manual_pressed = bool(frame.mock_signals.get("manual_food_key_pressed", False))
+            if not manual_pressed and IS_WINDOWS and hasattr(self.window_manager, "is_key_pressed"):
+                vk = key_name_to_vk(food_key)
+                if vk:
+                    try:
+                        manual_pressed = bool(self.window_manager.is_key_pressed(vk))
+                    except Exception:
+                        manual_pressed = False
+            obs = eat_ai.observe_frame(
+                task_name=task_name,
+                features=features,
+                is_hungry=is_hungry,
+                pixel_empty_slot=bool(empty_match.found),
+                manual_food_key_pressed=manual_pressed,
+                now=now,
+            )
+            if obs.get("event"):
+                self.adaptive_ai.save()
+                if obs.get("message"):
+                    self.add_log("info", "auto_eat", str(obs["message"]))
+
+        if not enabled:
+            return "none"
+
+        cfg_cooldown = max(2.0, float(ae_cfg.get("cooldown_sec", 6.0)))
+        if eat_ai is not None and eat_ai.auto_eats_learned >= 1:
+            cooldown = min(cfg_cooldown, max(2.2, eat_ai.learned_cooldown_sec))
+        else:
+            cooldown = cfg_cooldown
+        if self._last_auto_eat_ts > 0.0 and (now - self._last_auto_eat_ts) < cooldown:
+            return "none"
+
+        # AI Proactive Stamina Eat: eat smoothly BEFORE hitting 0 stamina based on learned habits!
+        if not is_hungry and eat_ai is not None and bool(ae_cfg.get("proactive_stamina_eat", True)):
+            proactive_hit, proactive_reason = eat_ai.should_proactive_eat(features, enabled=True)
+            if proactive_hit:
+                is_hungry = True
+                reason = proactive_reason
+
+        if not is_hungry:
+            self._auto_eat_consec_fails = 0
+            self._was_hungry_prev_eat = False
+            return "none"
+
+        learned_empty = False
+        if eat_ai is not None and not empty_match.found:
+            learned_empty, _ = eat_ai.is_slot_empty_learned(features.get("slot_vec"))
+
         max_fails = max(1, int(ae_cfg.get("max_consecutive_fails", 3)))
         if self._was_hungry_prev_eat:
             self._auto_eat_consec_fails += 1
 
-        if empty_match.found or self._auto_eat_consec_fails >= max_fails:
-            food_key = str(ae_cfg.get("food_key", "z")).strip() or "z"
+        if empty_match.found or learned_empty or self._auto_eat_consec_fails >= max_fails:
             self.add_log(
                 "warning",
                 "auto_eat",
@@ -855,16 +914,19 @@ class TaskOrchestrator:
                 return "out_of_food_stop"
             return "none"
 
-        food_key = str(ae_cfg.get("food_key", "z")).strip() or "z"
+        hold_ms = eat_ai.learned_food_hold_ms if eat_ai is not None else 80
         self.input_ctrl.release_all()
-        self.input_ctrl.press(food_key, hold_ms=80)
+        self.input_ctrl.press(food_key, hold_ms=hold_ms)
         self._last_auto_eat_ts = now
         self._was_hungry_prev_eat = True
         self.auto_eat_count += 1
+        if eat_ai is not None:
+            eat_ai.begin_auto_eat(task_name=task_name, features=features, is_hungry=is_hungry, now=now)
+            self.adaptive_ai.save()
         self.add_log(
             "info",
             "auto_eat",
-            f"🍱 Phát hiện bị đói ({reason}) -> tự nhấn [{food_key.upper()}] ăn hồi lực! (lần #{self.auto_eat_count})",
+            f"🍱 Phát hiện bị đói ({reason}) -> tự nhấn [{food_key.upper()}] ({hold_ms}ms) ăn hồi lực! (lần #{self.auto_eat_count})",
         )
         return "ate"
 
@@ -1191,6 +1253,7 @@ class TaskOrchestrator:
                 },
                 "auto_eat_count": self.auto_eat_count,
                 "auto_eat": self.config_manager.data.get("auto_eat", {"enabled": True, "food_key": "z", "stop_when_out_of_food": False}),
+                "adaptive_ai": self.adaptive_ai.get_summary(),
                 "dry_run": self.input_ctrl.dry_run,
                 "is_mock_mode": self.is_mock_mode,
                 "is_windows": IS_WINDOWS,

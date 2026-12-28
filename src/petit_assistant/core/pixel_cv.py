@@ -1161,6 +1161,44 @@ def detect_cook_reward_pixel(frame_bgr: Any) -> PixelHit:
     )
 
 
+def detect_cook_reward_title_pixel(frame_bgr: Any) -> PixelHit:
+    """Detect top-center golden `"Nhận vật phẩm"` banner alone during fade-in (<0.15ms).
+
+    Allows Stage 2 rapid Esc skipping to pause immediately the instant the Stage 3 reward
+    overlay begins fading in, preventing a stray Esc from closing the kitchen menu.
+    """
+    if not _valid_bgr(frame_bgr):
+        return PixelHit(found=False, source="pixel_cook_reward_title")
+
+    fh, fw = frame_bgr.shape[:2]
+    tx, ty, tw, th = _scale_roi(COOK_REWARD_TITLE_ROI_720, fw, fh)
+    title_bgr = frame_bgr[ty : ty + th, tx : tx + tw]
+    if title_bgr.size == 0:
+        return PixelHit(found=False, source="pixel_cook_reward_title")
+
+    thsv = cv2.cvtColor(title_bgr, cv2.COLOR_BGR2HSV)
+    gold_title = (
+        (thsv[:, :, 0] >= 14)
+        & (thsv[:, :, 0] <= 38)
+        & (thsv[:, :, 1] >= 65)
+        & (thsv[:, :, 2] >= 150)
+    )
+    title_gold_ratio = float(np.mean(gold_title))
+    title_dark_ratio = float(np.mean(thsv[:, :, 2] <= 155))
+    if title_gold_ratio < 0.028 or title_dark_ratio < 0.34:
+        return PixelHit(found=False, source="pixel_cook_reward_title")
+
+    rect = Rect(x=tx, y=ty, width=tw, height=th)
+    return PixelHit(
+        found=True,
+        confidence=round(min(0.96, 0.62 + title_gold_ratio * 2.2), 3),
+        center=rect.center,
+        rect=rect,
+        source="pixel_cook_reward_title",
+        detail=f"fade_title gold={title_gold_ratio:.2f}, dark={title_dark_ratio:.2f}",
+    )
+
+
 # =============================================================================
 # 4. AUTO-EAT: PURE-PIXEL HUNGER "0", LOW-STAMINA TOAST & EMPTY FOOD SLOT
 # =============================================================================

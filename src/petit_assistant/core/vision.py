@@ -31,6 +31,7 @@ from .pixel_cv import (
     detect_cook_button_pixel as _px_detect_cook_button,
     detect_cook_esc_pixel as _px_detect_cook_esc,
     detect_cook_reward_pixel as _px_detect_cook_reward,
+    detect_cook_reward_title_pixel as _px_detect_cook_reward_title,
     detect_dialogue_state_pixel as _px_detect_dialogue_state,
     detect_fishing_rod_status_pixel as _px_detect_fishing_rod_status,
     detect_food_slot_empty_pixel as _px_detect_food_slot_empty,
@@ -2190,6 +2191,22 @@ class VisionEngine:
             return MatchResult(found=False, confidence=0.0, template_name="pixel_cook_reward", source="unavailable")
         hit = _px_detect_cook_reward(frame.image)
         return self._pixel_hit_to_match(hit, "pixel_cook_reward")
+
+    def detect_cook_reward_title_pixel(self, frame: Frame) -> MatchResult:
+        """Pure-pixel (<0.15ms) top-center golden reward title fade-in detector."""
+        if "pixel_cook_reward_title" in frame.mock_signals:
+            val = bool(frame.mock_signals["pixel_cook_reward_title"])
+            return MatchResult(
+                found=val,
+                confidence=0.90 if val else 0.0,
+                rect=Rect(500, 120, 280, 90) if val else None,
+                template_name="pixel_cook_reward_title",
+                source="mock",
+            )
+        if not self.has_opencv or frame.image is None:
+            return MatchResult(found=False, confidence=0.0, template_name="pixel_cook_reward_title", source="unavailable")
+        hit = _px_detect_cook_reward_title(frame.image)
+        return self._pixel_hit_to_match(hit, "pixel_cook_reward_title")
 
     def detect_low_stamina_toast_pixel(self, frame: Frame) -> MatchResult:
         """Pure-pixel (<0.2ms, ZERO templates) top-center dark low-stamina toast pill detector."""

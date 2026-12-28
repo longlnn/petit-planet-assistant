@@ -366,6 +366,7 @@ class TestPurePixelPipelines(unittest.TestCase):
                         "open_kitchen_with_f": True,
                         "open_kitchen_wait_sec": 0.6,
                         "confirm_wait_sec": 0.5,
+                        "stage2_rapid_esc": False,
                     }
                 }
             }

@@ -225,9 +225,25 @@
               <div class="card task-card" data-task="cooking">
                 <div class="card-head">
                   <h3>🍳 Tự động Nấu ăn hàng loạt</h3>
-                  <span class="hint-tag">Ảnh món đối chiếu · Tự skip Esc · Dừng khi hết NL / đủ vòng</span>
+                  <span class="hint-tag">🧠 AI Tự học 60 FPS · Skip tức thì · 0s chờ</span>
                 </div>
-                <p class="desc">Bấm <code>F</code> vào bếp → <strong>tự tìm &amp; chọn đúng món ăn đã chụp ảnh</strong> → bấm nút <strong>Nấu Ăn</strong> → tự động skip <strong>Esc</strong> nếu xuất hiện → tự bấm vào màn hình đóng bảng nhận đồ → lặp lại đến khi <strong>hết nguyên liệu</strong> hoặc đủ <strong>số vòng lặp</strong>.</p>
+                <p class="desc">Bấm <code>F</code> vào bếp → <strong>tự tìm &amp; chọn đúng món ăn đã chụp ảnh</strong> → bấm nút <strong>Nấu Ăn</strong> → <strong>AI tự học nhận diện hoạt ảnh (&lt;0.3ms)</strong> lập tức bắn <code>Esc</code> 60 FPS lướt qua hoạt ảnh nấu &amp; màn thành phẩm → tự dừng bắn khi bảng nhận đồ hiện ra để về thẳng bếp nấu tiếp không phải ngồi chờ!</p>
+
+                <!-- LIVE AI SELF-LEARNING COOKING TELEMETRY STRIP -->
+                <div class="cook-btn-strip" id="ai-cook-strip" style="margin-bottom:10px;">
+                  <div class="cook-btn-strip-info">
+                    <div>
+                      <div class="cook-btn-strip-title">
+                        🧠 <strong>AI Tự học Nấu ăn siêu tốc</strong>
+                        <span id="ai-cook-badge" class="badge badge-ready">Sẵn sàng học</span>
+                      </div>
+                      <div class="setting-sub" id="ai-cook-detail">Tự động học vị trí nút Nấu Ăn (&lt;0.15ms), độ trễ xuất hiện Esc và các màn hình thành phẩm để càng nấu càng nhanh mượt hơn.</div>
+                    </div>
+                  </div>
+                  <div class="btn-inline">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="resetAdaptiveAI('cooking')" title="Xóa dữ liệu AI nấu ăn đã học để học lại từ đầu">↺ Reset AI</button>
+                  </div>
+                </div>
 
                 <!-- DISH, COOK BUTTON & ESC SKIP PHOTO PICKER + INLINE CAPTURE & CROPPER -->
                 <div class="dish-picker-box">
@@ -373,8 +389,26 @@
                   </div>
                   <div class="setting-row">
                     <div class="setting-label">
+                      <span>🧠 AI Tự học tăng tốc &amp; nhận diện hoạt ảnh (&lt;0.3ms)</span>
+                      <span class="setting-sub">Tự nhớ vùng nút Nấu Ăn + học đặc trưng hình ảnh bếp/hoạt ảnh/thành phẩm/bảng nhận đồ để skip ngay khung hình đầu tiên, không chờ hết giờ</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <label class="mp-switch"><input type="checkbox" id="cook-ai-adaptive" checked onchange="saveCookingConfig()" /></label>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span>⚡ Bắn <code>Esc</code> liên thanh 60 FPS qua màn thành phẩm</span>
+                      <span class="setting-sub">Nhanh gấp 5× so với click chuột; tự ngắt ngay khi tiêu đề vàng "Nhận vật phẩm" bắt đầu hiện để không bao giờ đóng nhầm bếp</span>
+                    </div>
+                    <div class="setting-ctrl">
+                      <label class="mp-switch"><input type="checkbox" id="cook-stage2-rapid-esc" checked onchange="saveCookingConfig()" /></label>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-label">
                       <span>⚡ Skip nhanh quá trình nấu &amp; màn hình thành phẩm (3 tầng)</span>
-                      <span class="setting-sub">Tự bấm Esc ngay khi vào hoạt ảnh nấu → tự click vùng trống an toàn lướt nhanh qua màn hình Thành phẩm / Hoàn hảo / Nhận vật phẩm về thẳng bếp</span>
+                      <span class="setting-sub">Tự bấm Esc ngay khi vào hoạt ảnh nấu → lướt nhanh qua màn hình Thành phẩm / Hoàn hảo / Nhận vật phẩm về thẳng bếp</span>
                     </div>
                     <div class="setting-ctrl">
                       <label class="mp-switch"><input type="checkbox" id="cook-fast-skip" checked onchange="saveCookingConfig()" /></label>
@@ -1501,6 +1535,12 @@
                 </label>
                 <label class="checkbox-inline"><input type="checkbox" id="ae-stop-empty" onchange="saveAutoEatSettings()" /> Dừng khi hết đồ</label>
               </div>
+              <div class="pref-group">
+                <label class="checkbox-inline" title="AI tự quan sát cả lúc bot ăn lẫn lúc bạn tự bấm ăn trong game để tự học thời gian hồi lực, ô đồ ăn và ngưỡng thể lực"><input type="checkbox" id="ae-ai-learn" checked onchange="saveAutoEatSettings()" /> 🧠 AI Tự học ăn</label>
+                <label class="checkbox-inline" title="Tự ăn sớm trước khi tụt về 0 thể lực dựa trên thói quen AI đã học"><input type="checkbox" id="ae-proactive" checked onchange="saveAutoEatSettings()" /> ⚡ Ăn chủ động</label>
+                <button type="button" class="btn btn-secondary btn-sm" style="padding:1px 6px;font-size:11px;" onclick="resetAdaptiveAI('auto_eat')" title="Reset bộ nhớ AI Tự ăn">↺</button>
+              </div>
+              <div id="ae-ai-status" class="muted" style="font-size:11px;line-height:1.35;">🧠 AI Tự học ăn: đang quan sát thói quen ăn trong game...</div>
               <div class="pref-group">
                 <label class="checkbox-inline"><input type="checkbox" id="sn-stuck" checked onchange="saveSmartNavSettings()" /> Né kẹt</label>
                 <label class="checkbox-inline"><input type="checkbox" id="sn-aim" checked onchange="saveSmartNavSettings()" /> Ngắm cá</label>

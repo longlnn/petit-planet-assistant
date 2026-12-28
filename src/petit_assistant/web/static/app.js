@@ -1817,6 +1817,8 @@ async function saveCookingConfig(silent = false) {
             stop_on_ocr_empty: document.getElementById("cook-stop-ocr").checked,
             stop_on_static_screen: document.getElementById("cook-stop-static").checked,
             fast_skip_showcase: document.getElementById("cook-fast-skip")?.checked !== false,
+            ai_adaptive_enabled: document.getElementById("cook-ai-adaptive")?.checked !== false,
+            stage2_rapid_esc: document.getElementById("cook-stage2-rapid-esc")?.checked !== false,
             protect_rare_ingredients: Boolean(document.getElementById("cook-protect-rare")?.checked),
           },
         },
@@ -1949,6 +1951,8 @@ async function saveSmartNavSettings() {
 async function saveAutoEatSettings() {
   try {
     const foodKey = (document.getElementById("ae-key").value || "z").trim() || "z";
+    const aiLearn = document.getElementById("ae-ai-learn") ? document.getElementById("ae-ai-learn").checked : true;
+    const proactive = document.getElementById("ae-proactive") ? document.getElementById("ae-proactive").checked : true;
     await api("/api/config", {
       method: "POST",
       body: JSON.stringify({
@@ -1956,12 +1960,76 @@ async function saveAutoEatSettings() {
           enabled: document.getElementById("ae-enabled").checked,
           food_key: foodKey,
           stop_when_out_of_food: document.getElementById("ae-stop-empty").checked,
+          ai_learning_enabled: aiLearn,
+          proactive_stamina_eat: proactive,
         },
       }),
     });
-    showToast(`Đã lưu Tự ăn khi đói (phím ${foodKey.toUpperCase()}) cho toàn bộ chế độ auto!`);
+    showToast(`Đã lưu Tự ăn khi đói (phím ${foodKey.toUpperCase()} · AI Tự học: ${aiLearn ? "BẬT" : "TẮT"})!`);
   } catch (err) {
     showToast("Lỗi lưu Tự ăn khi đói: " + err.message);
+  }
+}
+
+async function resetAdaptiveAI(scope = "all") {
+  const label = scope === "cooking" ? "AI Nấu ăn" : scope === "auto_eat" ? "AI Tự học ăn" : "toàn bộ AI Tự học";
+  if (!confirm(`Đặt lại bộ nhớ ${label} để học lại từ đầu?`)) return;
+  try {
+    const res = await api("/api/ai/reset", {
+      method: "POST",
+      body: JSON.stringify({ scope }),
+    });
+    if (res && res.adaptive_ai) {
+      renderAdaptiveAIStatus(res.adaptive_ai);
+    }
+    showToast(`🧠 Đã đặt lại bộ nhớ ${label}!`);
+    await pollStatus();
+  } catch (err) {
+    showToast("Lỗi đặt lại AI: " + err.message);
+  }
+}
+
+function renderAdaptiveAIStatus(ai) {
+  if (!ai) return;
+  const ck = ai.cooking || {};
+  const ae = ai.auto_eat || {};
+
+  const ckBadge = document.getElementById("ai-cook-badge");
+  const ckDetail = document.getElementById("ai-cook-detail");
+  if (ckBadge) {
+    if ((ck.dishes_learned || 0) > 0) {
+      const savedTxt = (ck.time_saved_pct || 0) > 0 ? ` · +${ck.time_saved_pct}% nhanh` : "";
+      ckBadge.textContent = `🧠 Đã học ${ck.dishes_learned} món · ${ck.avg_cycle_sec || 0}s/món${savedTxt}`;
+      ckBadge.className = "badge badge-ready";
+    } else {
+      ckBadge.textContent = "🧠 Sẵn sàng tự học (60 FPS)";
+      ckBadge.className = "badge";
+    }
+  }
+  if (ckDetail) {
+    if ((ck.dishes_learned || 0) > 0 || (ck.learned_states || 0) > 0) {
+      ckDetail.textContent =
+        `Độ trễ Esc tối ưu: ${ck.learned_esc_delay_ms || 320}ms · Nhịp skip: ${ck.learned_stage2_pulse_ms || 65}ms · ` +
+        `Đã nhớ ${ck.learned_states || 0} trạng thái (${ck.showcase_patterns || 0} mẫu thành phẩm) · ` +
+        `Bắt nhanh nút Nấu: ${ck.fast_hits || 0} lượt`;
+    } else {
+      ckDetail.textContent =
+        "Tự động học vị trí nút Nấu Ăn (<0.15ms), độ trễ xuất hiện Esc và các màn hình thành phẩm để càng nấu càng nhanh mượt hơn.";
+    }
+  }
+
+  const aeEl = document.getElementById("ae-ai-status");
+  if (aeEl) {
+    const total = ae.total_eats_learned || 0;
+    if (total > 0) {
+      const accTxt = ae.eat_success_rate_pct ? ` · ${ae.eat_success_rate_pct}% chuẩn` : "";
+      const intTxt = ae.avg_eat_interval_sec > 0 ? ` · ~${Math.round(ae.avg_eat_interval_sec)}s/lần` : "";
+      aeEl.textContent =
+        `🧠 AI đã học ${total} lần ăn (${ae.manual_eats_learned || 0} thủ công)${accTxt} · ` +
+        `ngưỡng ${ae.learned_proactive_pct || 16}% · giữ ${ae.learned_food_hold_ms || 80}ms${intTxt}`;
+    } else {
+      aeEl.textContent = "🧠 AI Tự học ăn: tự quan sát cả lúc bạn ăn [Z] lẫn auto-ăn để nâng cấp độ chính xác.";
+    }
   }
 }
 
@@ -2114,6 +2182,9 @@ function renderStatus(data) {
   if (aeBadge) {
     aeBadge.textContent = `Đã ăn: ${data.auto_eat_count || 0}`;
   }
+  if (data.adaptive_ai) {
+    renderAdaptiveAIStatus(data.adaptive_ai);
+  }
   const rBadge = document.getElementById("routine-status-badge");
   if (rBadge) {
     if ((data.routine_total || 0) > 1 && data.status === "running") {
@@ -2187,6 +2258,12 @@ async function loadConfig() {
     document.getElementById("ae-enabled").checked = ae.enabled !== false;
     document.getElementById("ae-key").value = ae.food_key || "z";
     document.getElementById("ae-stop-empty").checked = Boolean(ae.stop_when_out_of_food);
+    if (document.getElementById("ae-ai-learn")) {
+      document.getElementById("ae-ai-learn").checked = ae.ai_learning_enabled !== false;
+    }
+    if (document.getElementById("ae-proactive")) {
+      document.getElementById("ae-proactive").checked = ae.proactive_stamina_eat !== false;
+    }
   }
   if (document.getElementById("sn-stuck")) {
     document.getElementById("sn-stuck").checked = sn.anti_stuck_enabled !== false;
@@ -2263,6 +2340,12 @@ async function loadConfig() {
     document.getElementById("cook-stop-ocr").checked = ck.stop_on_ocr_empty !== false;
     if (document.getElementById("cook-fast-skip")) {
       document.getElementById("cook-fast-skip").checked = ck.fast_skip_showcase !== false;
+    }
+    if (document.getElementById("cook-ai-adaptive")) {
+      document.getElementById("cook-ai-adaptive").checked = ck.ai_adaptive_enabled !== false;
+    }
+    if (document.getElementById("cook-stage2-rapid-esc")) {
+      document.getElementById("cook-stage2-rapid-esc").checked = ck.stage2_rapid_esc !== false;
     }
     if (document.getElementById("cook-protect-rare")) {
       document.getElementById("cook-protect-rare").checked = Boolean(ck.protect_rare_ingredients);

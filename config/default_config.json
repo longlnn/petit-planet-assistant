@@ -29,7 +29,9 @@
     "max_consecutive_fails": 3,
     "stop_when_out_of_food": false,
     "check_orange_zero": true,
-    "check_ocr_toast": true
+    "check_ocr_toast": true,
+    "ai_learning_enabled": true,
+    "proactive_stamina_eat": true
   },
   "smart_nav": {
     "anti_stuck_enabled": true,
@@ -207,6 +209,8 @@
       "confirm_action": "esc_then_click",
       "confirm_wait_sec": 0.25,
       "fast_skip_showcase": true,
+      "ai_adaptive_enabled": true,
+      "stage2_rapid_esc": true,
       "template_threshold": 0.65,
       "miss_timeout_sec": 8.0,
       "stop_on_ocr_empty": true,
