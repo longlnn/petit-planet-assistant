@@ -222,7 +222,6 @@ class CookingAdaptiveAI:
         return MatchResult(
             found=True,
             confidence=round(min(0.99, 0.72 + gold_ratio * 0.28), 3),
-            center=rect.center,
             rect=rect,
             template_name="ai_learned_cook_btn",
             source="adaptive_ai_fast_btn",
